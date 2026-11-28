@@ -337,6 +337,19 @@
   @media (max-width: 1000px) and (pointer: coarse) { #vgrip { height: 44px; } #vgrip::before { top: 19px; } #tbl .more button { min-height: 44px; min-width: 44px; } }
   @media (max-width: 1000px) { .app, .app.noinsp { grid-template-columns: 1fr; } .app { grid-template-rows: minmax(0, 1fr) var(--insph, minmax(260px, 45%)); }
     .app.noinsp { grid-template-rows: minmax(0, 1fr); } .inspector { border-left: 0; border-top: 1px solid var(--line); } #grip { display: none; } }
+  /* ===== ux2d : boîtes de dialogue (ux2dConfirm / ux2dPrompt) ; jetons du thème, cibles de 44 px (tablette) ===== */
+  dialog.ux2d { width: min(440px, calc(100vw - 32px)); padding: 20px 24px; border: 1px solid var(--line); border-radius: 14px;
+                background: var(--surface); color: var(--label); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  dialog.ux2d::backdrop { background: rgba(0,0,0,.5); }
+  .ux2d h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; }
+  .ux2d p { margin: 0 0 16px; font-size: 15px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; color: var(--label); }
+  .ux2d input { width: 100%; min-height: 44px; margin: 0 0 16px; font-size: 15px; }
+  .ux2d .ux2db { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }   /* Annuler à gauche, l'action à droite */
+  .ux2d .ux2db button { min-height: 44px; min-width: 96px; padding: 8px 16px; font-size: 15px; }
+  /* destructif : rouge plein, ⚠ en tête et libellé du verbe (blanc sur #c0201a : 6,1:1) ; jamais la seule différence par la couleur */
+  .ux2d button.danger { background: #c0201a; border-color: #c0201a; color: #fff; font-weight: 600; }
+  .ux2d button.danger:hover:not(:disabled) { background: #a01a15; }
+  .ux2d button:not(.danger) > span[aria-hidden] { display: none; }
 </style>
 
 <header class="toolbar">
@@ -707,6 +720,43 @@ addEventListener("unhandledrejection", e => { if (e.reason instanceof TypeError 
 const errOf = async (r, fallback) => (await r.json().catch(() => ({}))).error || fallback;
 // message du suivi : texte visible sous les boutons, annoncé (erreur : assertive)
 function fsay(text, err = false) { $("fmsg").textContent = text; $("fmsg").classList.toggle("warn", err); say(text, err); }
+// ===== ux2d : boîtes de dialogue de la page (confirmer, saisir un texte) =====
+// Remplacent confirm()/prompt() natifs : dans la WebView Android sans WebChromeClient, ils renvoient false / null sans rien
+// afficher, et chaque action gardée échouait en silence (« Définir comme référence »…). <dialog> modal natif : focus piégé,
+// Échap = Annuler, Entrée valide (ou annule si le focus est sur Annuler, focus initial d'une action destructive), focus rendu.
+let ux2dDlg = null;
+function ux2dAsk(message, valeur, { titre = "Confirmer", ok = "OK", annuler = "Annuler", danger = false } = {}) {
+  let d = ux2dDlg;
+  if (!d) {
+    d = ux2dDlg = document.createElement("dialog");
+    d.className = "ux2d"; d.setAttribute("aria-labelledby", "ux2dh"); d.setAttribute("aria-describedby", "ux2dm");
+    d.innerHTML = `<form method="dialog"><h2 id="ux2dh"></h2><p id="ux2dm"></p><input id="ux2di" type="text" autocomplete="off" aria-labelledby="ux2dm">` +
+      `<div class="ux2db"><button type="button" id="ux2dc"></button><button type="submit" value="ok" id="ux2do"><span aria-hidden="true">⚠ </span><span></span></button></div></form>`;
+    d.querySelector("#ux2dc").onclick = () => d.close("");
+    d.addEventListener("keydown", e => e.stopPropagation());  // raccourcis clavier de la page muets pendant la question
+    document.body.append(d);
+  }
+  if (d.open) d.close("");  // une seule question à la fois : la précédente est annulée
+  const inp = d.querySelector("#ux2di"), okb = d.querySelector("#ux2do"), from = document.activeElement;
+  d.querySelector("#ux2dh").textContent = titre; d.querySelector("#ux2dm").textContent = message;
+  d.querySelector("#ux2dc").textContent = annuler; okb.lastChild.textContent = ok;
+  okb.classList.toggle("danger", danger); okb.classList.toggle("primary", !danger);
+  inp.hidden = valeur === null; inp.value = valeur ?? "";
+  d.returnValue = "";
+  return new Promise(res => {
+    d.addEventListener("close", () => {
+      if (from && from.isConnected) from.focus();
+      const yes = d.returnValue === "ok";
+      res(valeur === null ? yes : yes ? inp.value : null);
+    }, { once: true });
+    d.showModal();
+    (valeur !== null ? inp : danger ? d.querySelector("#ux2dc") : okb).focus();
+  });
+}
+// -> Promise<boolean> ; danger : bouton rouge marqué ⚠, focus initial sur Annuler
+function ux2dConfirm(message, opts) { return ux2dAsk(message, null, opts); }
+// -> Promise<string|null> (null : annulé)
+function ux2dPrompt(message, valeur = "", opts) { return ux2dAsk(message, String(valeur), opts); }
 // --- Accessibilité : coupe annoncée (polie, une fois la molette au repos) quand elle change hors de son curseur ; mouvement réduit ---
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let cutT = 0;
@@ -1876,7 +1926,9 @@ let fkey = null, fmap = null, fres = null;  // référence choisie, sa carte, de
 const n2 = v => v == null ? "—" : v.toFixed(2).replace(".", ",");
 const n1 = v => v == null ? "—" : v.toFixed(1).replace(".", ",");
 const ko = n => (n / 1024).toFixed(1).replace(".", ",") + " ko";
-const post = (path, obj) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) }).then(r => r.json());
+// réponse non JSON (403, 413, erreur serveur) : un message pour l'appelant plutôt qu'une promesse rejetée en silence
+const post = (path, obj) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) })
+  .then(r => r.json().catch(() => ({ error: `Réponse inattendue du serveur (code ${r.status}) : réessayez ; si l'erreur persiste, rechargez la page.` })));
 async function loadRefs() {
   const r = await fetch("/refs").then(x => x.json());
   fres = null; $("frecord").disabled = true; $("fmsg").textContent = "";
@@ -1986,7 +2038,8 @@ function goFollow(l) {
 }
 async function applyFollow(ask = true) {
   const key = $("frefs").value;
-  if (!key || ask && !confirm(`Appliquer la référence ${key.slice(0, 8)} à cette séance ? Elle sera recalée sur la séance de référence, puis chaque lésion mémorisée y sera mesurée.`)) return;
+  if (!key || ask && !await ux2dConfirm(`Appliquer la référence ${key.slice(0, 8)} à cette séance ? Elle sera recalée sur la séance de référence, puis chaque lésion mémorisée y sera mesurée.`,
+                                        { titre: "Appliquer le suivi", ok: "Appliquer" })) return;
   // --- calcul long : actions du suivi désactivées (pas de double clic), étape et avancement lus sur /fstatus, « Annuler » sûr ---
   const btns = [...document.querySelectorAll(".factions button")], was = btns.map(b => b.disabled);
   btns.forEach(b => b.disabled = true); $("fapply").textContent = "Suivi en cours…";
@@ -2020,11 +2073,13 @@ async function applyFollow(ask = true) {
 async function defineRef() {
   const vmin = parseFloat($("volmin").value) || 0, vals = valMap(), sel = lesionList.filter(l => isValid(l, vals) && l.mtv_ml >= vmin);
   if (!sel.length) return fsay("Aucun point retenu : cochez (✓) au moins un point dans l'onglet Lésions, puis réessayez.", true);
-  if (!confirm(`Définir ${sel.length} lésion(s) retenue(s) comme carte de référence de ce patient (séance du ${sessDate.a || "?"}) ?`)) return;
+  if (!await ux2dConfirm(`Définir ${sel.length} lésion(s) retenue(s) comme carte de référence de ce patient (séance du ${sessDate.a || "?"}) ?`,
+                         { titre: "Définir la référence", ok: "Définir" })) return;
   const body = { lesions: sel.map(l => ({ vox: l.peak })) };
   let r = await post("/ref/define", body);
   if (r.exists) {
-    if (!confirm("Une référence existe déjà pour ce patient : la remplacer ? Ses dates enregistrées seront perdues.")) return;
+    if (!await ux2dConfirm("Une référence existe déjà pour ce patient : la remplacer ? Ses dates enregistrées seront perdues.",
+                           { titre: "Remplacer la référence", ok: "Remplacer", danger: true })) return;
     r = await post("/ref/define", { ...body, replace: true });
   }
   if (r.error) return fsay(r.error, true);
@@ -2033,7 +2088,7 @@ async function defineRef() {
 }
 async function addLesion(vox) {
   if (!fkey) return fsay("Aucune référence choisie : choisissez-en une dans la liste ou définissez-en une.", true);
-  const name = prompt("Nom de la lésion (facultatif)", "");
+  const name = await ux2dPrompt("Nom de la lésion (facultatif)", "", { titre: "Ajouter une lésion", ok: "Ajouter" });
   if (name === null) return;
   const r = await post("/ref/update", { key: fkey, op: "add", vox, name });
   if (r.error) return fsay(r.error, true);
@@ -2042,12 +2097,14 @@ async function addLesion(vox) {
 async function editLesion(l, op) {
   let body = { key: fkey, op, id: l.id };
   if (op === "name" || op === "note") {
-    const v = prompt(op === "name" ? "Nom de la lésion" : "Note libre", l[op] || "");
+    const v = await ux2dPrompt(op === "name" ? "Nom de la lésion" : "Note libre", l[op] || "",
+                               { titre: op === "name" ? "Nommer la lésion" : "Annoter la lésion", ok: "Enregistrer" });
     if (v === null) return;
     body.value = v;
   } else if (op === "ganglion") body.value = !l.ganglion;
   else if (op === "status") body.status = l.status === "exclu" ? "valide" : "exclu";
-  else if (!confirm(`Retirer ${l.name} de la carte (et ses mesures de toutes les dates) ?`)) return;
+  else if (!await ux2dConfirm(`Retirer ${l.name} de la carte (et ses mesures de toutes les dates) ?`,
+                              { titre: "Retirer la lésion", ok: "Retirer", danger: true })) return;
   const r = await post("/ref/update", body);
   if (r.error) fsay(r.error, true);
   await showMap();
@@ -2056,7 +2113,8 @@ $("fapply").onclick = () => applyFollow();
 $("fdefine").onclick = defineRef;
 $("fadd").onclick = () => addLesion(["axial", "coronal", "sagittal"].map((v, k) => cur(v) - off.A[k]));
 $("frecord").onclick = async () => {
-  if (!fres || !confirm(`Enregistrer les mesures du ${fres.date} dans la carte du patient (nombres seulement) ?`)) return;
+  if (!fres || !await ux2dConfirm(`Enregistrer les mesures du ${fres.date} dans la carte du patient (nombres seulement) ?`,
+                                  { titre: "Enregistrer la date", ok: "Enregistrer" })) return;
   const r = await post("/ref/record", { key: fkey });
   fsay(r.error || `Mesures du ${fres.date} enregistrées.`, !!r.error);
   await showMap(); loadData();
@@ -2281,7 +2339,8 @@ async function dataPreview() {
 $("dprev").onclick = dataPreview;
 $("ddel").onclick = async () => {
   const { what, key, lines } = await dataPreview();
-  if (!lines.length || !confirm("Supprimer définitivement :\n" + lines.join("\n") + "\n\nCette suppression est irréversible.")) return;
+  if (!lines.length || !await ux2dConfirm("Supprimer définitivement :\n" + lines.join("\n") + "\n\nCette suppression est irréversible.",
+                                          { titre: "Supprimer les données", ok: "Supprimer", danger: true })) return;
   if (what !== "fav") await fetch(`/data/delete?what=${what}${key ? "&key=" + key : ""}&confirm=1`);
   try { if (what === "fav") lsFav().forEach(k => localStorage.removeItem(k)); if (what === "all") localStorage.clear(); } catch {}
   $("dlist").textContent = "Supprimé.";
@@ -2314,9 +2373,10 @@ $("son").onclick = async () => {
   const a = $("snew").value;
   if (a !== $("snew2").value) { $("smsg").textContent = "Les deux phrases diffèrent : saisissez la même phrase dans les deux champs."; return; }
   const chiffre = $("scrypt").checked;
-  if (!confirm(chiffre ? "Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
+  if (!await ux2dConfirm(chiffre ? "Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
                          "définitivement perdues : aucune récupération n'est possible."
-                       : "Verrouiller le panneau et les routes de données par une phrase secrète (fichiers laissés en clair) ?")) return;
+                       : "Verrouiller le panneau et les routes de données par une phrase secrète (fichiers laissés en clair) ?",
+                         { titre: "Protéger les données", ok: chiffre ? "Chiffrer" : "Verrouiller" })) return;
   $("snew").value = $("snew2").value = "";
   await secuPost("/secu/enable", { phrase: a, chiffre, idle_min: +$("sidle").value });
 };
@@ -2328,7 +2388,8 @@ $("xgo").onclick = async () => {
   if (!r.ok) { $("smsg").textContent = await errOf(r, "Export impossible : réessayez."); return; }
   try { await saveBlob(await r.blob(), "suivi-pseudonymise.json"); } catch (e) { $("smsg").textContent = e.message; }
 };
-$("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
+$("soff").onclick = async () => await ux2dConfirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.",
+                                                  { titre: "Retirer la protection", ok: "Retirer la protection", danger: true }) && secuPost("/secu/disable");
 
 // ===== Préréglages de fenêtre SUV : valeurs fixes, ou multiples du SUV moyen du foie quand la référence PERCIST est connue =====
 const VPRESETS = { corps: ["Corps entier", 5, 2.5], foie: ["Foie", 3, 1.5], cerveau: ["Cerveau", 10, null], lesions: ["Lésions", 8, 4] };  // [nom, défaut, × foie]

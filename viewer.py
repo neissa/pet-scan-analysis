@@ -1323,10 +1323,10 @@ def make_handler(state):
                     return self._json(self._ref_post(path, req, vol))
             except store.Locked:
                 return self._locked()
-            except (KeyError, ValueError, TypeError, AttributeError, IndexError) as e:
-                if path != "/export.pdf":
-                    return self._json({"error": BAD_REQUEST}, 400)
-                return self.send_error(400)
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+                return self._json({"error": BAD_REQUEST}, 400)
+            except Exception:  # pas de trace (ni chemin) dans la console ; la page lit un message plutôt qu'une connexion coupée
+                return self._json({"error": "Opération impossible sur cette séance : réessayez ; si l'erreur persiste, rechargez la séance."}, 500)
             try:
                 st = req["state"]
                 if st["cmap"] not in CMAPS or st["mode"] not in ("pet", "fusion", "ct"):
