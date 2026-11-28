@@ -20,3 +20,7 @@ android/local.properties
 # ressources graphiques de la marque (pas des données patient)
 !assets/*.png
 !android/app/src/main/res/**/*.png
+
+*.jks
+*.keystore
+keystore-password.txt

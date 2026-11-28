@@ -27,6 +27,18 @@ tasks.configureEach { if (name != "copyPython" && name != "copyPage") mustRunAft
 
 android {
     namespace = "fr.petscan"
+    // Clé de signature fixe (secret GitHub NETSCAN_KEYSTORE_*) : la CI signe toujours avec la même clé, donc une mise à jour
+    // s'installe par-dessus la version précédente. Sans ces variables (build local), la clé de debug habituelle est utilisée.
+    signingConfigs {
+        getByName("debug") {
+            System.getenv("NETSCAN_KEYSTORE_FILE")?.let { f ->
+                storeFile = file(f)
+                storePassword = System.getenv("NETSCAN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("NETSCAN_KEY_ALIAS") ?: "netscan"
+                keyPassword = System.getenv("NETSCAN_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     compileSdk = 37
     defaultConfig {
         applicationId = "fr.petscan"
