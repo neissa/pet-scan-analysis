@@ -281,6 +281,8 @@ def _table(pg, m, dates):
 
 def _thumbs(pg, th):
     """Planche de vignettes : lignes = lésions, colonnes = dates ; th = {dates, rows: [(nom, [PNG ou None])], vmax} ou {note}."""
+    pg.need(1.6)
+    pg.need(1.6)  # titre et première ligne sur la même page
     pg.text("Vignettes TEP/CT par lésion", size=10, fontweight="bold", gap=0.05)
     if not th or th.get("note") or not th.get("rows"):
         return pg.text((th or {}).get("note") or "Vignettes indisponibles.", color="#555", gap=0.1)

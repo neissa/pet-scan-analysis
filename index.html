@@ -155,6 +155,8 @@
   tr.excl td:not(.ok) { color: var(--label-3); text-decoration: line-through; }   /* point exclu (physiologique ou décoché) */
   #fcurves .curve { margin-top: 10px; } #fcurves svg { display: block; }
   #fcurves .lg { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  #fthumbgrid > div { overflow-x: auto; } #fthumbgrid table { width: auto; } #fthumbgrid td { padding: 2px; }
+  #fthumbgrid img { display: block; width: 96px; height: auto; border-radius: 4px; background: #000; }
   #fcurves .lg button { min-height: 0; padding: 1px 6px; font-size: 12px; } #fcurves .lg button.off { opacity: .5; text-decoration: line-through; }
   th[data-k] { cursor: pointer; user-select: none; white-space: nowrap; } th[data-k]:hover { color: var(--label); }
   tr.les { cursor: pointer; }
@@ -319,6 +321,10 @@
       <table id="ftbl"></table>
       <div id="fnew"></div>
       <div id="fcurves"></div>
+      <details class="subsec" id="fthumbs"><summary>Vignettes</summary>
+        <label class="check"><input type="checkbox" id="fthumbco"> <span>Coupe coronale</span></label>
+        <div id="fthumbgrid"></div>
+      </details>
       <div id="fanalyse" hidden>
         <label class="row"><span>Type de cancer</span><select id="fcancer"></select></label>
         <label class="row"><span>Méthode</span><select id="fmethod"></select></label>
@@ -1369,6 +1375,7 @@ async function showMap() {
   if (fmap && fmap.error) fmap = null;
   $("freport").disabled = !fmap;
   renderFollow();
+  renderThumbs();
   await renderAnalyse();
 }
 // Une ligne par lésion, une colonne par date (référence, dates enregistrées, puis cette séance si elle n'est pas enregistrée) ;
@@ -1618,6 +1625,24 @@ $("fcurves").onclick = e => {
   $("fcurves").querySelector(`[data-lid="${CSS.escape(id)}"]`)?.focus();
 };
 $("fcurves").onchange = e => { if (e.target.id === "fcmet") { fcurveMet = e.target.value; renderCurves(lastAvis); $("fcmet").focus(); } };
+
+// --- Vignettes par lésion : grille lésions × dates, chargée seulement panneau ouvert (images paresseuses) ---
+async function renderThumbs() {
+  const box = $("fthumbgrid");
+  if (!fmap || !$("fthumbs").open) return box.replaceChildren();
+  const t = await fetch("/thumbs?key=" + fkey).then(x => x.json());
+  if (t.error || !t.lesions.length) return box.innerHTML = `<p class="hint">${esc(t.error || "Aucune lésion retenue.")}</p>`;
+  const view = $("fthumbco").checked ? "coronal" : "axial", vn = view === "axial" ? "axiale" : "coronale";
+  const img = (l, d) => `<img loading="lazy" decoding="async" src="/thumb?key=${fkey}&lesion=${encodeURIComponent(l.id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}" ` +
+    `alt="${esc(l.name)}, ${esc(d)} : coupe ${vn} TEP/CT centrée sur la lésion">`;
+  box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → ${fnum(t.vmax)}, ` +
+    `croix au centre. « — » : séance pas encore ouverte avec le suivi appliqué (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
+    `<div><table><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
+    t.lesions.map(l => `<tr><th>${esc(l.name)}</th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
+      : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
+}
+$("fthumbs").ontoggle = renderThumbs;
+$("fthumbco").onchange = renderThumbs;
 
 // --- Rapport de suivi (PDF) : le serveur le construit sans identité à partir de la carte et de l'avis ---
 $("freport").onclick = async () => {

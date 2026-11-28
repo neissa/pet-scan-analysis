@@ -493,3 +493,54 @@ def test_followup_pdf_route_guard_and_errors():
         assert "error" in _post(srv, "/followup.pdf", {})
     finally:
         srv.shutdown()
+
+
+def test_thumb_crop_centered_at_edge_and_png():
+    import numpy as np
+    from viewer import thumb_crop, thumb_png
+    suv, sp, ct = demo()
+    c = thumb_crop(suv, ct, sp, [0, 79, 40], 9.0)          # pic au bord : cube complété, le pic reste au centre
+    n = round(40 / 3)
+    assert c["axial"][0].shape == (1, 2 * n + 1, 2 * n + 1) and c["coronal"][1].shape == (2 * n + 1, 1, 2 * n + 1)
+    assert c["axial"][0][0, n, n] == suv[0, 79, 40] and c["axial"][0][0, -1, n] == 0 and c["coronal"][1][0, 0, n] == -1000
+    assert thumb_png(c, "axial", 9.0).startswith(PNG) and thumb_png({**c, "coronal": (c["coronal"][0], None)}, "coronal", 9.0).startswith(PNG)
+
+
+def test_thumbnails_per_lesion_and_date_routes_and_pdf():
+    import viewer
+    sp = (2.0, 2.0, 2.0)
+    pat = lambda date: {"Identifiant": "PH-0002", "Naissance": "01/01/1950", "Date de l'examen": date}
+    viewer._THUMBS.clear()
+    state = State()
+    srv = _server(state)
+    try:
+        suv, ct, lab = _session((0, 0, 0), 8.0)
+        state.set(suv, sp, ct, pat("01/04/2026"), "refA")
+        state.organs = (lab, {})
+        key = _post(srv, "/ref/define", {"lesions": [{"vox": [40, 45, 30]}]})["key"]
+        g = json.loads(_get(srv, f"/thumbs?key={key}")[1])
+        assert g["dates"] == ["01/04/2026"] and g["have"] == {} and g["lesions"] == [{"id": "L1", "name": "L1"}]  # suivi pas appliqué
+        ct_ref = ct
+        for d, date, v in (((0, 0, 0), "01/04/2026", 8.0), ((3, -4, 5), "01/07/2026", 6.0)):
+            suv, ct, lab = _session(d, v)
+            state.set(suv, sp, ct, pat(date), "refA")
+            state.organs, state._refct = (lab, {}), ("refA", ct_ref)
+            assert "rows" in json.loads(_get(srv, f"/follow?key={key}")[1])
+            g = json.loads(_get(srv, f"/thumbs?key={key}")[1])
+            assert g["have"][date] == ["L1"] and g["vmax"] == 8.0
+        assert g["dates"] == ["01/04/2026", "01/07/2026"] and set(g["have"]) == set(g["dates"])  # la 1re date reste en mémoire
+        for date in g["dates"]:
+            for view in ("axial", "coronal"):
+                s, body = _get(srv, f"/thumb?key={key}&lesion=L1&date={date}&view={view}")
+                assert s == 200 and body.startswith(PNG)
+        assert _get(srv, f"/thumb?key={key}&lesion=L9&date=01/04/2026")[0] == 404
+        assert _get(srv, f"/thumb?key={key}&lesion=L1&date=01/04/2026&view=sagittal")[0] == 404
+        assert json.loads(_get(srv, "/thumbs?key=nimporte")[1])["error"]
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("POST", "/followup.pdf", body=json.dumps({"key": key}), headers={"Host": f"127.0.0.1:{srv.server_port}"})
+        assert c.getresponse().read().startswith(b"%PDF")
+        H = make_handler(state)
+        sheet = H.__new__(H)._thumb_sheet(None, key)                                          # planche du PDF
+        assert [r[0] for r in sheet["rows"]] == ["L1"] and all(p.startswith(PNG) for p in sheet["rows"][0][1])
+    finally:
+        srv.shutdown()
