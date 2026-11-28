@@ -13,6 +13,10 @@ CONTRASTE_PAR_UNITE, CONTRASTE_ZERO, CONTRASTE_MIN, CONTRASTE_MAX = 10, 1.5, -15
 VOL_BRUIT_ML, VOL_BRUIT = 0.3, -20      # quelques voxels : bruit
 VOL_PETIT_ML, VOL_PETIT = 1.0, -8
 VOL_GROS_ML, VOL_OK = 50.0, 5           # 1–50 ml : taille plausible ; au-delà, 0 (plateau, organe)
+# Le volume au seuil dépend du seuil (au seuil PERCIST, une vraie lésion modeste ne garde que quelques voxels) : pénalités
+# « bruit » / « petit » levées si la lésion est contrastée (SULmax / foie >= VOL_CONTRASTE) ET n'est pas un pic de bruit
+# d'un voxel (SULpeak / SULmax >= VOL_PIC_MIN : la boule de 1 cm³ garde l'intensité), deux critères indépendants du seuil.
+VOL_CONTRASTE, VOL_PIC_MIN = CONTRASTE_ZERO, 0.5
 VOL_FENETRE = -10                       # « volume limité à la fenêtre » : région qui fuit (organe, fond)
 PIC_NET, PIC_NET_PTS, PIC_MOU, PIC_MOU_PTS, PLATEAU_PTS = 1.6, 8, 1.3, 3, -5  # SUVmax / SUVmean
 LOC_DANS, LOC_CONTACT, LOC_PRES = -45, -35, -15  # dans / au contact / à ≤ 15 mm d'un organe à fixation physiologique
@@ -47,7 +51,7 @@ def _loc(lesion):
 
 
 def score(lesion, ctx=None):
-    """lesion : champs de `petscan.analyze` (suv_max, suv_mean, mtv_ml, sul_max, physio) et de `viewer` (organe) ou de
+    """lesion : champs de `petscan.analyze` (suv_max, suv_mean, mtv_ml, sul_max, sul_peak, physio) et de `viewer` (organe) ou de
     `petscan.measure_at` (vol_ml, flags, contact). ctx (tout facultatif) : foie = SUL moyen de la référence foie (même unité
     que sul_max) ; hu = densité CT au pic (clé absente ou None : pas de CT) ; excretion = bool ; suivi = {status
     ("valide"/"exclu"/None), dates (nb de dates mesurées), ref (présente à la référence)}.
@@ -61,10 +65,10 @@ def score(lesion, ctx=None):
     debord = excr or (loc is not None and loc[0] < 0)  # près d'un organe physiologique, le SUVmax peut venir de l'organe
 
     foie, sm = ctx.get("foie"), lesion.get("sul_max", lesion.get("suv_max"))
-    if foie and sm is not None:
-        q = sm / foie
-        p = min(max((q - CONTRASTE_ZERO) * CONTRASTE_PAR_UNITE, CONTRASTE_MIN), CONTRASTE_MAX)
-        add("contraste (SULmax / foie)", f"{q:.1f}".replace(".", ",") + (" ; bonus non retenu : débord possible" if debord and p > 0 else ""),
+    ctr = sm / foie if foie and sm is not None else None
+    if ctr is not None:
+        p = min(max((ctr - CONTRASTE_ZERO) * CONTRASTE_PAR_UNITE, CONTRASTE_MIN), CONTRASTE_MAX)
+        add("contraste (SULmax / foie)", f"{ctr:.1f}".replace(".", ",") + (" ; bonus non retenu : débord possible" if debord and p > 0 else ""),
             min(p, 0) if debord else p)
     else:
         add("contraste (SULmax / foie)", NE + " (pas de référence foie)", 0)
@@ -72,6 +76,9 @@ def score(lesion, ctx=None):
     v = lesion.get("mtv_ml", lesion.get("vol_ml"))
     if v is None:
         add("volume", NE, 0)
+    elif v < VOL_PETIT_ML and ctr is not None and ctr >= VOL_CONTRASTE and sm and (lesion.get("sul_peak") or 0) >= VOL_PIC_MIN * sm:
+        add("volume", f"{v:.2f} ml".replace(".", ",") + " ; non pénalisé : contrastée, SULpeak / SULmax "
+            + f"{lesion['sul_peak'] / sm:.2f}".replace(".", ",") + " (volume au seuil dépendant du seuil)", 0)
     else:
         add("volume", f"{v:.2f} ml".replace(".", ","), VOL_BRUIT if v < VOL_BRUIT_ML else VOL_PETIT if v < VOL_PETIT_ML
             else VOL_OK if v < VOL_GROS_ML else 0)
