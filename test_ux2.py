@@ -40,6 +40,14 @@ def test_modals_keep_ids_and_pdf_contract():
     assert "showModal()" in PAGE and 'if ($("ux2-sessions").open) $("ux2-sessions").close()' in PAGE
 
 
+def test_favorite_star_contrast_and_shape():
+    """Favori : ★ pleine + couleur --fav (sombre / clair), ☆ sinon, aria-pressed ; jamais barrée sur une ligne exclue."""
+    assert ":root { --fav: #ffd60a; } :root[data-theme=light] { --fav: #7a4f00; }" in PAGE
+    assert '#tbl td.fav button.favb[aria-pressed=true]' in PAGE and 'aria-pressed="${!!l.fav}"' in PAGE
+    assert '${l.fav ? "★" : "☆"}' in PAGE and "tr.excl td:not(.ok):not(.fav)" in PAGE
+    assert PAGE.count('class="ux2-star"') >= 3  # filtre, en-tête de colonne, choix de l'export
+
+
 def test_shortcuts_tab_replaces_help_dialog():
     """Onglet « Raccourcis » dans la même rangée que les autres ; ancien dialogue et son bouton supprimés ; texte d'usage déplacé."""
     tabs = PAGE[PAGE.index('role="tablist" aria-label="Panneau"'):PAGE.index('id="vgrip"')]

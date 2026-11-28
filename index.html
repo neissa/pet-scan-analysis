@@ -208,7 +208,7 @@
   td.rel b { display: inline-block; min-width: 2.2em; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; text-align: center; }
   .rel-haute { color: var(--s3); } .rel-moyenne { color: var(--warn); } .rel-faible { color: var(--label-3); }
   td.rel ul { margin: 2px 0 0; padding-left: 14px; color: var(--label-2); white-space: normal; min-width: 220px; }
-  tr.excl td:not(.ok) { color: var(--label-3); text-decoration: line-through; }   /* point exclu (physiologique ou décoché) */
+  tr.excl td:not(.ok):not(.fav) { color: var(--label-3); text-decoration: line-through; }   /* l'étoile reste lisible (ux2) */   /* point exclu (physiologique ou décoché) */
   /* --- Parcours guidé du suivi : 1 Référence → 2 Appliquer → 3 Avis ; l'état se lit au texte et à la forme (pas à la couleur seule) --- */
   .steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 8px 0 12px; padding: 0; }
   .steps li { position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--label-2); }
@@ -267,6 +267,13 @@
   kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
         background: var(--surface-2); font: 600 12px/1.6 var(--font); text-align: center; }
   /* --- ux2 : une seule barre en haut du panneau : onglets (défilent de côté si l'écran est étroit) + onglet-poignée de hauteur à droite --- */
+  /* --- ux2 : étoile des favoris : pleine ★ et ambre quand choisie (forme + couleur), vide ☆ en --label-2 sinon ; jamais barrée ni grisée.
+         Contrastes ★ : sombre #ffd60a 9,9:1 sur --surface, 8,0:1 sur --surface-2 (ligne courante / survolée), 6,5:1 sur --hover ;
+         clair #7a4f00 7,1:1 sur blanc, 5,7:1 sur --surface-2, 4,7:1 sur --hover. ☆ : 5,1:1 (sombre) / 7,3:1 (clair) sur --surface-2. --- */
+  :root { --fav: #ffd60a; } :root[data-theme=light] { --fav: #7a4f00; }
+  #tbl td.fav button.favb { font-size: 18px; line-height: 1; color: var(--label-2); }
+  #tbl td.fav button.favb:hover:not(:disabled) { color: var(--label); }
+  #tbl td.fav button.favb[aria-pressed=true], #tbl td.fav button.favb[aria-pressed=true]:hover:not(:disabled), .ux2-star { color: var(--fav); }
   /* --- ux2 : état du seuil PERCIST et de la détection (barre indéterminée discrète ; immobile si le système réduit les animations) --- */
   .ux2-thr { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
   .ux2-thr p { margin: 0; } #ux2-thrline { color: var(--label); font-weight: 600; } #ux2-detline { margin-top: 2px; }
@@ -603,7 +610,7 @@
         <span class="stepper"><button type="button" class="step" data-for="volmin" data-d="-1" aria-label="Diminuer le volume minimum" title="Diminuer (maintenir : répéter)">−</button><input id="volmin" type="number" value="0.1" step="0.1" min="0"><button type="button" class="step" data-for="volmin" data-d="1" aria-label="Augmenter le volume minimum" title="Augmenter (maintenir : répéter)">+</button></span></label>
       <p class="note" id="lescount"></p>
       <div id="percist" class="row" role="status"></div>
-      <label class="row"><span>Favoris seulement (★)</span>
+      <label class="row"><span><span>Favoris seulement (<span class="ux2-star">★</span>)</span></span>
         <input id="favonly" type="checkbox"></label>
       <!-- ===== Filtre de pertinence (lesKeep) : mémorisé dans le navigateur, clé « lesfilter » ===== -->
       <fieldset class="lfilter">
@@ -1167,7 +1174,7 @@ function renderLesions() {
   // accessibilité : en-tête = columnheader avec aria-sort, le tri est un vrai bouton dedans ; favori = bouton ; noms avec le n° du point
   $("tbl").innerHTML = "<tr>" + cols.map(([k, t]) => `<th data-k="${k}"${k === "organe" ? ' class="loc"' : ""} ` +
       `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="sortb" title="${k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne"}">` +
-      `${k === "fav" ? '<span aria-hidden="true">★</span><span class="vh">Favori</span>' : k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u)}` +
+      `${k === "fav" ? '<span class="ux2-star" aria-hidden="true">★</span><span class="vh">Favori</span>' : k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u)}` +
       `${k === key ? `<span aria-hidden="true">${dir > 0 ? " ▲" : " ▼"}</span>` : ""}</button></th>`).join("") + "</tr>" +
     rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="fav"><button type="button" class="favb" aria-pressed="${!!l.fav}" aria-label="Favori, point n° ${l.n}" title="Ajouter ou retirer des favoris">${l.fav ? "★" : "☆"}</button></td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
@@ -1889,7 +1896,7 @@ $("pdf").onclick = async () => {
 // ===== ux2 : modale « Exporter en PDF » : séances (« a », « b », « d:AAAA-MM-JJ » des dates enregistrées du suivi) et lésions choisies =====
 // Lésions : la page résout « cochées » (✓) et « favorites » (★, mémorisées dans le navigateur) en liste de pics [z, y, x] (champ « peak » de /lesions,
 // identifiant des favoris) ; mêmes points que le tableau (au-dessus du volume minimum).
-const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["favoris", "Favorites (★)", "aucune favorite"], ["toutes", "Toutes", "aucune lésion détectée"]];
+const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["favoris", 'Favorites (<span class="ux2-star">★</span>)', "aucune favorite"], ["toutes", "Toutes", "aucune lésion détectée"]];
 const ux2Iso = d => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
 function ux2PdfLesions() {
   const vmin = parseFloat($("volmin").value) || 0, favs = favSet(), vals = valMap(), shown = lesionList.filter(l => l.mtv_ml >= vmin);
