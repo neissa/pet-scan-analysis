@@ -40,7 +40,11 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 - **MIP rotatif** : projection d'intensité maximale, curseur d'angle et lecture ; trois MIP alignés sur une ligne en comparaison.
 - **Zoom et navigation** : molette = coupe, Ctrl + molette = zoom sous la souris, curseur de zoom, boutons −/+ à répétition, réinitialisation.
 - **Autocentrage** : recentre l'image sur le point courant à chaque changement.
-- **Thème** : clair, sombre ou identique au système (réglages).
+- **Thème** : clair, sombre ou identique au système (menu Réglages, roue crantée).
+- **Barre du haut** : « Charger » (séance A) est l'action principale ; séance B, « Comparer » et « Exporter PDF » (case « Sans identité ») restent secondaires ; la roue crantée ouvre le menu Réglages (thème, panneau latéral affiché ou non, accès aux données enregistrées).
+- **Lisibilité** : texte de base 13 px (jamais sous 12 px), espacements sur une échelle de 4/8 px, contrastes ≥ 4,5:1 en thèmes clair et sombre (valeurs mesurées en commentaire des jetons), accent cyan tiré du logo réservé à l'action principale et à l'état actif, cibles d'au moins 28 px (44 px au tactile). Les tableaux larges défilent seuls, sans faire défiler le panneau de côté.
+- **Écran d'accueil** : sans séance chargée, une carte centrée propose « Ouvrir un dossier DICOM » et les dossiers récents (s'ils sont activés), avec une phrase de confidentialité ; outils, séance B, export et panneau latéral n'apparaissent qu'une fois la séance ouverte.
+- **Panneau à onglets** : Image (affichage, mesures, organes, comparaison et alignement fin), Lésions (points de fixation, ganglions candidats), Suivi (carte de référence, avis, courbes, vignettes), Données (patient, données enregistrées). Flèches, Début et Fin au clavier ; badges de compteur (points affichés, avertissements du suivi) ; seul le contenu de l'onglet défile ; onglet actif mémorisé dans le navigateur (listé et supprimable dans « Données enregistrées »).
 - **Dates des séances** : JJ/mm, ou JJ/mm/aaaa si l'année diffère de l'année en cours.
 
 ### Points de fixation
@@ -65,6 +69,8 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 - **Évolution par lésion** : SUVmax B et Δ % dans le tableau.
 
 ### Suivi multi-dates (carte de référence)
+- **Avis en tête de l'onglet Suivi** : statut en grand (code, mot et symbole : ✓ réponse complète, ↘ partielle, → stable, ↗ progression, ? non évaluable), détail par date et tableau repliés dessous ; avertissements (comparabilité, conditions, grille) regroupés en un seul bloc repliable avec leur nombre, repris en badge sur l'onglet.
+- **Parcours guidé** : bandeau « 1 Référence → 2 Appliquer → 3 Avis » en tête de l'onglet Suivi ; chaque étape est marquée fait (coche), en cours (cadre épais, pastille pleine) ou bloquée (cadre pointillé) avec sa raison en une phrase (« aucune référence définie », « séance non recalée », « avis provisoire : enregistrer la date »…) ; seule l'action de l'étape en cours est en style primaire. État déduit des données déjà chargées par la page, rien de plus côté serveur.
 - **Définir comme référence** : les points retenus (✓) deviennent la carte du patient (position DICOM et voxel, date, SUVmax/SULmax, SULpeak, volume à 50 % du max local, organe) ; ajout d'un point au clic, renommage, note, exclusion, retrait.
 - **Patient reconnu** à l'ouverture d'une séance ; « Appliquer le suivi » (jamais automatique) recale la séance sur la référence (squelette au CT ; petite rotation rigide, ≤ 10° par axe, et translation sous-voxel retenues seulement si la corrélation gagne au moins 0,03, appliquées aux positions des lésions et non au TEP ; raffiné à ±15 mm par lésion ; corrélations avant/après, angles et translation affichés), puis mesure chaque lésion à sa position, sans seuil global (voxels de la vessie, des reins, du cœur et du cerveau écartés ; ⚠ « excrétion possible » si max > 20 ou à < 20 mm d'un rein, de la vessie ou de l'uretère estimé, la lésion restant mesurée) et propose les nouvelles fixations.
 - **Tableau de suivi** : une colonne par date (n dates), Δ % du SUVmax vs référence et vs date précédente ; « Enregistrer cette date » ajoute les mesures (nombres seulement) et les conditions de la séance (activité, poids, incorporation, machine, unité SUL/SUV, référence foie). MTV/TLG ne servent à aucun statut.
