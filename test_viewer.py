@@ -474,3 +474,38 @@ def test_follow_across_grid_spacings_resamples_reference_ct():
     w = resample(v, (2, 2, 2), (1, 1, 1))                                               # origine gardée, linéaire
     assert w.shape == (5, 7, 9) and w[0, 0, 0] == v[0, 0, 0] and w[2, 2, 2] == v[1, 1, 1]
     assert w[1, 0, 0] == (v[0, 0, 0] + v[1, 0, 0]) / 2
+
+
+@pytest.mark.parametrize("sp_b", [(2.0, 2.0, 2.0), (2.5, 2.5, 2.5)])
+def test_load_compare_resamples_b_on_a_grid(monkeypatch, sp_b):
+    """Séance B d'espacement différent : rééchantillonnée sur la grille de A, signalée, SUV de B lus sur sa grille native ;
+    même espacement : chemin inchangé (pas d'avertissement)."""
+    import numpy as np
+    import viewer
+    sp_a, c, d = (2.0, 2.0, 2.0), (80.0, 70.0, 100.0), (10.0, -10.0, 5.0)
+    suv_a, ct_a = _mm_session(sp_a, (0, 0, 0), 160, c)
+    suv_b, ct_b = _mm_session(sp_b, d, 200, c)
+    suv_b[tuple(round((a + b) / s) for a, b, s in zip(c, d, sp_b))] = 9.5   # pic natif unique, lissé par l'interpolation
+    monkeypatch.setattr(viewer, "load_suv", lambda folder, prog=None: (suv_b, sp_b, (0, 0, 0)))
+    monkeypatch.setattr(viewer, "ct_series", lambda folder, prog=None: None)
+    monkeypatch.setattr(viewer, "load_ct", lambda *a, **k: ct_b)
+    monkeypatch.setattr(viewer, "read_patient_info", lambda folder: {})
+    state = State()
+    state.set(suv_a, sp_a, ct_a)
+    state._load_compare("b", state.vol)
+    cmp = state.cmp
+    assert state.cmp_status == "ready" and cmp["suv"].shape == suv_a.shape and cmp["score"] > 0.5, state.cmp_message
+    want = tuple(round(v / s) for v, s in zip(d, sp_a))                    # b[p + d] = a[p], en voxels de A
+    assert max(abs(a - b) for a, b in zip(cmp["shift"], want)) <= 2, cmp["shift"]
+    srv = _server(state)
+    try:
+        cs = json.loads(_get(srv, "/cstatus")[1])
+        les = json.loads(_get(srv, "/lesions?thr=4")[1])
+    finally:
+        srv.shutdown()
+    if sp_b == sp_a:
+        assert cmp["warning"] is None and cmp["native"] is None and cs["warning"] is None
+    else:
+        assert "B rééchantillonnée de 2,50 × 2,50 × 2,50 à 2,00 × 2,00 × 2,00 mm" in cs["warning"]
+        assert cmp["suv"].max() < 9.4                                      # le TEP interpolé lisse le pic...
+    assert les[0]["suv_b"] == pytest.approx(9.5)                           # ...mais le tableau lit la grille native

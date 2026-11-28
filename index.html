@@ -1121,7 +1121,7 @@ async function watchCompare() {
       const mm = (s.shift_mm || []).map(v => String(v).replace(".", ",")).join(" ; ");
       $("cinfo").textContent = `A : ${s.date_a || "?"}${s.weight_a ? " (" + s.weight_a + ")" : ""} · B : ${s.date_b || "?"}${s.weight_b ? " (" + s.weight_b + ")" : ""}. ` +
         `B décalée de (z ; y ; x) = ${mm} mm` + (s.score != null ? `, corrélation du squelette ${String(s.score.toFixed(2)).replace(".", ",")}` : ", sans recalage (pas de CT)") +
-        ". Translation seule : la tête et les membres peuvent rester décalés. Les SUV ne sont comparables que si les conditions d'acquisition sont proches.";
+        ". Translation seule : la tête et les membres peuvent rester décalés. Les SUV ne sont comparables que si les conditions d'acquisition sont proches." + (s.warning ? ` ⚠ ${s.warning}.` : "");
       rev++; lesions(); refresh();
     }
     return;

@@ -162,13 +162,19 @@ def _organs_overlay(rgb, lab):
     return rgb
 
 
-def _add_b(lesions, bsuv, spacing, radius_mm=12, rel=(0, 0, 0)):
+def _add_b(lesions, bsuv, spacing, radius_mm=12, rel=(0, 0, 0), native=None):
     """Évolution des lésions : pour chacune (séance A), SUVmax de la séance B autour du même point et variation en %.
     Le recalage est approximatif (translation seule) : on cherche le max dans un rayon de `radius_mm`.
-    rel = décalage manuel de B moins celui de A (voxels) : le point de B correspondant au pic p de A est p + rel."""
+    rel = décalage manuel de B moins celui de A (voxels) : le point de B correspondant au pic p de A est p + rel.
+    native = (TEP de B sur sa grille native, son espacement, décalage du recalage) quand B a été rééchantillonnée :
+    le max est lu sur la grille native (indice natif = (p + rel + décalage) × espacement A / espacement B), jamais interpolé."""
+    k, base = [1.0] * 3, (0, 0, 0)
+    if native is not None:
+        bsuv, sp_b, base = native
+        k, spacing = [a / b for a, b in zip(spacing, sp_b)], sp_b
     r = [max(1, round(radius_mm / s)) for s in spacing]
     for lesion in lesions:
-        z, y, x = (p + d for p, d in zip(lesion["peak"], rel))
+        z, y, x = (int(round((p + d + o) * f)) for p, d, o, f in zip(lesion["peak"], rel, base, k))
         lo = [max(0, c - n) for c, n in zip((z, y, x), r)]
         hi = [max(0, c + n + 1) for c, n in zip((z, y, x), r)]  # max(0, …) : une fenêtre entièrement hors volume reste vide
         win = bsuv[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]]
@@ -518,13 +524,18 @@ class State:
         try:
             prog = lambda f: setattr(self, "cmp_progress", f)
             suv, spacing, origin = load_suv(folder, _scaled(prog, 0, 0.35))
-            if any(abs(a - b) > 0.1 * a for a, b in zip(vol[1], spacing)):
-                raise SystemExit("Grilles incompatibles : espacement " + " × ".join(f"{s:.2f}" for s in spacing) +
-                                 " mm contre " + " × ".join(f"{s:.2f}" for s in vol[1]) + " mm")
             series = ct_series(folder, _scaled(prog, 0.35, 0.45))
             ctb = load_ct(folder, suv.shape, spacing, origin, default_ct_uid(series, origin) if series else None, series,
                           _scaled(prog, 0.45, 0.8))
             patient = read_patient_info(folder)
+            warning, native_suv = None, suv
+            if not same_grid(vol[1], spacing):  # B ramenée à l'espacement de A (même origine) pour l'affichage et le recalage
+                mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
+                warning = (f"B rééchantillonnée de {mm(spacing)} à {mm(vol[1])} mm (linéaire) : TEP de B interpolé pour l'affichage "
+                           "(différence, mélange) seulement ; les SUV de B du tableau des lésions restent lues sur sa grille native ; mesure manuelle sur B approchée")
+                self.cmp_message = "Rééchantillonnage de la séance B…"
+                suv = resample(suv, spacing, vol[1], order=1, fill=0.0)
+                ctb = resample(ctb, spacing, vol[1], order=1, fill=-1000) if ctb is not None else None
             if vol[2] is None or ctb is None:
                 shift, score = (0, 0, 0), None  # pas de CT pour recaler : on garde l'alignement des grilles, sans recalage
             else:
@@ -532,6 +543,7 @@ class State:
                 self.cmp_progress = 0.85
                 shift, score = estimate_shift(vol[2], ctb)
             shift = tuple(int(s) for s in shift)
+            native = (native_suv, spacing, shift) if warning else None  # SUV de B lues sur sa grille native (`_add_b`)
             aligned = (shift_volume(suv, shift, vol[0].shape, 0.0),
                        shift_volume(ctb, shift, vol[0].shape, -1000) if ctb is not None else None)
         except SystemExit as e:
@@ -540,7 +552,8 @@ class State:
             self.cmp_status, self.cmp_message = "error", f"{type(e).__name__} : {e}"
         else:
             if self.vol is vol:  # la séance A n'a pas changé pendant le calcul
-                self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score}
+                self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score,
+                            "warning": warning, "native": native}
                 self.cmp_status, self.cmp_message = "ready", ""
         self.cmp_progress = None
 
@@ -697,7 +710,7 @@ def make_handler(state):
                                        "date_a": pa.get("Date de l'examen"), "date_b": c["patient"].get("Date de l'examen") if c else None,
                                        "weight_a": pa.get("Poids"), "weight_b": c["patient"].get("Poids") if c else None,
                                        "shift_mm": [round(s * v, 1) for s, v in zip(c["shift"], vol[1])] if c and vol else None,
-                                       "score": c["score"] if c else None})
+                                       "score": c["score"] if c else None, "warning": c.get("warning") if c else None})
                 if u.path == "/mips":  # avancement du calcul du MIP rotatif (l'angle 0 est toujours disponible)
                     return self._json({"ready": 0 if state.mips is None else len(state.mips) + 1, "total": len(ANGLES)})
                 if u.path == "/bar" and q.get("cmap") in CMAPS:
@@ -755,7 +768,7 @@ def make_handler(state):
                                                     "excretion": any(_seg_dist(pmm, a, b) < 20 for a, b in ure),
                                                     "suivi": next((c for p, c in sui if np.linalg.norm(p - pmm) <= 15), None)})
                     rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
-                    return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel) if state.cmp else les)
+                    return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
                 if u.path == "/percist":  # unité (SUL ou repli SUV) et référence hépatique ; les lésions restent dans /lesions
                     org, si = state.organs, state.sul
                     ref, msg = None, ("Référence foie indisponible : pas de CT" if ctv is None
