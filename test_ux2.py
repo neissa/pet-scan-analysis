@@ -43,6 +43,17 @@ def test_autocenter_zooms_on_current_lesion():
     assert '$("reset").onclick = () => { for (const [v] of views) zoom[v] = { z: 1, x0: 0, y0: 0 }' in PAGE
 
 
+def test_threshold_status_block():
+    """Bloc d'état du seuil en tête de « Points de fixation » : zone polie, aria-busy, barre indéterminée sans animation si réduite."""
+    sec = PAGE[PAGE.index("<summary>Points de fixation</summary>"):]
+    assert sec.index('id="ux2-thr"') < sec.index('id="thrmode"')
+    assert 'id="ux2-thr" class="ux2-thr" aria-live="polite" aria-busy="false"' in PAGE
+    assert "@media (prefers-reduced-motion: reduce) { .ux2-indet i { animation: none" in PAGE
+    for s in ("Calcul du seuil PERCIST en cours : segmentation du foie…", "Seuil utilisé : ", "PERCIST : 1,5 × ",
+              "Référence foie indisponible → seuil manuel", "Détection des lésions…", "détectée"):
+        assert s in PAGE, s
+
+
 def test_resize_grip_merged_into_tab_bar():
     """Poignée de hauteur dans la barre des onglets (hors du tablist), clavier et mémorisation « insph » gardés."""
     bar = PAGE[PAGE.index('<div class="ux2-tabbar">'):PAGE.index('id="panes"')]

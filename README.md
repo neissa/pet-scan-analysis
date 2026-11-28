@@ -52,6 +52,7 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 
 ### Points de fixation
 - **Détection par seuil SUV** : SUVmax, SUVmean, MTV, TLG et pic par lésion. Seuil, volume minimum et durée du verrou se règlent avec un bouton − à gauche et un bouton + à droite du champ, sur la même ligne que l'intitulé (répétition en maintenant), ou au clavier.
+- **État du seuil** (en tête de « Points de fixation », annoncé poliment aux lecteurs d'écran) : « Calcul du seuil PERCIST en cours : segmentation du foie… » avec une barre discrète (immobile si le système réduit les animations) tant que la référence foie attend les organes — la détection tourne en attendant au seuil manuel —, puis « Seuil utilisé : 4,50 SUV (PERCIST : 1,5 × 1,90 + 2 × 0,35 = 3,55 SUL) », ou la raison du repli (« Référence foie indisponible → seuil manuel 2,5 SUV » et pourquoi) ; dessous, « Détection des lésions… » puis « N lésions détectées ». Aucune route serveur en plus (`/percist`, `/lesions`).
 - **Filtre de volume** : masque les petites lésions sous un volume minimal (mL), avec compteur.
 - **Tableau triable** : tri par n'importe quelle colonne, y compris la distance au dernier point cliqué.
 - **Favoris** : étoile pour garder des points et y revenir.
