@@ -117,18 +117,18 @@ def set_config(**kw):
 
 
 def recent():
-    """Dossiers récents ; vide tant que l'option n'est pas activée (désactivée par défaut) ou si les données sont verrouillées."""
+    """Dossiers récents ; vide tant que l'option n'est pas activée (désactivée par défaut) ou hors session (verrou actif)."""
     try:
-        c = config()
+        c = config() if session_ok(_S["token"], touch=False) else None
     except Locked:
-        return []
-    return c["recent"] if c["recent_on"] else []
+        c = None
+    return c["recent"] if c and c["recent_on"] else []
 
 
 def remember(folder):
     try:
         c = config()
-        if c["recent_on"]:
+        if c["recent_on"] and session_ok(_S["token"], touch=False):
             set_config(recent=([folder] + [f for f in c["recent"] if f != folder])[:8])
     except Locked:  # verrouillé : on n'écrit rien, l'ouverture de la séance continue
         pass
@@ -239,52 +239,86 @@ def _derive(phrase, s):
     return base64.urlsafe_b64encode(k[:32]), k[32:].hex()
 
 
-def status():
-    """État affiché dans le panneau : bibliothèque disponible, chiffrement actif, déverrouillé."""
+def status(token=None):
+    """État affiché dans le panneau (sans prolonger la session) : bibliothèque disponible, verrou, chiffrement, déverrouillé."""
     s = _secu()
-    return {"crypto": crypto_ok(), "chiffre": bool(s and s.get("chiffre")), "ouvert": not (s and s.get("chiffre")) or _S["fernet"] is not None}
+    return {"crypto": crypto_ok(), "verrou": bool(s), "chiffre": bool(s and s.get("chiffre")),
+            "ouvert": session_ok(token, touch=False), "idle_min": s["idle_min"] if s else 15}
 
 
 def _data_files():
     return [p for p in _files("all") if p.name != SECU and not p.name.endswith(".tmp")]
 
 
-def enable(phrase):
-    """Chiffre en place tout le dossier de données avec une nouvelle phrase secrète (au moins 8 caractères)."""
-    if not crypto_ok():
+def enable(phrase, chiffre=True, idle_min=15):
+    """Pose le verrou (phrase secrète de 8 caractères au moins, session expirée après idle_min minutes d'inactivité) et,
+    si chiffre, chiffre en place tout le dossier de données. Renvoie le jeton de la session ouverte."""
+    if chiffre and not crypto_ok():
         raise ValueError("chiffrement indisponible : installez la bibliothèque cryptography (pip install -e .[chiffrement])")
     if not isinstance(phrase, str) or len(phrase) < 8:
         raise ValueError("phrase secrète trop courte (8 caractères au moins)")
+    idle = int(idle_min)
+    if not 1 <= idle <= 240:
+        raise ValueError("délai d'inactivité entre 1 et 240 minutes")
     with _LOCK:
         if _secu():
-            raise ValueError("chiffrement déjà actif")
-        s = {"version": 1, "salt": secrets.token_hex(16), **SCRYPT, "chiffre": True}
+            raise ValueError("protection déjà active")
+        s = {"version": 1, "salt": secrets.token_hex(16), **SCRYPT, "chiffre": bool(chiffre), "idle_min": idle}
         key, s["verif"] = _derive(phrase, s)
         contents = [(p, _load(p, None)) for p in _data_files()]  # lus en clair avant la bascule
         _put(DIR / SECU, json.dumps(s).encode(), None)  # dès ici, un fichier encore clair reste lisible (migration interrompue)
-        _S["fernet"] = Fernet(key)
-        for p, b in contents:
-            if b is not None:
-                _put(p, b, _S["fernet"])
+        _S["fernet"] = Fernet(key) if chiffre else None
+        if chiffre:
+            for p, b in contents:
+                if b is not None:
+                    _put(p, b, _S["fernet"])
+        return _open_session()
 
 
 def unlock(phrase):
-    """Garde la clé en mémoire si la phrase est juste ; ValueError sinon (rien n'est modifié sur le disque)."""
-    with _LOCK:
+    """Jeton de session si la phrase est juste (clé gardée en mémoire) ; ValueError sinon, sans rien modifier sur le disque.
+    Chaque échec impose un délai croissant (1, 2, 4… s, 5 min au plus) pendant lequel tout essai est refusé (Retry)."""
+    with _LOCK:  # essais sérialisés : le délai ne se contourne pas par des requêtes parallèles
         s = _secu()
         if not s:
-            raise ValueError("aucun chiffrement actif")
+            raise ValueError("aucune protection active")
+        wait = _S["until"] - _now()
+        if wait > 0:
+            raise Retry(math.ceil(wait))
         key, verif = _derive(phrase, s)
         if not hmac.compare_digest(verif, s["verif"]):
+            _S["fails"] += 1
+            _S["until"] = _now() + min(2 ** (_S["fails"] - 1), 300)
             raise ValueError("phrase secrète incorrecte")
         if s.get("chiffre"):
             if not crypto_ok():
                 raise ValueError("chiffrement indisponible : installez la bibliothèque cryptography")
             _S["fernet"] = Fernet(key)
+        _S["fails"] = 0
+        return _open_session()
+
+
+def _open_session():
+    _S.update(token=secrets.token_urlsafe(32), seen=_now())
+    return _S["token"]
+
+
+def session_ok(token, touch=True):
+    """Vrai sans verrou, ou si `token` est le jeton de la session en cours et non expiré (touch : prolonge la session)."""
+    s = _secu()
+    if not s:
+        return True
+    if _expired(s):
+        lock()
+    if not (_S["token"] and isinstance(token, str) and hmac.compare_digest(token, _S["token"])):
+        return False
+    if touch:
+        _S["seen"] = _now()
+    return True
 
 
 def disable():
-    """Déchiffre en place tout le dossier (déverrouillé seulement) puis retire le chiffrement."""
+    """Retire le verrou (session ouverte seulement, contrôlée par le serveur) et déchiffre en place tout le dossier."""
     with _LOCK:
         f = _fernet()
         contents = [(p, _load(p, f)) for p in _data_files()]
@@ -296,5 +330,5 @@ def disable():
 
 
 def lock():
-    """Oublie la clé (et la session) : les fichiers chiffrés redeviennent illisibles jusqu'au prochain déverrouillage."""
+    """Oublie la clé et le jeton : données illisibles (chiffrées) ou refusées (verrou) jusqu'au prochain déverrouillage."""
     _S.update(fernet=None, token=None)

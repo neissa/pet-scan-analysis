@@ -351,10 +351,13 @@
         <div id="senable" hidden>
           <label class="row"><span>Nouvelle phrase secrète (8 caractères au moins)</span><input type="password" id="snew" autocomplete="new-password" minlength="8"></label>
           <label class="row"><span>Confirmer la phrase</span><input type="password" id="snew2" autocomplete="new-password"></label>
-          <p class="warn">⚠ Phrase oubliée = données perdues : aucune récupération possible.</p>
-          <div class="btns"><button id="son">Chiffrer les données…</button></div>
+          <label class="check"><input type="checkbox" id="scrypt" checked aria-describedby="scryptwhy"> <span>Chiffrer aussi les fichiers</span></label>
+          <p id="scryptwhy" class="hint"></p>
+          <label class="row"><span>Verrouiller après (minutes d'inactivité)</span><input type="number" id="sidle" min="1" max="240" value="15"></label>
+          <p class="warn">⚠ Phrase oubliée = données perdues si les fichiers sont chiffrés : aucune récupération possible.</p>
+          <div class="btns"><button id="son">Protéger les données…</button></div>
         </div>
-        <div id="sopenbox" class="btns" hidden><button id="slock">Verrouiller maintenant</button><button id="soff">Déchiffrer…</button></div>
+        <div id="sopenbox" class="btns" hidden><button id="slock">Verrouiller maintenant</button><button id="soff">Retirer la protection…</button></div>
         <p id="smsg" class="warn" role="alert"></p>
       </fieldset>
     </details>
@@ -1676,12 +1679,14 @@ $("datasec").ontoggle = () => { if ($("datasec").open) loadData(); };
 async function loadSecu() {
   const s = await fetch("/secu").then(x => x.json());
   $("sunlock").hidden = s.ouvert;
-  $("senable").hidden = !s.ouvert || s.chiffre;
-  $("sopenbox").hidden = !s.ouvert || !s.chiffre;
-  $("son").disabled = !s.crypto;
-  $("sstate").textContent = s.chiffre ? (s.ouvert ? "Fichiers chiffrés, déverrouillés pour cette session." : "Fichiers chiffrés et verrouillés.")
-    : s.crypto ? "Fichiers en clair (chiffrement désactivé)."
-    : "Fichiers en clair. Chiffrement indisponible : bibliothèque « cryptography » absente (pip install -e .[chiffrement] ; absente aussi de l'appli Android).";
+  $("senable").hidden = s.verrou;
+  $("sopenbox").hidden = !s.verrou || !s.ouvert;
+  $("scrypt").disabled = !s.crypto; if (!s.crypto) $("scrypt").checked = false;
+  $("scryptwhy").textContent = s.crypto ? "Clé dérivée de la phrase (scrypt), fichiers chiffrés et authentifiés (Fernet) ; sans cette case, verrou seul (fichiers en clair)."
+    : "Chiffrement indisponible : bibliothèque « cryptography » absente (pip install -e .[chiffrement] ; absente aussi de l'appli Android). Verrou seul possible.";
+  const fich = s.chiffre ? "fichiers chiffrés" : "fichiers en clair";
+  $("sstate").textContent = !s.verrou ? "Aucune protection : fichiers en clair, panneau ouvert."
+    : s.ouvert ? `Déverrouillé (${fich}) ; verrouillage après ${s.idle_min} min d'inactivité.` : `Verrouillé (${fich}) : saisissez la phrase secrète.`;
   return s;
 }
 async function secuPost(path, body) {
@@ -1693,15 +1698,17 @@ async function secuPost(path, body) {
 $("son").onclick = async () => {
   const a = $("snew").value;
   if (a !== $("snew2").value) { $("smsg").textContent = "Les deux phrases diffèrent."; return; }
-  if (!confirm("Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
-               "définitivement perdues : aucune récupération n'est possible.")) return;
+  const chiffre = $("scrypt").checked;
+  if (!confirm(chiffre ? "Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
+                         "définitivement perdues : aucune récupération n'est possible."
+                       : "Verrouiller le panneau et les routes de données par une phrase secrète (fichiers laissés en clair) ?")) return;
   $("snew").value = $("snew2").value = "";
-  await secuPost("/secu/enable", { phrase: a });
+  await secuPost("/secu/enable", { phrase: a, chiffre, idle_min: +$("sidle").value });
 };
 $("sopen").onclick = () => { const p = $("sphrase").value; $("sphrase").value = ""; return secuPost("/secu/unlock", { phrase: p }); };
 $("sphrase").onkeydown = e => { if (e.key === "Enter") $("sopen").click(); };
 $("slock").onclick = () => secuPost("/secu/lock");
-$("soff").onclick = () => confirm("Déchiffrer : les fichiers seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
+$("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
 
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();
