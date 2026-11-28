@@ -1,33 +1,103 @@
 """Seul stockage sur disque de l'appli : un dossier dédié (réglages, dossiers récents, cartes de lésions de référence).
 Patients pseudonymisés : un patient = empreinte SHA-256 (sel aléatoire local) de l'identifiant + date de naissance ;
-jamais de nom, d'identifiant ni de date de naissance en clair. Tout se supprime depuis le panneau « Données »."""
+jamais de nom, d'identifiant ni de date de naissance en clair. Tout se supprime depuis le panneau « Données ».
+
+Chiffrement optionnel (désactivé par défaut) : clé dérivée de la phrase secrète par scrypt (stdlib), fichiers chiffrés et
+authentifiés par Fernet (bibliothèque `cryptography`, dépendance optionnelle). La phrase et la clé ne vivent qu'en mémoire
+du processus ; phrase oubliée = données perdues. `securite.json` (en clair : sel, paramètres scrypt, vérificateur, délai)
+signale le verrou ; sans lui, rien ne change."""
+import base64
 import hashlib
+import hmac
 import json
+import math
 import os
 import re
 import secrets
+import threading
+import time
 from pathlib import Path
+
+try:
+    from cryptography.fernet import Fernet, InvalidToken
+except ImportError:  # dépendance optionnelle : pip install -e .[chiffrement]
+    Fernet, InvalidToken = None, ValueError
 
 # PETSCAN_CONFIG (appli Android) : ancien fichier de réglages ; le dossier de données est à côté.
 _CFG = os.environ.get("PETSCAN_CONFIG")
 DIR = Path(_CFG).parent / "netscan" if _CFG else Path.home() / ".netscan"
 LEGACY = [Path(_CFG)] if _CFG else [Path.home() / ".pet-scan-analysis.json"]  # migrés puis supprimés
 _KEY = re.compile(r"^[0-9a-f]{64}$")
+SECU = "securite.json"
+SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}  # ~32 Mo, ~0,1 s par essai
+_LOCK = threading.RLock()  # migration et déverrouillage : un seul à la fois (les essais de phrase sont donc sérialisés)
+_S = {"fernet": None, "token": None, "seen": 0.0, "fails": 0, "until": 0.0}  # session : mémoire du processus seulement
+_now = time.monotonic
+
+
+class Locked(Exception):
+    """Données chiffrées ou verrouillées : déverrouiller d'abord (phrase secrète)."""
+
+
+class Retry(Exception):
+    """Trop d'essais de phrase secrète : attendre `self.args[0]` secondes."""
+
+
+def _secu():
+    try:
+        return json.loads((DIR / SECU).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _expired(s):
+    return _S["token"] is not None and _now() - _S["seen"] > s["idle_min"] * 60
+
+
+def _fernet():
+    """None si les fichiers sont en clair ; le chiffreur s'ils sont chiffrés et déverrouillés ; Locked sinon."""
+    s = _secu()
+    if not (s and s.get("chiffre")):
+        return None
+    if _expired(s):  # inactivité : la clé est oubliée au premier accès après expiration
+        lock()
+    if _S["fernet"] is None:
+        raise Locked("données verrouillées")
+    return _S["fernet"]
+
+
+def _load(path, f=False):
+    """Contenu (octets, déchiffré) ou None. Un fichier resté en clair (migration interrompue) reste lisible."""
+    f = _fernet() if f is False else f
+    try:
+        b = path.read_bytes()
+    except OSError:
+        return None
+    try:
+        return f.decrypt(b) if f and b.startswith(b"gAAAAA") else b  # « gAAAAA » : en-tête d'un jeton Fernet
+    except InvalidToken:
+        return None
 
 
 def _read(path, default):
+    b = _load(path)
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return default if b is None else json.loads(b)
+    except ValueError:
         return default
 
 
-def _write(path, obj, raw=False):
-    """Écriture atomique : fichier temporaire puis remplacement (jamais de fichier à moitié écrit)."""
+def _put(path, data, f):
+    """Écriture atomique : fichier temporaire puis remplacement (jamais de fichier à moitié écrit). Chiffré AVANT
+    l'écriture du temporaire : aucun octet en clair sur le disque quand le chiffrement est actif."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(obj if raw else json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    tmp.write_bytes(f.encrypt(data) if f else data)
     os.replace(tmp, path)
+
+
+def _write(path, obj, raw=False):
+    _put(path, (obj if raw else json.dumps(obj, ensure_ascii=False)).encode("utf-8"), _fernet())
 
 
 def config():
@@ -47,27 +117,33 @@ def set_config(**kw):
 
 
 def recent():
-    """Dossiers récents ; vide tant que l'option n'est pas activée (désactivée par défaut)."""
-    c = config()
-    return c["recent"] if c["recent_on"] else []
+    """Dossiers récents ; vide tant que l'option n'est pas activée (désactivée par défaut) ou hors session (verrou actif)."""
+    try:
+        c = config() if session_ok(_S["token"], touch=False) else None
+    except Locked:
+        c = None
+    return c["recent"] if c and c["recent_on"] else []
 
 
 def remember(folder):
-    c = config()
-    if c["recent_on"]:
-        set_config(recent=([folder] + [f for f in c["recent"] if f != folder])[:8])
+    try:
+        c = config()
+        if c["recent_on"] and session_ok(_S["token"], touch=False):
+            set_config(recent=([folder] + [f for f in c["recent"] if f != folder])[:8])
+    except Locked:  # verrouillé : on n'écrit rien, l'ouverture de la séance continue
+        pass
 
 
 def _salt(create):
     p = DIR / "salt"
-    try:
-        return p.read_text(encoding="ascii").strip()
-    except OSError:
-        if not create:
-            return None
-        s = secrets.token_hex(32)
-        _write(p, s, raw=True)
-        return s
+    b = _load(p)
+    if b:
+        return b.decode("ascii").strip()
+    if not create:
+        return None
+    s = secrets.token_hex(32)
+    _write(p, s, raw=True)
+    return s
 
 
 def patient_key(patient, create=False):
@@ -90,6 +166,36 @@ def load_map(key):
 
 def save_map(key, m):
     _write(_pfile(key), m)
+
+
+# Export pseudonymisé : un texte n'est gardé que sous un champ connu et s'il a la forme attendue (date, numéro de lésion,
+# nombre avec unité), ou s'il s'agit d'un libellé produit par l'appli, jamais saisi (statut, organe segmenté, unité, drapeaux).
+_DATE, _NUM = re.compile(r"^\d{2}/\d{2}/\d{4}$"), re.compile(r"^-?\d+(?:[.,]\d+)? (?:kg|MBq|min)$")
+_TXT = {"ref_date": _DATE, "since": _DATE, "id": re.compile(r"^L\d+$"), "Activité injectée": _NUM, "Poids": _NUM, "Incorporation": _NUM}
+_VOCAB = {"status", "organe", "unit", "flags", "contact", "cancer", "methode"}
+_DROP = object()
+
+
+def _pseudo(v, k=None):
+    if isinstance(v, dict):
+        return {kk: x for kk, x in ((kk, _pseudo(x, kk)) for kk, x in v.items()) if x is not _DROP}
+    if isinstance(v, list):
+        return [x for x in (_pseudo(x, k) for x in v) if x is not _DROP]
+    if isinstance(v, str):
+        return v if (k in _TXT and _TXT[k].match(v)) or (k in _VOCAB and len(v) <= 40) else _DROP
+    return v if v is None or isinstance(v, (bool, int, float)) else _DROP
+
+
+def export_map(key, dossier=False):
+    """Carte de suivi pseudonymisée (nombres, dates, positions) : ni nom, identifiant, naissance, texte libre (nom ou note
+    des lésions), machine ni chemin ; dossier=True ajoute le seul dernier segment du dossier de référence."""
+    m = load_map(key)
+    if not m:
+        return None
+    out = {"format": "netscan-suivi-pseudonymise", **_pseudo({k: v for k, v in m.items() if k != "folder"})}
+    if dossier:
+        out["dossier"] = re.split(r"[\\/]", str(m.get("folder") or "").rstrip("\\/"))[-1]
+    return out
 
 
 def date_key(d):
@@ -144,4 +250,115 @@ def delete(what, key=None):
                 d.rmdir()
             except OSError:
                 pass
+        lock()  # securite.json supprimé avec le reste : plus de verrou ni de clé
     return len(files)
+
+
+# --- Chiffrement optionnel du dossier de données ---
+
+def crypto_ok():
+    return Fernet is not None
+
+
+def _derive(phrase, s):
+    """(clé Fernet, vérificateur hex) dérivés de la phrase par scrypt : 32 octets de clé, 32 de vérificateur."""
+    if not isinstance(phrase, str) or not phrase:
+        raise ValueError("phrase secrète vide")
+    k = hashlib.scrypt(phrase.encode("utf-8"), salt=bytes.fromhex(s["salt"]), n=s["n"], r=s["r"], p=s["p"],
+                       maxmem=256 * s["r"] * s["n"], dklen=64)
+    return base64.urlsafe_b64encode(k[:32]), k[32:].hex()
+
+
+def status(token=None):
+    """État affiché dans le panneau (sans prolonger la session) : bibliothèque disponible, verrou, chiffrement, déverrouillé."""
+    s = _secu()
+    return {"crypto": crypto_ok(), "verrou": bool(s), "chiffre": bool(s and s.get("chiffre")),
+            "ouvert": session_ok(token, touch=False), "idle_min": s["idle_min"] if s else 15}
+
+
+def _data_files():
+    return [p for p in _files("all") if p.name != SECU and not p.name.endswith(".tmp")]
+
+
+def enable(phrase, chiffre=True, idle_min=15):
+    """Pose le verrou (phrase secrète de 8 caractères au moins, session expirée après idle_min minutes d'inactivité) et,
+    si chiffre, chiffre en place tout le dossier de données. Renvoie le jeton de la session ouverte."""
+    if chiffre and not crypto_ok():
+        raise ValueError("chiffrement indisponible : installez la bibliothèque cryptography (pip install -e .[chiffrement])")
+    if not isinstance(phrase, str) or len(phrase) < 8:
+        raise ValueError("phrase secrète trop courte (8 caractères au moins)")
+    idle = int(idle_min)
+    if not 1 <= idle <= 240:
+        raise ValueError("délai d'inactivité entre 1 et 240 minutes")
+    with _LOCK:
+        if _secu():
+            raise ValueError("protection déjà active")
+        s = {"version": 1, "salt": secrets.token_hex(16), **SCRYPT, "chiffre": bool(chiffre), "idle_min": idle}
+        key, s["verif"] = _derive(phrase, s)
+        contents = [(p, _load(p, None)) for p in _data_files()]  # lus en clair avant la bascule
+        _put(DIR / SECU, json.dumps(s).encode(), None)  # dès ici, un fichier encore clair reste lisible (migration interrompue)
+        _S["fernet"] = Fernet(key) if chiffre else None
+        if chiffre:
+            for p, b in contents:
+                if b is not None:
+                    _put(p, b, _S["fernet"])
+        return _open_session()
+
+
+def unlock(phrase):
+    """Jeton de session si la phrase est juste (clé gardée en mémoire) ; ValueError sinon, sans rien modifier sur le disque.
+    Chaque échec impose un délai croissant (1, 2, 4… s, 5 min au plus) pendant lequel tout essai est refusé (Retry)."""
+    with _LOCK:  # essais sérialisés : le délai ne se contourne pas par des requêtes parallèles
+        s = _secu()
+        if not s:
+            raise ValueError("aucune protection active")
+        wait = _S["until"] - _now()
+        if wait > 0:
+            raise Retry(math.ceil(wait))
+        key, verif = _derive(phrase, s)
+        if not hmac.compare_digest(verif, s["verif"]):
+            _S["fails"] += 1
+            _S["until"] = _now() + min(2 ** (_S["fails"] - 1), 300)
+            raise ValueError("phrase secrète incorrecte")
+        if s.get("chiffre"):
+            if not crypto_ok():
+                raise ValueError("chiffrement indisponible : installez la bibliothèque cryptography")
+            _S["fernet"] = Fernet(key)
+        _S["fails"] = 0
+        return _open_session()
+
+
+def _open_session():
+    _S.update(token=secrets.token_urlsafe(32), seen=_now())
+    return _S["token"]
+
+
+def session_ok(token, touch=True):
+    """Vrai sans verrou, ou si `token` est le jeton de la session en cours et non expiré (touch : prolonge la session)."""
+    s = _secu()
+    if not s:
+        return True
+    if _expired(s):
+        lock()
+    if not (_S["token"] and isinstance(token, str) and hmac.compare_digest(token, _S["token"])):
+        return False
+    if touch:
+        _S["seen"] = _now()
+    return True
+
+
+def disable():
+    """Retire le verrou (session ouverte seulement, contrôlée par le serveur) et déchiffre en place tout le dossier."""
+    with _LOCK:
+        f = _fernet()
+        contents = [(p, _load(p, f)) for p in _data_files()]
+        for p, b in contents:
+            if b is not None:
+                _put(p, b, None)
+        (DIR / SECU).unlink(missing_ok=True)
+        lock()
+
+
+def lock():
+    """Oublie la clé et le jeton : données illisibles (chiffrées) ou refusées (verrou) jusqu'au prochain déverrouillage."""
+    _S.update(fernet=None, token=None)

@@ -146,6 +146,8 @@
   details.subsec { margin-top: 8px; } details.subsec > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; color: var(--label-2); }
   #ftbl td.ok { white-space: nowrap; } #ftbl button { padding: 0 5px; min-width: 0; min-height: 0; }   /* actions d'une lésion suivie */
   #dlist { overflow-wrap: anywhere; }
+  #secu input { font: inherit; color: var(--label); min-height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); padding: 3px 10px; }
+  #secu input[type=checkbox] { min-height: 0; } #smsg:empty { display: none; }
   td.up { color: var(--up); } td.down { color: var(--down); }   /* évolution d'un point de fixation : hausse / baisse */
   /* indice de pertinence : nombre + classe écrite (la couleur ne porte pas seule l'information) */
   td.rel { text-align: left; white-space: nowrap; } td.rel summary { cursor: pointer; list-style: none; } td.rel summary::-webkit-details-marker { display: none; }
@@ -186,6 +188,7 @@
     <button id="cload">Comparer</button>
   </div>
   <div class="tb-trail">
+    <label class="check" title="Coché : le PDF ne contient pas le cadre patient (nom, identifiant, naissance…)"><input type="checkbox" id="pdfanon" checked> <span>Sans identité</span></label>
     <button id="pdf" class="primary">Exporter PDF</button>
     <button id="gear" aria-label="Réglages" title="Afficher / masquer le panneau de réglages" aria-controls="inspector" aria-expanded="true">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -345,6 +348,34 @@
         <button id="ddel">Supprimer…</button>
       </div>
       <div id="dlist" class="hint"></div>
+      <!-- Protection du dossier de données (store.py) : phrase secrète envoyée en POST, gardée en mémoire du serveur seulement -->
+      <fieldset class="layers" id="secu">
+        <legend>Protection des données</legend>
+        <p id="sstate" class="hint" role="status" aria-live="polite"></p>
+        <div id="sunlock" hidden>
+          <label class="row"><span>Phrase secrète</span><input type="password" id="sphrase" autocomplete="current-password"></label>
+          <div class="btns"><button id="sopen" class="primary">Déverrouiller</button></div>
+        </div>
+        <div id="senable" hidden>
+          <label class="row"><span>Nouvelle phrase secrète (8 caractères au moins)</span><input type="password" id="snew" autocomplete="new-password" minlength="8"></label>
+          <label class="row"><span>Confirmer la phrase</span><input type="password" id="snew2" autocomplete="new-password"></label>
+          <label class="check"><input type="checkbox" id="scrypt" checked aria-describedby="scryptwhy"> <span>Chiffrer aussi les fichiers</span></label>
+          <p id="scryptwhy" class="hint"></p>
+          <label class="row"><span>Verrouiller après (minutes d'inactivité)</span><input type="number" id="sidle" min="1" max="240" value="15"></label>
+          <p class="warn">⚠ Phrase oubliée = données perdues si les fichiers sont chiffrés : aucune récupération possible.</p>
+          <div class="btns"><button id="son">Protéger les données…</button></div>
+        </div>
+        <div id="sopenbox" class="btns" hidden><button id="slock">Verrouiller maintenant</button><button id="soff">Retirer la protection…</button></div>
+        <p id="smsg" class="warn" role="alert"></p>
+      </fieldset>
+      <!-- Export pseudonymisé d'une carte de suivi : nombres, dates, positions (store.export_map) -->
+      <fieldset class="layers" id="xport">
+        <legend>Export pseudonymisé</legend>
+        <p class="hint">Carte de suivi en JSON : nombres, dates et positions seulement ; ni nom, identifiant, naissance, noms ou notes des lésions, machine, ni chemin.</p>
+        <select id="xkey" aria-label="Carte de suivi à exporter"></select>
+        <label class="check"><input type="checkbox" id="xdir"> <span>Inclure le nom du dossier de référence (dernier segment seulement)</span></label>
+        <div class="btns"><button id="xgo">Exporter en JSON</button></div>
+      </fieldset>
     </details>
 
     <p class="note">Recherche uniquement, pas un dispositif médical. Molette sur une image : coupe suivante / précédente (Maj = ×10 ;
@@ -1309,12 +1340,12 @@ $("pdf").onclick = async () => {
   const state = {
     views: SLICES.map(v => ({ view: v, i: cur(v), z: zoom[v].z, x0: zoom[v].x0, y0: zoom[v].y0 })),
     vmax: +$("vmax").value, cmap: $("cmap").value, mode: $("mode").value, alpha: +$("alpha").value, organs: $("orgs").checked, cmp: cmpMode, split, oa: off.A.map(v => -v), ob: off.B.map(v => -v),
-    measures: ms.map(m => ({ v: m.v, i: m.i, text: m.text, items: m.items })),
+    measures: ms.map(m => ({ v: m.v, i: m.i, text: m.text, items: m.items })), sans_identite: $("pdfanon").checked,
   };
   $("pdf").disabled = true;
   try {
     const r = await fetch("/export.pdf", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify({ state, patient: window.patientInfo || {} }) });
+                                           body: JSON.stringify({ state, patient: state.sans_identite ? {} : window.patientInfo || {} }) });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const a = document.createElement("a"), d = new Date(), p = n => String(n).padStart(2, "0");
     a.href = URL.createObjectURL(await r.blob());
@@ -1364,7 +1395,8 @@ async function loadRefs() {
   $("frefs").hidden = $("fapply").disabled = !r.refs.length;
   const c = r.refs.find(x => x.key === r.current);
   if (c) $("frefs").value = c.key;
-  $("fbanner").textContent = c ? `Patient reconnu : ${c.n} lésion(s) de référence (${c.ref_date}).`
+  $("fbanner").textContent = r.locked ? "Données verrouillées : déverrouillez-les dans « Données enregistrées » pour voir les références."
+    : c ? `Patient reconnu : ${c.n} lésion(s) de référence (${c.ref_date}).`
     : r.refs.length ? "Pas de référence reconnue pour ce patient : choisissez-en une dans la liste (même patient) ou définissez-en une."
     : "Aucune référence : cochez les lésions retenues (✓) puis « Définir comme référence ».";
   fkey = r.current;
@@ -1663,7 +1695,15 @@ $("freport").onclick = async () => {
 const lsKeys = () => { const k = []; try { for (let i = 0; i < localStorage.length; i++) k.push(localStorage.key(i)); } catch {} return k; };
 const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // favoris et choix ✓, par dossier
 async function loadData() {
+  const s = await loadSecu();
+  for (const id of ["dprev", "ddel", "drecent", "dwhat", "xkey", "xdir", "xgo"]) $(id).disabled = !s.ouvert;
+  if (!s.ouvert) {
+    $("dinv").textContent = "Données verrouillées : saisissez la phrase secrète pour les voir.";
+    $("dwhat").replaceChildren(); $("xkey").replaceChildren(); return;
+  }
   const [d, refs] = await Promise.all([fetch("/data").then(x => x.json()), fetch("/refs").then(x => x.json())]);
+  $("xkey").innerHTML = refs.refs.map(r => `<option value="${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("");
+  $("xgo").disabled = !refs.refs.length;
   const favs = lsFav().length, prefs = lsKeys().length - favs;
   $("dinv").textContent = `Appli : ${d.patients} patient(s) pseudonymisé(s), ${d.lesions} lésion(s), ${d.dates} date(s) ; ${d.fichiers.length} fichier(s), ${ko(d.octets)}. ` +
     `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème, panneau).`;
@@ -1691,6 +1731,46 @@ $("ddel").onclick = async () => {
 };
 $("drecent").onchange = async () => { await fetch(`/settings?recent_on=${$("drecent").checked ? 1 : 0}`); loadData(); };
 $("datasec").ontoggle = () => { if ($("datasec").open) loadData(); };
+// --- Protection des données : chiffrement (store.py). La phrase n'est envoyée qu'en corps POST, puis le champ est vidé. ---
+async function loadSecu() {
+  const s = await fetch("/secu").then(x => x.json());
+  $("sunlock").hidden = s.ouvert;
+  $("senable").hidden = s.verrou;
+  $("sopenbox").hidden = !s.verrou || !s.ouvert;
+  $("scrypt").disabled = !s.crypto; if (!s.crypto) $("scrypt").checked = false;
+  $("scryptwhy").textContent = s.crypto ? "Clé dérivée de la phrase (scrypt), fichiers chiffrés et authentifiés (Fernet) ; sans cette case, verrou seul (fichiers en clair)."
+    : "Chiffrement indisponible : bibliothèque « cryptography » absente (pip install -e .[chiffrement] ; absente aussi de l'appli Android). Verrou seul possible.";
+  const fich = s.chiffre ? "fichiers chiffrés" : "fichiers en clair";
+  $("sstate").textContent = !s.verrou ? "Aucune protection : fichiers en clair, panneau ouvert."
+    : s.ouvert ? `Déverrouillé (${fich}) ; verrouillage après ${s.idle_min} min d'inactivité.` : `Verrouillé (${fich}) : saisissez la phrase secrète.`;
+  return s;
+}
+async function secuPost(path, body) {
+  const r = await post(path, body || {});
+  $("smsg").textContent = r.error || "";
+  await loadData(); if (shape) loadRefs();
+  return r;
+}
+$("son").onclick = async () => {
+  const a = $("snew").value;
+  if (a !== $("snew2").value) { $("smsg").textContent = "Les deux phrases diffèrent."; return; }
+  const chiffre = $("scrypt").checked;
+  if (!confirm(chiffre ? "Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
+                         "définitivement perdues : aucune récupération n'est possible."
+                       : "Verrouiller le panneau et les routes de données par une phrase secrète (fichiers laissés en clair) ?")) return;
+  $("snew").value = $("snew2").value = "";
+  await secuPost("/secu/enable", { phrase: a, chiffre, idle_min: +$("sidle").value });
+};
+$("sopen").onclick = () => { const p = $("sphrase").value; $("sphrase").value = ""; return secuPost("/secu/unlock", { phrase: p }); };
+$("sphrase").onkeydown = e => { if (e.key === "Enter") $("sopen").click(); };
+$("slock").onclick = () => secuPost("/secu/lock");
+$("xgo").onclick = async () => {
+  const r = await fetch(`/data/export?key=${encodeURIComponent($("xkey").value)}${$("xdir").checked ? "&dossier=1" : ""}`);
+  if (!r.ok) { $("smsg").textContent = (await r.json()).error || "Export impossible"; return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await r.blob()); a.download = "suivi-pseudonymise.json"; a.click(); URL.revokeObjectURL(a.href);
+};
+$("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
 
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();

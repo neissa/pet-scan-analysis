@@ -11,6 +11,7 @@ import threading
 import webbrowser
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -35,6 +36,8 @@ from store import recent, remember  # dossiers récents : désactivés par défa
 
 AXIS = {"axial": 0, "coronal": 1, "sagittal": 2}
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
+# routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis")
 
 
 def demo():
@@ -672,6 +675,10 @@ def make_handler(state):
             if not self._allowed(u.path in ("/open", "/browse", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow")):
                 return self.send_error(403)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps
+            if u.path == "/secu":  # état du verrou et du chiffrement (jamais de donnée)
+                return self._json(store.status(self._token()))
+            if u.path in DATA_ROUTES and not store.session_ok(self._token()):
+                return self._locked(u.path)
             try:
                 # --- données enregistrées (dossier unique de store.py) : inventaire sans identité, aperçu, suppression ---
                 if u.path == "/data":
@@ -682,6 +689,12 @@ def make_handler(state):
                     if q.get("confirm") != "1":
                         return self._json({"error": "Confirmation requise"}, 400)
                     return self._json({"deleted": store.delete(q["what"], q.get("key"))})
+                if u.path == "/data/export":  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
+                    m = store.export_map(q["key"], q.get("dossier") == "1")
+                    if not m:
+                        return self._json({"error": "Référence introuvable"}, 404)
+                    return self._send(json.dumps(m, ensure_ascii=False, indent=1).encode(), "application/json",
+                                      extra={"Content-Disposition": 'attachment; filename="suivi-pseudonymise.json"'})
                 if u.path == "/settings":
                     store.set_config(recent_on=q["recent_on"] == "1")
                     return self._json(store.config()["recent_on"])
@@ -863,6 +876,8 @@ def make_handler(state):
                                               float(q.get("pct", 50)), ctv_m, q.get("source", "pet"), float(q.get("tol", 50)), frame,
                                               self._off(q, "ob" if cmpd else "oa")))
                 return self.send_error(404)
+            except store.Locked:
+                return self._locked(u.path)
             except (KeyError, ValueError):
                 if u.path.startswith(("/data", "/ref", "/follow", "/settings", "/avis", "/thumb")):  # routes lues par la page en JSON
                     return self._json({"error": "Requête invalide"}, 400)
@@ -929,7 +944,10 @@ def make_handler(state):
         def _suivi(self, vol, spacing):
             """Lésions de la carte suivie appliquée à cette séance : [(pic, ctx suivi de l'indice de pertinence)]."""
             f = state.follow
-            m = f and f["vol"] is vol[0] and "rows" in f and store.load_map(f["key"])
+            try:
+                m = f and f["vol"] is vol[0] and "rows" in f and store.load_map(f["key"])
+            except store.Locked:  # données verrouillées entre-temps : pertinence sans contexte de suivi
+                m = None
             if not m:
                 return []
             out = []
@@ -1107,7 +1125,13 @@ def make_handler(state):
             if not self._allowed(True):
                 return self.send_error(403)
             path = urlparse(self.path).path
-            if path == "/followup.pdf":  # ne demande pas de volume chargé : la carte et l'avis suffisent
+            if path.startswith("/secu/"):  # chiffrement / verrou : sans volume chargé
+                return self._secu_post(path)
+            if path.startswith("/ref/") and not store.session_ok(self._token()):
+                return self._locked()
+            if path == "/followup.pdf":  # ne demande pas de volume chargé : la carte et l'avis suffisent ; protégé par le verrou comme /avis
+                if not store.session_ok(self._token()):
+                    return self._locked()
                 try:
                     n = int(self.headers.get("Content-Length", 0))
                     if not 0 < n <= 10_000:
@@ -1133,6 +1157,8 @@ def make_handler(state):
                 req = json.loads(self.rfile.read(n))
                 if path != "/export.pdf":
                     return self._json(self._ref_post(path, req, vol))
+            except store.Locked:
+                return self._locked()
             except (KeyError, ValueError, TypeError, AttributeError, IndexError) as e:
                 if path != "/export.pdf":
                     return self._json({"error": f"Requête invalide : {type(e).__name__}"}, 400)
@@ -1154,6 +1180,54 @@ def make_handler(state):
             except (KeyError, ValueError, TypeError, AttributeError):
                 return self.send_error(400)
             self._send(pdf, "application/pdf", extra={"Content-Disposition": 'attachment; filename="tep-ct.pdf"'})
+
+        # --- Verrou et chiffrement du dossier de données (store.py) : phrase secrète en corps POST, jamais dans l'URL ni
+        # journalisée ; jeton de session dans un cookie HttpOnly SameSite=Strict (en mémoire du navigateur, jamais dans l'URL) ---
+        def _cookie(self):
+            return f"netscan_{self.server.server_port}"  # un cookie par port : deux instances locales ne se marchent pas dessus
+
+        def _token(self):
+            c = SimpleCookie()
+            try:
+                c.load(self.headers.get("Cookie", ""))
+            except CookieError:
+                return None
+            return c[self._cookie()].value if self._cookie() in c else None
+
+        def _locked(self, path=None):
+            if path == "/refs":  # lu à chaque séance : liste vide plutôt qu'une erreur
+                return self._json({"current": None, "refs": [], "locked": True})
+            return self._json({"error": "Données verrouillées : déverrouillez-les dans « Données enregistrées »", "locked": True}, 423)
+
+        def _secu_post(self, path):
+            token, tok = self._token(), None
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else {}
+                if path == "/secu/enable":
+                    if store.status()["verrou"]:
+                        raise ValueError("protection déjà active")
+                    tok = store.enable(req["phrase"], bool(req.get("chiffre", True)), req.get("idle_min", 15))
+                elif path == "/secu/unlock":
+                    tok = store.unlock(req["phrase"])
+                elif path == "/secu/lock":
+                    store.lock()
+                    tok = ""
+                elif path == "/secu/disable":
+                    if not store.session_ok(token):
+                        return self._locked()
+                    store.disable()
+                    tok = ""
+                else:
+                    return self._json({"error": "Route inconnue"}, 404)
+            except store.Retry as e:
+                return self._json({"error": f"Trop d'essais : réessayez dans {e.args[0]} s", "retry": e.args[0]}, 429)
+            except store.Locked:
+                return self._locked()
+            except (KeyError, ValueError, TypeError) as e:
+                return self._json({"error": str(e) if isinstance(e, ValueError) else "Requête invalide"}, 400)
+            extra = {"Set-Cookie": f"{self._cookie()}={tok}; Path=/; HttpOnly; SameSite=Strict" + ("" if tok else "; Max-Age=0")}
+            self._send(json.dumps(store.status(tok or token)).encode(), "application/json", extra=extra if tok is not None else None)
 
         def log_message(self, fmt, *args):  # pas de journal des requêtes (les URL contiennent des chemins de dossiers)
             pass

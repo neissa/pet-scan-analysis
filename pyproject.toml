@@ -6,6 +6,9 @@ license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.23", "scipy>=1.8.1", "pydicom", "matplotlib>=3.6", "pillow"]
 
+[project.optional-dependencies]
+chiffrement = ["cryptography>=3.4"]  # chiffrement optionnel du dossier de données (store.py)
+
 [tool.setuptools]
 py-modules = ["petscan"]
 
