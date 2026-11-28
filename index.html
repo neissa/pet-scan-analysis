@@ -259,17 +259,18 @@
   .wrap img.flipb { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; }
   .fliplab { position: absolute; right: 8px; bottom: 8px; z-index: 2; padding: 2px 10px; border-radius: 6px; line-height: 1.4; pointer-events: none;
              font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f5f5f7; background: rgba(28,28,30,.8); }
-  /* --- Aide des raccourcis clavier --- */
-  #keyhelp { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px;
-             background: var(--surface); color: var(--label); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
-  #keyhelp::backdrop { background: rgba(0,0,0,.5); }
-  #keyhelp h2 { margin: 0 0 8px; font-size: 17px; }
-  #keyhelp h3 { margin: 16px 0 4px; font-size: 13px; color: var(--label-2); }
-  #keyhelp table { margin-top: 0; font-size: 13px; }
-  #keyhelp td { text-align: left; vertical-align: top; } #keyhelp td:first-child { white-space: nowrap; width: 11em; padding-right: 16px; }   /* même colonne de touches dans tous les groupes */
+  /* --- ux2 : onglet « Raccourcis » (liste des touches, usage de la souris) --- */
+  #pane-raccourcis h2 { margin: 16px 0 4px; font-size: 14px; font-weight: 600; }
+  #pane-raccourcis h3 { margin: 16px 0 4px; font-size: 13px; color: var(--label-2); }
+  #pane-raccourcis table { margin-top: 0; font-size: 13px; }
+  #pane-raccourcis td { text-align: left; vertical-align: top; } #pane-raccourcis td:first-child { white-space: nowrap; width: 11em; padding-right: 16px; }   /* même colonne de touches dans tous les groupes */
   kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
         background: var(--surface-2); font: 600 12px/1.6 var(--font); text-align: center; }
-  #keyhelp form { margin-top: 16px; text-align: right; }
+  /* --- ux2 : une seule barre en haut du panneau : onglets (défilent de côté si l'écran est étroit) + onglet-poignée de hauteur à droite --- */
+  .ux2-tabbar { display: flex; align-items: stretch; flex: none; border-bottom: 1px solid var(--line); }
+  .ux2-tabbar .tabs { flex: 1 1 auto; min-width: 0; border-bottom: 0; overflow-x: auto; scrollbar-width: none; }
+  .ux2-tabbar .tabs [role=tab] { flex: 1 0 auto; }
+  @media (max-width: 600px) { .ux2-tabbar .tabs { padding: 8px 4px 0; gap: 0; } .ux2-tabbar .tabs [role=tab] { padding: 4px 6px; } }
   /* ===== ux2 : modales (Séances, Exporter en PDF) et boutons-icônes de la barre du haut ===== */
   .ux2-dlg { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px;
              background: var(--surface); color: var(--label); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
@@ -341,13 +342,16 @@
   #tbl tr.det dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 12px; margin: 0; text-align: left; }
   #tbl tr.det dt { color: var(--label-3); } #tbl tr.det dd { margin: 0 0 4px; }
   @media (max-width: 1000px) {
-    #vgrip { display: block; position: relative; flex: none; height: 24px; cursor: row-resize; touch-action: none; }
-    #vgrip::before { content: ""; position: absolute; left: 50%; top: 9px; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: var(--label-3); }
+    /* ux2 : onglet-poignée dans la rangée d'onglets : deux traits de saisie, 44 px de large, toute la hauteur de la barre */
+    #vgrip { display: block; position: relative; flex: none; width: 44px; margin-right: 8px; cursor: row-resize; touch-action: none; border-radius: 6px 6px 0 0; }
+    #vgrip::before { content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 3px; margin: -2px 0 0 -10px; border-radius: 2px;
+                     background: var(--label-3); box-shadow: 0 -6px 0 var(--label-3); }
+    #vgrip:hover { background: var(--surface-2); }
     #vgrip:focus-visible { outline-offset: -2px; }
     /* colonnes prioritaires (favori, retenu, n°, pertinence, SUVmax, localisation) ; le reste dans le détail repliable de chaque ligne */
     #tbl .opt { display: none; } #tbl .more { display: table-cell; } #tbl tr.det { display: table-row; }
   }
-  @media (max-width: 1000px) and (pointer: coarse) { #vgrip { height: 44px; } #vgrip::before { top: 19px; } #tbl .more button { min-height: 44px; min-width: 44px; } }
+  @media (max-width: 1000px) and (pointer: coarse) { #vgrip { min-height: 44px; } #tbl .more button { min-height: 44px; min-width: 44px; } }
   @media (max-width: 1000px) { .app, .app.noinsp { grid-template-columns: 1fr; } .app { grid-template-rows: minmax(0, 1fr) var(--insph, minmax(260px, 45%)); }
     .app.noinsp { grid-template-rows: minmax(0, 1fr); } .inspector { border-left: 0; border-top: 1px solid var(--line); } #grip { display: none; } }
 </style>
@@ -372,9 +376,7 @@
     <label class="row" id="alphabox" hidden title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
       <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
     <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite)">Autocentrage</button>
-    <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>
-    <button id="keysbtn" type="button" aria-haspopup="dialog" aria-keyshortcuts="?" title="Raccourcis clavier (?)">Raccourcis</button>
-  </nav>
+    <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>  </nav>
   <div class="tb-trail tb-sec">
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
     <!-- ===== ux2 : bouton-icône « Séances » (dossiers A et B, dans la modale #ux2-sessions) ===== -->
@@ -438,13 +440,6 @@
   <form method="dialog" class="ux2-actions"><button>Annuler</button><button id="pdf" type="button" class="primary">Exporter</button></form>
 </dialog>
 
-<!-- ===== Aide des raccourcis clavier (touche ?) : dialog modal natif (focus piégé, Échap ferme), focus rendu à la fermeture ===== -->
-<dialog id="keyhelp" aria-labelledby="keyhelph">
-  <h2 id="keyhelph">Raccourcis clavier</h2>
-  <div id="keylist"></div>
-  <p class="hint">Inactifs pendant la saisie dans un champ ou une liste, et avec Ctrl, Alt ou Cmd (réservés au navigateur). Avec un lecteur d'écran, passez en mode formulaire (focus) pour les utiliser.</p>
-  <form method="dialog"><button class="primary" autofocus>Fermer</button></form>
-</dialog>
 
 <div class="app" id="app">
   <main>
@@ -466,15 +461,19 @@
   </main>
 
   <aside class="inspector" id="inspector" aria-label="Réglages et résultats">
-    <!-- poignée de hauteur du panneau (écran étroit, panneau sous l'image) : glisser, ou flèches ↑ ↓, Début, Fin ; mémorisée (clé « insph ») -->
-    <div id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Hauteur du panneau" aria-controls="inspector"
-         title="Glisser (ou flèches ↑ ↓) pour agrandir ou réduire le panneau"></div>
+    <!-- ===== ux2 : une seule barre : onglets du panneau + onglet-poignée de hauteur (écran étroit) ===== -->
+    <div class="ux2-tabbar">
     <!-- ===== Onglets du panneau (WAI-ARIA tablist : flèches, Début/Fin ; onglet mémorisé dans le navigateur) ===== -->
     <div class="tabs" role="tablist" aria-label="Panneau">
       <button type="button" role="tab" id="tab-image" data-tab="image" aria-controls="pane-image" aria-selected="true">Image</button>
       <button type="button" role="tab" id="tab-lesions" data-tab="lesions" aria-controls="pane-lesions" aria-selected="false" tabindex="-1">Lésions<span class="badge" id="badge-lesions" hidden></span></button>
       <button type="button" role="tab" id="tab-suivi" data-tab="suivi" aria-controls="pane-suivi" aria-selected="false" tabindex="-1">Suivi<span class="badge" id="badge-suivi" hidden></span></button>
       <button type="button" role="tab" id="tab-donnees" data-tab="donnees" aria-controls="pane-donnees" aria-selected="false" tabindex="-1">Données</button>
+      <button type="button" role="tab" id="tab-raccourcis" data-tab="raccourcis" aria-controls="pane-raccourcis" aria-selected="false" tabindex="-1" aria-keyshortcuts="?">Raccourcis</button>
+    </div>
+    <!-- poignée de hauteur du panneau (écran étroit, panneau sous l'image) : glisser, ou flèches ↑ ↓, Page préc./suiv., Début, Fin ; mémorisée (clé « insph ») -->
+    <div id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Hauteur du panneau" aria-controls="inspector"
+         title="Glisser (ou flèches ↑ ↓) pour agrandir ou réduire le panneau"></div>
     </div>
     <!-- cadre de contenu : c'est lui qui défile, pas la page -->
     <div class="panes" id="panes">
@@ -557,10 +556,19 @@
       </div>
     </details>
 
-    <p class="note">Recherche uniquement, pas un dispositif médical. Molette sur une image : coupe suivante / précédente (Maj = ×10 ;
-      sur le MIP : angle ±10°) ; Ctrl + molette : zoom centré sur la souris. Le curseur vertical à gauche de chaque ligne zoome les trois vues
-      autour du point courant. Molette sur un curseur : ajuste sa valeur (Maj = ×10). Une loupe ×4 suit la souris.
-      Un clic sur un point de fixation du tableau y amène les trois coupes. Touche ? : liste des raccourcis clavier.</p>
+    <p class="note">Recherche uniquement, pas un dispositif médical.</p>
+    </section>
+
+    <!-- ===== ux2 : onglet Raccourcis : touches (touche ?), puis usage de la souris (ancien texte du bas de l'onglet Image) ===== -->
+    <section class="pane" role="tabpanel" id="pane-raccourcis" aria-labelledby="tab-raccourcis" tabindex="0" hidden>
+      <h2>Raccourcis clavier</h2>
+      <div id="keylist"></div>
+      <p class="hint">Inactifs pendant la saisie dans un champ ou une liste, et avec Ctrl, Alt ou Cmd (réservés au navigateur). Avec un lecteur d'écran, passez en mode formulaire (focus) pour les utiliser.</p>
+      <h2>Souris</h2>
+      <p class="note">Molette sur une image : coupe suivante / précédente (Maj = ×10 ;
+        sur le MIP : angle ±10°) ; Ctrl + molette : zoom centré sur la souris. Le curseur vertical à gauche de chaque ligne zoome les trois vues
+        autour du point courant. Molette sur un curseur : ajuste sa valeur (Maj = ×10). Une loupe ×4 suit la souris.
+        Un clic sur un point de fixation du tableau y amène les trois coupes.</p>
     </section>
 
     <!-- ===== Onglet Lésions : points de fixation, ganglions candidats ===== -->
@@ -2547,14 +2555,12 @@ const KEYS = [
                ["Entrée", "Sur une ligne du tableau : y amener les trois coupes"]]],
   ["Comparaison", [["B", "Alterner A / B sur la ligne du bas (contrôle du recalage)"]]],
   ["Souris", [["Molette", "Coupe suivante / précédente (Maj : ×10)"], ["Ctrl + Molette", "Zoom sous la souris"]]],
-  ["Aide", [["?", "Afficher cette aide"], ["Échap", "Fermer l'aide"]]],
+  ["Aide", [["?", "Afficher cet onglet (Raccourcis)"]]],
 ];
 $("keylist").innerHTML = KEYS.map(([g, ks]) => `<h3>${g}</h3><table>` + ks.map(([k, d]) => `<tr><td>${k.split(" ").map(t => t === "/" || t === "+" ? ` ${t} ` :
   `<kbd>${esc(t)}</kbd>`).join("")}</td><td>${esc(d)}</td></tr>`).join("") + "</table>").join("");
-let keyFrom = null;  // élément qui avait le focus : il le retrouve à la fermeture
-function openHelp() { if ($("keyhelp").open) return; keyFrom = document.activeElement; $("keyhelp").showModal(); $("keyhelp").scrollTop = 0; }  // le focus va sur « Fermer », la liste reste lue depuis le haut
-$("keyhelp").addEventListener("close", () => { if (keyFrom && keyFrom.isConnected) keyFrom.focus(); keyFrom = null; });
-$("keysbtn").onclick = openHelp;
+// ux2 : touche ? = onglet « Raccourcis » du panneau (réaffiché s'il était masqué, aussi sur l'écran d'accueil), focus sur l'onglet
+function ux2ShowKeys() { document.body.classList.add("dataopen"); setInspHidden(false); selectTab("raccourcis", true); $("tab-raccourcis").scrollIntoView({ block: "nearest", inline: "nearest" }); }
 // vue visée par les flèches : celle sous la souris, sinon la dernière cliquée, sinon l'axiale
 let kbView = "axial";
 document.addEventListener("pointerdown", e => { const im = e.target.closest?.(".wrap img"); if (im) kbView = im.id.slice(4).split("-")[0]; });
@@ -2567,8 +2573,8 @@ function stepSlice(d) {  // comme la molette : MIP = angle de A par pas de 10°
 const setTool = t => { $("toolsel").value = t; $("toolsel").onchange(); announce("Outil " + $("toolsel").selectedOptions[0].textContent); };
 const stepVmax = d => { $("vmax").value = clamp(+$("vmax").value + d, 1, 30); refresh(); };
 document.addEventListener("keydown", e => {
-  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || $("keyhelp").open) return;
-  if (e.key === "?") { e.preventDefault(); return openHelp(); }
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || document.querySelector("dialog[open]")) return;  // ux2 : rien derrière une modale ouverte
+  if (e.key === "?") { e.preventDefault(); return ux2ShowKeys(); }
   if (!shape || document.body.classList.contains("noimg")) return;
   const t = e.target, k = e.key.length === 1 ? e.key.toLowerCase() : e.key, x10 = e.shiftKey ? 10 : 1;
   // flèches et pages : partout sauf sur les contrôles qui s'en servent (curseurs, boutons radio, onglets, poignée A | B, lignes de tableau)

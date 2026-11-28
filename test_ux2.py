@@ -20,3 +20,27 @@ def test_top_bar_one_line_without_visible_tool_word():
     # les trois icônes, dans cet ordre, à droite ; plus de champ dossier ni de case « Sans identité » dans la barre
     assert h.index('id="ux2-sessbtn"') < h.index('id="ux2-pdfbtn"') < h.index('id="gear"')
     assert 'id="folder"' not in h and 'id="pdfanon"' not in h and 'class="ux2-icon"' in h
+
+
+def test_shortcuts_tab_replaces_help_dialog():
+    """Onglet « Raccourcis » dans la même rangée que les autres ; ancien dialogue et son bouton supprimés ; texte d'usage déplacé."""
+    tabs = PAGE[PAGE.index('role="tablist" aria-label="Panneau"'):PAGE.index('id="vgrip"')]
+    for t in ("image", "lesions", "suivi", "donnees", "raccourcis"):
+        assert f'data-tab="{t}"' in tabs, t
+    assert 'id="keyhelp"' not in PAGE and 'id="keysbtn"' not in PAGE and "openHelp" not in PAGE
+    pane = PAGE[PAGE.index('id="pane-raccourcis"'):]
+    pane = pane[:pane.index("</section>")]
+    assert 'id="keylist"' in pane and "Molette sur une image" in pane
+    img = PAGE[PAGE.index('id="pane-image"'):]
+    assert "Molette sur une image" not in img[:img.index("</section>")]
+
+
+def test_resize_grip_merged_into_tab_bar():
+    """Poignée de hauteur dans la barre des onglets (hors du tablist), clavier et mémorisation « insph » gardés."""
+    bar = PAGE[PAGE.index('<div class="ux2-tabbar">'):PAGE.index('id="panes"')]
+    assert 'role="tablist"' in bar and 'id="vgrip" role="separator"' in bar
+    tablist = bar[bar.index('role="tablist"'):bar.index("</div>")]
+    assert "vgrip" not in tablist  # un tablist ne contient que des onglets
+    for k in ("ArrowUp:", "PageUp:", "Home:", "End:"):
+        assert k in PAGE
+    assert 'localStorage.setItem("insph"' in PAGE and "#vgrip { min-height: 44px; }" in PAGE
