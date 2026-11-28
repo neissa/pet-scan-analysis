@@ -1385,6 +1385,20 @@ for (const [id, open] of [["folder", () => openFolder()], ["cfolder", () => open
 }
 if (window.PetScanAndroid) for (const id of ["folder", "cfolder"]) $(id).readOnly = true;
 for (const id of ["folder", "cfolder"]) $(id).title = "Cliquer pour choisir un dossier";
+// Enregistre un export (PDF, JSON). Navigateur : lien <a download>. Appli Android (WebView, où ce lien ne marche pas) :
+// pont NetScanAndroid.saveFile, qui écrit dans Téléchargements ; lève une erreur si l'appli refuse.
+async function saveBlob(blob, name) {
+  if (!window.NetScanAndroid) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href);
+    return;
+  }
+  const url = await new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ko(f.error); f.readAsDataURL(blob); });
+  const mime = name.endsWith(".pdf") ? "application/pdf" : "application/json";
+  if (!NetScanAndroid.saveFile(name, mime, url.slice(url.indexOf(",") + 1))) throw new Error("enregistrement refusé par l'appli (type, taille ou stockage)");
+  toast((mime === "application/pdf" ? "PDF" : "Fichier") + " enregistré dans Téléchargements : " + name);
+  $("toast").classList.remove("err");  // succès : pas le style d'erreur de toast()
+}
 // Export PDF : envoie l'état de l'écran (3 coupes, zoom, réglages, mesures, infos patient) ; le serveur refait le rendu.
 // La séance exportée est celle de la dernière ligne cliquée (A, B, mix A | B ou différence).
 $("pdf").onclick = async () => {
@@ -1398,10 +1412,8 @@ $("pdf").onclick = async () => {
     const r = await fetch("/export.pdf", { method: "POST", headers: { "Content-Type": "application/json" },
                                            body: JSON.stringify({ state, patient: state.sans_identite ? {} : window.patientInfo || {} }) });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const a = document.createElement("a"), d = new Date(), p = n => String(n).padStart(2, "0");
-    a.href = URL.createObjectURL(await r.blob());
-    a.download = `tep-ct-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.pdf`;
-    a.click(); URL.revokeObjectURL(a.href);
+    const d = new Date(), p = n => String(n).padStart(2, "0");
+    await saveBlob(await r.blob(), `tep-ct-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.pdf`);
   } catch (e) { toast("Export PDF impossible : " + e.message); }
   $("pdf").disabled = false;
 };
@@ -1736,10 +1748,8 @@ $("freport").onclick = async () => {
   try {
     const r = await fetch("/followup.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: fkey }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "HTTP " + r.status);
-    const a = document.createElement("a"), d = new Date(), p = n => String(n).padStart(2, "0");
-    a.href = URL.createObjectURL(await r.blob());
-    a.download = `suivi-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.pdf`;
-    a.click(); URL.revokeObjectURL(a.href);
+    const d = new Date(), p = n => String(n).padStart(2, "0");
+    await saveBlob(await r.blob(), `suivi-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.pdf`);
   } catch (e) { $("fmsg").textContent = "Rapport de suivi impossible : " + e.message; }
   $("freport").disabled = !fmap;
 };
@@ -1820,8 +1830,7 @@ $("slock").onclick = () => secuPost("/secu/lock");
 $("xgo").onclick = async () => {
   const r = await fetch(`/data/export?key=${encodeURIComponent($("xkey").value)}${$("xdir").checked ? "&dossier=1" : ""}`);
   if (!r.ok) { $("smsg").textContent = (await r.json()).error || "Export impossible"; return; }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(await r.blob()); a.download = "suivi-pseudonymise.json"; a.click(); URL.revokeObjectURL(a.href);
+  try { await saveBlob(await r.blob(), "suivi-pseudonymise.json"); } catch (e) { $("smsg").textContent = "Export impossible : " + e.message; }
 };
 $("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
 

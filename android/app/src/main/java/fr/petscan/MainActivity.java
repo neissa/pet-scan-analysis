@@ -2,6 +2,9 @@ package fr.petscan;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -9,13 +12,18 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.View;
+import android.webkit.URLUtil;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -23,10 +31,13 @@ import com.chaquo.python.android.AndroidPlatform;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 
@@ -38,6 +49,7 @@ public class MainActivity extends Activity {
     static boolean serverStarted;  // un seul serveur par processus, même si l'activité est recréée
 
     WebView web;
+    volatile String pageUrl;  // page principale courante (le pont est appelé hors du fil UI, où getUrl() est interdit)
     final String[] last = {null, null};  // dernier dossier choisi par champ : le sélecteur y repart, indépendamment pour A et B
 
     @Override
@@ -54,8 +66,42 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                return !"127.0.0.1".equals(r.getUrl().getHost());  // aucune navigation hors du serveur local
+                return !SaveRules.allowedPage(r.getUrl().toString(), PORT);  // aucune navigation hors du serveur local (hôte ET port)
             }
+
+            @Override
+            public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                pageUrl = url;
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
+                pageUrl = url;
+            }
+        });
+        // secours : un lien de téléchargement ordinaire vers le serveur local (les exports de la page passent par saveFile)
+        web.setDownloadListener((url, ua, disp, mime, len) -> {
+            String m = mime == null ? "" : mime.split(";")[0].trim();
+            if (!SaveRules.allowedPage(url, PORT) || !SaveRules.allowedMime(m)) return;
+            String name = SaveRules.cleanName(URLUtil.guessFileName(url, disp, m), m);
+            new Thread(() -> {
+                try {
+                    HttpURLConnection c = (HttpURLConnection) java.net.URI.create(url).toURL().openConnection();
+                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                    try (InputStream in = c.getInputStream()) {
+                        byte[] b = new byte[65536];
+                        for (int n; (n = in.read(b)) > 0; ) {
+                            buf.write(b, 0, n);
+                            if (buf.size() > SaveRules.MAX_BYTES) throw new IOException("trop gros");
+                        }
+                    } finally {
+                        c.disconnect();
+                    }
+                    if (!save(name, m, buf.toByteArray())) throw new IOException("échec");
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "Téléchargement impossible", Toast.LENGTH_LONG).show());
+                }
+            }).start();
         });
         root.addView(web);
         web.addJavascriptInterface(new Object() {  // appelé par la page : un clic dans un champ dossier ouvre le sélecteur Android
@@ -65,6 +111,20 @@ public class MainActivity extends Activity {
                 else if ("cfolder".equals(field)) runOnUiThread(() -> pickFolder(PICK_B));
             }
         }, "PetScanAndroid");
+        web.addJavascriptInterface(new Object() {  // exports PDF / JSON de la page (un lien <a download> sur un Blob ne marche pas en WebView)
+            @android.webkit.JavascriptInterface
+            public boolean saveFile(String name, String mime, String base64) {
+                // pageUrl : page principale ; la WebView ne navigue que sur le serveur local, sans cadre externe
+                if (!SaveRules.allowedPage(pageUrl, PORT) || !SaveRules.allowedMime(mime) || !SaveRules.allowedSize(base64)) return false;
+                byte[] data;
+                try {
+                    data = java.util.Base64.getDecoder().decode(base64);
+                } catch (IllegalArgumentException e) {
+                    return false;
+                }
+                return save(SaveRules.cleanName(name, mime), mime, data);
+            }
+        }, "NetScanAndroid");
         setContentView(root);
         web.loadData("<p style='font:20px sans-serif'>Démarrage du serveur…</p>", "text/html; charset=utf-8", null);
         askStorage();
@@ -122,6 +182,69 @@ public class MainActivity extends Activity {
                     .show();
         } else if (checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, 0);
+        }
+    }
+
+    /** Écrit dans Téléchargements (MediaStore, Android 10+, sans permission) ou, sur Android 8-9, dans le dossier
+     *  Download propre à l'appli (partagé par FileProvider), puis propose Ouvrir / Partager. Aucun journal du contenu ni du nom. */
+    boolean save(String name, String mime, byte[] data) {
+        Uri uri;
+        String where;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver cr = getContentResolver();
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (uri == null) return false;
+                try (OutputStream out = cr.openOutputStream(uri)) {
+                    if (out == null) throw new IOException("flux indisponible");
+                    out.write(data);
+                } catch (Exception e) {
+                    cr.delete(uri, null, null);  // pas de fichier à moitié écrit
+                    throw e;
+                }
+                v.clear();
+                v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                cr.update(uri, v, null, null);
+                where = "Téléchargements";
+            } else {
+                File f = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), name);
+                try (OutputStream out = new FileOutputStream(f)) {
+                    out.write(data);
+                }
+                uri = FileProvider.getUriForFile(this, getPackageName() + ".fichiers", f);
+                where = "Android/data/" + getPackageName() + "/files/Download";
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        final Uri u = uri;
+        final String msg = name + " enregistré dans " + where;
+        runOnUiThread(() -> {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, u)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            new AlertDialog.Builder(this)
+                    .setTitle("Fichier enregistré")
+                    .setMessage(msg)
+                    .setPositiveButton("Ouvrir", (d, w) -> launch(new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime)))
+                    .setNeutralButton("Partager", (d, w) -> launch(Intent.createChooser(send, "Partager")))
+                    .setNegativeButton("Fermer", null)
+                    .show();
+        });
+        return true;
+    }
+
+    void launch(Intent i) {
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Aucune application pour ce fichier", Toast.LENGTH_LONG).show();
         }
     }
 

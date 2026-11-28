@@ -590,3 +590,12 @@ def test_rigid_shift_moves_points_not_volume():
     assert rigid_shift(rig, (0, 0, 0), (5, 10, 0)) == (0, -10, 10)
     rig = rigid_matrix((0, 0, 0), (2.0, 0, 0), (2, 1, 1), (0, 0, 0))           # translation en mm -> voxels
     assert rigid_shift(rig, (0, 0, 0), (3, 3, 3)) == (1, 0, 0)
+
+
+def test_index_android_save_bridge():
+    """Garde-fou : dans l'appli Android, les exports passent par le pont NetScanAndroid.saveFile (pas de <a download>)."""
+    from pathlib import Path
+    page = (Path(__file__).with_name("index.html")).read_text(encoding="utf-8")
+    assert "window.NetScanAndroid" in page and "NetScanAndroid.saveFile(" in page
+    assert "readAsDataURL" in page
+    assert page.count("await saveBlob(") == 3  # /export.pdf, /followup.pdf, /data/export

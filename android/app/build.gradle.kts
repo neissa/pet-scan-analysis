@@ -45,6 +45,11 @@ android {
     }
 }
 
+dependencies {
+    implementation("androidx.core:core:1.19.1")  // FileProvider (partage des exports sur Android 8-9)
+    testImplementation("junit:junit:4.13.2")
+}
+
 chaquopy {
     defaultConfig {
         version = "3.10"  // seule version pour laquelle le dépôt Chaquopy fournit scipy (1.8.1)
