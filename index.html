@@ -228,6 +228,10 @@
   th[data-k] { cursor: pointer; user-select: none; white-space: nowrap; } th[data-k]:hover { color: var(--label); }
   tr.les { cursor: pointer; }
   tr.les:hover td, tr.les:focus-visible td { background: var(--surface-2); }
+  /* --- Préréglages de fenêtre SUV : actif = remplissage accent (aria-pressed) + coche (la couleur ne porte pas seule l'état) --- */
+  .presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 4px; margin: 4px 0; }
+  .presets button { padding: 4px 6px; }
+  .presets button[aria-pressed=true]::before { content: "✓ "; }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
   #patientgrid dt { color: var(--label-3); } #patientgrid dd { margin: 0; overflow-wrap: anywhere; }
 
@@ -352,6 +356,14 @@
         <select id="cmap"><option>jet</option><option>hot</option><option value="gray_r">gris</option></select></label>
       <label class="row"><span>Fenêtre SUV max <b id="vmaxv">10</b></span>
         <input id="vmax" type="range" min="1" max="30" step="0.5" value="10"></label>
+      <!-- ===== Préréglages de fenêtre SUV (syncPresets) : état actif = remplissage + coche ===== -->
+      <div class="presets" id="vpresets" role="group" aria-label="Préréglages de fenêtre SUV">
+        <button type="button" data-vp="corps">Corps entier</button>
+        <button type="button" data-vp="foie">Foie</button>
+        <button type="button" data-vp="cerveau">Cerveau</button>
+        <button type="button" data-vp="lesions">Lésions</button>
+      </div>
+      <p class="hint" id="vphint"></p>
       <div class="cbar"><img id="bar" alt="Échelle de couleur SUV"><div><span id="barmin">SUV 0</span><span id="barmax">10</span></div></div>
       <label class="row cmponly" id="mixbox" hidden><span>Ligne du bas</span>
         <select id="mixmode"><option value="swipe">Mix A | B</option><option value="diff">Différence A − B</option></select></label>
@@ -661,6 +673,7 @@ function refresh() {
   $("barmax").textContent = v;
   $("bar").src = "/bar?cmap=" + $("cmap").value;
   $("diffhint").textContent = `Différence A − B : rouge = hausse, bleu = baisse, échelle ±${v / 2} SUV.`;
+  syncPresets();
   for (const [v] of views) refreshView(v);
 }
 
@@ -800,7 +813,7 @@ async function lesions() {
   $("tbl").style.opacity = 1;
   if (!Array.isArray(r)) return;
   lesionList = r;
-  percist = p;
+  percist = p; syncPresets();  // préréglages SUV : adaptés au foie dès que la référence est connue
   if (lesFolder !== $("folder").value) { lesFolder = $("folder").value; lesSort = LES_SORT0; }  // nouvelle séance : tri par pertinence
   lesionList.forEach((l, i) => l.n = i + 1);  // « # » = rang par SUVmax décroissant, conservé quel que soit le tri
   renderLesions();
@@ -2062,6 +2075,23 @@ $("xgo").onclick = async () => {
   try { await saveBlob(await r.blob(), "suivi-pseudonymise.json"); } catch (e) { $("smsg").textContent = "Export impossible : " + e.message; }
 };
 $("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
+
+// ===== Préréglages de fenêtre SUV : valeurs fixes, ou multiples du SUV moyen du foie quand la référence PERCIST est connue =====
+const VPRESETS = { corps: ["Corps entier", 5, 2.5], foie: ["Foie", 3, 1.5], cerveau: ["Cerveau", 10, null], lesions: ["Lésions", 8, 4] };  // [nom, défaut, × foie]
+const liverSuv = () => { const r = percist.ref; return r && r.seuil ? r.mean * r.seuil_suv / r.seuil : null; };  // SUL -> SUV (même facteur que le seuil)
+const vpValue = k => { const [, d, f] = VPRESETS[k], L = liverSuv(); return f && L ? clamp(Math.round(L * f * 2) / 2, 1, 30) : d; };  // pas du curseur : 0,5
+function syncPresets() {
+  const v = +$("vmax").value, L = liverSuv();
+  for (const b of document.querySelectorAll("[data-vp]")) {
+    const x = vpValue(b.dataset.vp);
+    b.setAttribute("aria-pressed", String(x === v));
+    b.title = `Fenêtre SUV max ${String(x).replace(".", ",")}`;
+  }
+  $("vphint").textContent = L ? `Préréglages adaptés au foie (SUV moyen ${L.toFixed(1).replace(".", ",")} : corps × 2,5, foie × 1,5, lésions × 4 ; cerveau 10).`
+                              : "Préréglages fixes (référence foie inconnue) : 5, 3, 10 et 8 SUV.";
+}
+const setPreset = k => { $("vmax").value = vpValue(k); refresh(); };
+for (const b of document.querySelectorAll("[data-vp]")) b.onclick = () => setPreset(b.dataset.vp);
 
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();

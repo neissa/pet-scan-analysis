@@ -36,6 +36,7 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 
 ### Visualisation
 - **Trois coupes** : axial, coronal, sagittal synchronisés, avec fenêtre SUV réglable et fusion TEP + CT.
+- **Préréglages de fenêtre SUV** : « Corps entier », « Foie », « Cerveau », « Lésions » (SUV max 5, 3, 10 et 8) en plus du curseur ; dès que la référence foie PERCIST est connue, corps, foie et lésions deviennent 2,5 ×, 1,5 × et 4 × le SUV moyen du foie (arrondis à 0,5). Le préréglage actif est rempli et coché.
 - **Opacité du TEP** : curseur de 0 à 100 %. En mesure, réglé automatiquement (TEP ≥ 70 %, CT ≤ 20 %), modifiable ensuite.
 - **MIP rotatif** : projection d'intensité maximale, curseur d'angle et lecture ; trois MIP alignés sur une ligne en comparaison.
 - **Zoom et navigation** : molette = coupe, Ctrl + molette = zoom sous la souris, curseur de zoom, boutons −/+ à répétition, réinitialisation.
