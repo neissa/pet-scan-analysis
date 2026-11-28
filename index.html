@@ -35,7 +35,7 @@
   b, th { font-weight: 600; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
-  /* En-tête : dossiers des séances A et B côte à côte, action principale à droite ; dessous, la barre d'outils */
+  /* En-tête : une ligne, outils à gauche, icônes Séances / PDF / Réglages à droite (ux2) ; .tb-lead : lignes A et B de la modale « Séances » */
   .toolbar { position: sticky; top: 0; z-index: 5; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 52px; padding: 8px 16px;
              background: var(--surface); border-bottom: 1px solid var(--line); }
   .tb-lead, .tb-trail { display: flex; align-items: center; gap: 8px; flex: 1 1 300px; min-width: 0; }   /* 300 px : passe à la ligne plutôt que de se chevaucher */
@@ -54,14 +54,16 @@
   @keyframes slide { from { margin-left: 0; } to { margin-left: 65%; } }
   @media (prefers-reduced-motion: reduce) { #toast .bar.indet i { animation: none; width: 100%; opacity: .5; } #toast .bar i { transition: none; } }
   #folder, #cfolder { flex: 1 1 auto; min-width: 8rem; max-width: 34rem; }
-  .tools { position: static; min-height: 44px; padding: 6px 16px; flex: 0 0 auto; }   /* flex: 0 0 auto : la barre grandit avec son contenu (curseurs sous leur libellé) au lieu d'être écrasée */
+  /* ux2 : une seule barre : outils à gauche (prennent la place restante et passent à la ligne entre eux), icônes groupées à droite, jamais séparées */
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; flex: 1 1 0; min-width: 0; }
+  header .tb-trail { flex: none; align-self: flex-start; gap: 4px; }
+  @media (max-width: 600px) { header .tb-trail { order: -1; flex-basis: 100%; } .tools { flex-basis: 100%; } }   /* téléphone : icônes en haut à droite, outils dessous */
   #autoopts { display: flex; align-items: center; gap: 16px; }
   .tools .row { display: flex; align-items: center; gap: 8px; margin: 0; }
   .tools .row > span { display: inline; white-space: nowrap; }
   #pctbox, #tolbox, #alphabox { flex-direction: column; align-items: stretch; gap: 2px; }   /* texte au-dessus, curseur dessous */
   .tools .row input[type=range] { width: 140px; }
   #autocenter { margin-left: auto; }   /* Autocentrage et Réinitialiser le zoom : à droite de la ligne d'outils */
-  #gear { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; padding: 4px 6px; }
   #gear[aria-expanded=true] { background: var(--hover); }
   /* hiérarchie : « Charger » (A) est l'action primaire ; séance B et export, secondaires, en libellés plus discrets */
   .tb-sec > b, .tb-sec .check { color: var(--label-2); font-weight: 500; }
@@ -351,24 +353,46 @@
 </style>
 
 <header class="toolbar">
+  <!-- ===== ux2 : outils sur la même ligne que les icônes (sans le mot « Outil » : nom accessible sur le sélecteur) ===== -->
+  <nav class="tools" aria-label="Outils">
+    <label class="row" title="Naviguer : un clic positionne les autres coupes. Règle : un clic, le trait suit la souris, un 2e clic le fige (Échap annule). Mesure auto : un clic sur une structure donne sa plus grande dimension et la dimension perpendiculaire.">
+      <select id="toolsel" aria-label="Outil">
+        <option value="nav">Naviguer</option>
+        <option value="ruler">Règle</option>
+        <option value="auto">Mesure auto</option>
+      </select></label>
+    <div id="autoopts" hidden>
+      <label class="row" id="srcbox"><span>Mesure sur</span>
+        <select id="src"><option value="pet">TEP</option><option value="ct">CT</option></select></label>
+      <label class="row" id="pctbox" title="Molette pour ajuster"><span>Région <b id="pctv">50</b> % du max local</span>
+        <input id="pct" type="range" min="1" max="100" step="1" value="50"></label>
+      <label class="row" id="tolbox" title="Molette pour ajuster" hidden><span>Tolérance ± <b id="tolv">50</b> HU</span>
+        <input id="tol" type="range" min="5" max="300" step="5" value="50"></label>
+    </div>
+    <label class="row" id="alphabox" hidden title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
+      <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+    <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite)">Autocentrage</button>
+    <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>
+    <button id="keysbtn" type="button" aria-haspopup="dialog" aria-keyshortcuts="?" title="Raccourcis clavier (?)">Raccourcis</button>
+  </nav>
   <div class="tb-trail tb-sec">
+    <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
     <!-- ===== ux2 : bouton-icône « Séances » (dossiers A et B, dans la modale #ux2-sessions) ===== -->
     <button id="ux2-sessbtn" class="ux2-icon" type="button" aria-label="Séances" title="Séances : dossiers A et B" aria-haspopup="dialog" aria-controls="ux2-sessions">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
       </svg>
     </button>
-    <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
     <!-- ===== ux2 : bouton-icône « Exporter en PDF » (feuille pliée, mot PDF) : ouvre la modale #ux2-pdfdlg ===== -->
     <button id="ux2-pdfbtn" class="ux2-icon" type="button" aria-label="Exporter en PDF" title="Exporter en PDF" aria-haspopup="dialog" aria-controls="ux2-pdfdlg">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5"/>
-        <text x="13" y="18.5" text-anchor="middle" font-size="6.5" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">PDF</text>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 1.5h11l5 5v16H4z"/><path d="M15 1.5v5h5"/>
+        <text x="12" y="17" text-anchor="middle" font-size="7" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">PDF</text>
       </svg>
     </button>
     <!-- réglages : menu déroulant (thème, panneau latéral, données enregistrées) -->
     <div class="menuwrap">
-    <button id="gear" aria-label="Réglages" title="Réglages" aria-controls="settings" aria-expanded="false" aria-haspopup="true">
+    <button id="gear" class="ux2-icon" aria-label="Réglages" title="Réglages" aria-controls="settings" aria-expanded="false" aria-haspopup="true">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -413,28 +437,6 @@
   <p class="hint ux2-help" id="ux2-pdfh3">Inclut chaque séance chargée (A et B), pas seulement celle de la dernière ligne cliquée.</p>
   <form method="dialog" class="ux2-actions"><button>Annuler</button><button id="pdf" type="button" class="primary">Exporter</button></form>
 </dialog>
-
-<nav class="toolbar tools" aria-label="Outils">
-  <label class="row" title="Naviguer : un clic positionne les autres coupes. Règle : un clic, le trait suit la souris, un 2e clic le fige (Échap annule). Mesure auto : un clic sur une structure donne sa plus grande dimension et la dimension perpendiculaire."><span>Outil</span>
-    <select id="toolsel" aria-label="Outil">
-      <option value="nav">Naviguer</option>
-      <option value="ruler">Règle</option>
-      <option value="auto">Mesure auto</option>
-    </select></label>
-  <div id="autoopts" hidden>
-    <label class="row" id="srcbox"><span>Mesure sur</span>
-      <select id="src"><option value="pet">TEP</option><option value="ct">CT</option></select></label>
-    <label class="row" id="pctbox" title="Molette pour ajuster"><span>Région <b id="pctv">50</b> % du max local</span>
-      <input id="pct" type="range" min="1" max="100" step="1" value="50"></label>
-    <label class="row" id="tolbox" title="Molette pour ajuster" hidden><span>Tolérance ± <b id="tolv">50</b> HU</span>
-      <input id="tol" type="range" min="5" max="300" step="5" value="50"></label>
-  </div>
-  <label class="row" id="alphabox" hidden title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
-    <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-  <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite)">Autocentrage</button>
-  <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>
-  <button id="keysbtn" type="button" aria-haspopup="dialog" aria-keyshortcuts="?" title="Raccourcis clavier (?)">Raccourcis</button>
-</nav>
 
 <!-- ===== Aide des raccourcis clavier (touche ?) : dialog modal natif (focus piégé, Échap ferme), focus rendu à la fermeture ===== -->
 <dialog id="keyhelp" aria-labelledby="keyhelph">
