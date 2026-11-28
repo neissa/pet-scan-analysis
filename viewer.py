@@ -25,7 +25,7 @@ from scipy import ndimage
 import methods
 import store
 from compare import estimate_shift, refine_shift, resample, same_grid, shift_volume
-from export_pdf import build_pdf
+from export_pdf import THUMB_MAX, build_followup_pdf, build_pdf
 from organs import ORGANS, segment_organs
 from patient import read_patient_info, read_sul
 from petscan import (_scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
@@ -356,6 +356,41 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     return rows, sorted(new, key=lambda n: -n["pertinence"]), total
 
 
+# --- vignettes par lésion : coupes TEP/CT recadrées autour de chaque lésion suivie, une par date ---
+# Captées quand le suivi est appliqué à la séance affichée (pics déjà recalés par /follow, aucun recalage refait) et gardées
+# en mémoire seulement, jamais sur disque : une date n'a de vignette que si sa séance a été ouverte depuis le lancement.
+THUMB_MM = 40  # demi-côté du recadrage, en mm
+_THUMBS, _THUMBS_LOCK = OrderedDict(), threading.Lock()  # {(clé, date): (lignes du suivi, {lésion: recadrage})}
+
+
+def thumb_crop(suv, ctv, spacing, peak, suv_max):
+    """Coupes axiale et coronale (1 voxel d'épaisseur) d'un cube de ±THUMB_MM centré sur le pic, complété hors du volume
+    (TEP 0, CT −1000) : le pic reste au centre. Quelques dizaines de ko."""
+    n = [max(1, round(THUMB_MM / s)) for s in spacing]
+
+    def cut(v, axis, fill):
+        if v is None:
+            return None
+        sl = tuple(slice(p, p + 1) if a == axis else slice(max(0, p - k), p + k + 1) for a, (p, k) in enumerate(zip(peak, n)))
+        pad = [(0, 0) if a == axis else (max(0, k - p), max(0, p + k + 1 - v.shape[a])) for a, (p, k) in enumerate(zip(peak, n))]
+        return np.pad(v[sl], pad, constant_values=fill)
+
+    return {"axial": (cut(suv, 0, 0), cut(ctv, 0, -1000)), "coronal": (cut(suv, 1, 0), cut(ctv, 1, -1000)),
+            "spacing": tuple(spacing), "suv_max": float(suv_max)}
+
+
+def thumb_png(crop, view, vmax, cmap="hot"):
+    """PNG d'une vignette (`render_rgb` : fusion TEP sur CT, TEP seul sans CT), croix de repère autour du centre."""
+    suv, ct = crop[view]
+    rgb = render_rgb(suv, view, 0, vmax, cmap, crop["spacing"], ct, "fusion" if ct is not None else "pet", 0.7)
+    h, w = rgb.shape[:2]
+    cy, cx, g = h // 2, w // 2, max(3, h // 12)
+    ln = g + max(4, h // 8)
+    for a, b in ((cy, slice(cx - ln, cx - g)), (cy, slice(cx + g, cx + ln)), (slice(cy - ln, cy - g), cx), (slice(cy + g, cy + ln), cx)):
+        rgb[a, b] = (0, 255, 255)
+    return _png(rgb)
+
+
 def _ask_folder():
     import tkinter as tk
     from tkinter import filedialog
@@ -664,6 +699,16 @@ def make_handler(state):
                         raise
                     except Exception as e:
                         return self._json({"error": f"Avis impossible : {type(e).__name__}"})
+                # --- vignettes par lésion (grille JSON, puis une image par lésion et par date) ---
+                if u.path == "/thumbs":
+                    g = self._thumb_grid(vol, q["key"])
+                    return self._json({k: v for k, v in g.items() if k != "crops"} if g else {"error": "Référence introuvable"})
+                if u.path == "/thumb":
+                    g = self._thumb_grid(vol, q["key"])
+                    crop = g and g["crops"].get((q["date"], q["lesion"]))
+                    if not crop or q.get("view", "axial") not in ("axial", "coronal") or q.get("cmap", "hot") not in CMAPS:
+                        return self._json({"error": "Vignette indisponible"}, 404)
+                    return self._send(thumb_png(crop, q.get("view", "axial"), g["vmax"], q.get("cmap", "hot")), "image/png")
                 if u.path == "/ref":
                     m = store.load_map(q["key"])
                     if not m:
@@ -819,7 +864,7 @@ def make_handler(state):
                                               self._off(q, "ob" if cmpd else "oa")))
                 return self.send_error(404)
             except (KeyError, ValueError):
-                if u.path.startswith(("/data", "/ref", "/follow", "/settings", "/avis")):  # routes lues par la page en JSON
+                if u.path.startswith(("/data", "/ref", "/follow", "/settings", "/avis", "/thumb")):  # routes lues par la page en JSON
                     return self._json({"error": "Requête invalide"}, 400)
                 return self.send_error(400)
 
@@ -906,18 +951,71 @@ def make_handler(state):
             return {"acq": {k: vol[3][k] for k in ("Activité injectée", "Poids", "Incorporation", "Machine") if k in vol[3]},
                     "unit": state.sul["unit"], "liver": {"mean": ref["mean"], "sd": ref["sd"]} if ref else None}
 
-        def _avis(self, vol, key):
-            """Avis de la méthode choisie pour la carte `key` : dates enregistrées, plus cette séance si le suivi y est
+        def _avis_dates(self, vol, key):
+            """(carte `key` ou None, {date: mesures} chronologique) : dates enregistrées, plus cette séance si le suivi y est
             appliqué sans être enregistré (marquée provisoire)."""
             m = store.load_map(key)
             if not m:
-                return {"error": "Référence introuvable"}
+                return None, {}
             dates = dict(m["dates"])
-            f = state.follow
+            f = getattr(state, "follow", None)  # absent tant qu'aucune séance n'est chargée
             if vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f and f["date"] not in dates:
                 labels = state.organs[0] if state.organs else None
-                dates[f["date"]] = {"values": {k: _vals(r) for k, r in f["rows"].items()}, **self._cond(vol, labels), "provisoire": True}
-            return methods.avis(m, {d: dates[d] for d in sorted(dates, key=store.date_key)})
+                dates[f["date"]] = {"values": {k: _vals(r) for k, r in f["rows"].items()}, **self._cond(vol, labels), "provisoire": True,
+                                    "spacing": list(vol[1])}  # contrôle de grille de methods.avis appliqué aussi à cette séance
+            return m, {d: dates[d] for d in sorted(dates, key=store.date_key)}
+
+        def _avis(self, vol, key):
+            """Avis de la méthode choisie pour la carte `key` (voir `_avis_dates`)."""
+            m, dates = self._avis_dates(vol, key)
+            return methods.avis(m, dates) if m else {"error": "Référence introuvable"}
+
+        # --- rapport PDF du suivi (POST /followup.pdf) : construit sans identité à partir de la carte et de l'avis ---
+        def _followup_pdf(self, req, vol):
+            """(octets du PDF, None) ou (None, message d'erreur)."""
+            m, dates = self._avis_dates(vol, str(req["key"]))
+            if not m:
+                return None, "Référence introuvable"
+            return build_followup_pdf(m, methods.avis(m, dates), dates, self._thumb_sheet(vol, str(req["key"]))), None
+
+        # --- vignettes par lésion : grille (lésions retenues × dates) et planche du PDF ---
+        def _thumb_grid(self, vol, key):
+            """Capte les vignettes de la séance affichée si le suivi de `key` y est appliqué, puis renvoie la grille connue :
+            {dates (de la carte + séances captées), lesions [{id, name}], have {date: [ids]}, vmax (fenêtre SUV commune),
+            crops {(date, id): recadrage}} ; None si la carte n'existe pas (ses vignettes sont alors oubliées)."""
+            m = store.load_map(key)
+            with _THUMBS_LOCK:
+                if not m:
+                    for k in [k for k in _THUMBS if k[0] == key]:
+                        del _THUMBS[k]
+                    return None
+                f = getattr(state, "follow", None)
+                if vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f:
+                    cur = _THUMBS.get((key, f["date"]))
+                    if not cur or cur[0] is not f["rows"]:  # nouveau suivi appliqué : nouvelles positions
+                        _THUMBS[(key, f["date"])] = (f["rows"], {i: thumb_crop(vol[0], vol[2], vol[1], r["peak"], r["suv_max"])
+                                                                for i, r in f["rows"].items() if r})
+                    _THUMBS.move_to_end((key, f["date"]))
+                    while len(_THUMBS) > 60:  # shortcut: ~60 séances × lésions de quelques dizaines de ko ; au-delà, les plus anciennes sont oubliées
+                        _THUMBS.popitem(last=False)
+                got = {d: c for (k, d), (_, c) in _THUMBS.items() if k == key}
+            les = [l for l in m["lesions"] if l.get("status") == "valide"]
+            crops = {(d, l["id"]): c[l["id"]] for d, c in got.items() for l in les if l["id"] in c}
+            return {"dates": sorted(set(m["dates"]) | set(got), key=store.date_key), "lesions": [{"id": l["id"], "name": l["name"]} for l in les],
+                    "have": {d: [l["id"] for l in les if l["id"] in c] for d, c in got.items()}, "crops": crops,
+                    "vmax": max([c["suv_max"] for c in crops.values()] + [1.0])}
+
+        def _thumb_sheet(self, vol, key):
+            """Planche du PDF (`export_pdf._thumbs`) : au plus 6 lésions × 6 dates, sinon un renvoi vers l'écran."""
+            g = self._thumb_grid(vol, key)
+            if not g or not g["crops"]:
+                return {"note": "Aucune séance de cette carte n'a été ouverte avec le suivi appliqué depuis le lancement de "
+                                "l'application : vignettes disponibles à l'écran après « Appliquer le suivi »."}
+            if len(g["lesions"]) > THUMB_MAX or len(g["dates"]) > THUMB_MAX:
+                return {"note": f"{len(g['lesions'])} lésions × {len(g['dates'])} dates : plus de {THUMB_MAX} × {THUMB_MAX}, "
+                                "vignettes à consulter à l'écran (panneau « Vignettes » du suivi)."}
+            png = lambda d, l: (d, l["id"]) in g["crops"] and thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"])
+            return {"dates": g["dates"], "vmax": g["vmax"], "rows": [(l["name"], [png(d, l) or None for d in g["dates"]]) for l in g["lesions"]]}
 
         def _ref_post(self, path, req, vol):
             """Carte de référence : définition (/ref/define), modification (/ref/update), ajout d'une date (/ref/record)."""
@@ -1009,6 +1107,19 @@ def make_handler(state):
             if not self._allowed(True):
                 return self.send_error(403)
             path = urlparse(self.path).path
+            if path == "/followup.pdf":  # ne demande pas de volume chargé : la carte et l'avis suffisent
+                try:
+                    n = int(self.headers.get("Content-Length", 0))
+                    if not 0 < n <= 10_000:
+                        return self._json({"error": "Requête invalide"}, 400)
+                    pdf, err = self._followup_pdf(json.loads(self.rfile.read(n)), state.vol)
+                except (KeyError, ValueError, TypeError, AttributeError):
+                    return self._json({"error": "Requête invalide"}, 400)
+                except Exception as e:  # pas de trace (ni chemin) dans la console : un message pour la page
+                    return self._json({"error": f"Rapport impossible : {type(e).__name__}"}, 500)
+                if err:
+                    return self._json({"error": err}, 404)
+                return self._send(pdf, "application/pdf", extra={"Content-Disposition": 'attachment; filename="suivi.pdf"'})
             if path not in ("/export.pdf", "/ref/define", "/ref/update", "/ref/record"):
                 return self.send_error(404)
             vol = state.vol

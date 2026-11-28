@@ -37,3 +37,36 @@ def test_pdf_zoomed_without_patient_or_measures():
 def test_invalid_state_is_rejected(bad):
     with pytest.raises(ValueError):
         build_pdf(_render, SUV.shape, _state(**bad), None)
+
+
+# --- rapport de suivi ---
+SECRETS = ("DUPONT", "Jeanne", "PX-4242", "1961", "C:/patients/DUPONT", "deadbeef" * 8)
+
+
+def _map(n_dates, ct=True):
+    """Carte synthétique : 2 lésions, n_dates dates ; champs identifiants injectés là où ils ne doivent jamais être lus."""
+    dates = [f"01/{m:02d}/2026" for m in range(1, n_dates + 1)]
+    val = lambda s: {"suv_max": s, "sul_max": s * 0.8, "sul_peak": s * 0.7, "vol_ml": 3.0, "dist_mm": 1.0, "flags": [], "contact": [],
+                     **({"ct": {"long_mm": 20.0, "short_mm": 12.0}} if ct else {})}
+    return {"version": 1, "ref_date": dates[0], "folder": SECRETS[4], "origin": [0, 0, 0], "spacing": [2.0, 2.0, 2.0], "unit": "SUL",
+            "key": SECRETS[5], "patient": {"Nom": "DUPONT Jeanne", "Identifiant": "PX-4242", "Naissance": "02/03/1961"},
+            "lesions": [{"id": "L1", "name": "rate", "status": "valide", "vox": [1, 2, 3], "since": dates[0]},
+                        {"id": "L2", "name": "L2", "status": "valide", "vox": [4, 5, 6], "since": dates[0]}],
+            "dates": {d: {"values": {"L1": val(8.0 - 2 * k), "L2": val(4.0)}, "acq": {"Poids": "70 kg"}, "unit": "SUL",
+                          "liver": {"mean": 1.5, "sd": 0.2}} for k, d in enumerate(dates)}}
+
+
+@pytest.mark.parametrize("n,ct", [(1, True), (4, True), (8, False)])
+def test_followup_pdf_dates_and_no_identity(n, ct):
+    import methods
+    from export_pdf import build_followup_pdf, followup_figures
+    from matplotlib.text import Text
+    m = _map(n, ct)
+    a = methods.avis(m, m["dates"])
+    th = {"dates": list(m["dates"])[:6], "vmax": 8.0, "rows": [["rate", [render(SUV, "axial", 30, 10)] + [None] * 5]]}
+    pdf = build_followup_pdf(m, a, None, th)
+    assert pdf.startswith(b"%PDF") and len(pdf) > 5_000
+    texts = " ".join(t.get_text() for f in followup_figures(m, a, None, th) for t in f.findobj(Text))
+    assert "Rapport de suivi" in texts and "Recherche uniquement" in texts and m["ref_date"] in texts
+    # octets : chaînes longues seulement (4 chiffres peuvent apparaître par hasard dans un flux compressé)
+    assert not any(s in texts or (len(s) > 5 and s.encode() in pdf) for s in SECRETS), [s for s in SECRETS if s in texts]
