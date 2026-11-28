@@ -92,7 +92,9 @@
   input[type=text], input[type=number] { background: var(--bg); }
   button { cursor: pointer; }
   button[aria-pressed=true] { background: var(--accent); color: #fff; border-color: var(--accent); }
-  button.step { min-width: 40px; min-height: 40px; margin-left: 4px; padding: 0; font-size: 20px; line-height: 1; touch-action: manipulation; }
+  .stepper { display: flex; align-items: center; gap: 4px; }  /* [−] champ [+] : − à gauche, + à droite */
+  .stepper input { flex: 1; min-width: 0; min-height: 40px; text-align: center; }
+  button.step { min-width: 40px; min-height: 40px; margin: 0; padding: 0; font-size: 20px; line-height: 1; touch-action: manipulation; }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: .5; cursor: default; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }   /* blanc sur --accent : 5,6:1 */
@@ -521,9 +523,9 @@
       <label class="row" title="PERCIST : seuil de la référence foie (1,5 × moy. + 2 σ) ramené en SUV ; seuil manuel si la référence manque"><span>Seuil</span>
         <select id="thrmode"><option value="percist">PERCIST (foie)</option><option value="manuel">manuel</option></select></label>
       <label class="row"><span>Seuil des points de fixation (SUV)</span>
-        <input id="thr" type="number" value="2.5" step="0.1" min="0"><button type="button" class="step" data-for="thr" data-d="-1" aria-label="Diminuer le seuil" title="Diminuer (maintenir : répéter)">−</button><button type="button" class="step" data-for="thr" data-d="1" aria-label="Augmenter le seuil" title="Augmenter (maintenir : répéter)">+</button></label>
+        <span class="stepper"><button type="button" class="step" data-for="thr" data-d="-1" aria-label="Diminuer le seuil" title="Diminuer (maintenir : répéter)">−</button><input id="thr" type="number" value="2.5" step="0.1" min="0"><button type="button" class="step" data-for="thr" data-d="1" aria-label="Augmenter le seuil" title="Augmenter (maintenir : répéter)">+</button></span></label>
       <label class="row" title="Masque les points plus petits (bruit : quelques voxels isolés)"><span>Volume minimum (ml)</span>
-        <input id="volmin" type="number" value="0.1" step="0.1" min="0"><button type="button" class="step" data-for="volmin" data-d="-1" aria-label="Diminuer le volume minimum" title="Diminuer (maintenir : répéter)">−</button><button type="button" class="step" data-for="volmin" data-d="1" aria-label="Augmenter le volume minimum" title="Augmenter (maintenir : répéter)">+</button></label>
+        <span class="stepper"><button type="button" class="step" data-for="volmin" data-d="-1" aria-label="Diminuer le volume minimum" title="Diminuer (maintenir : répéter)">−</button><input id="volmin" type="number" value="0.1" step="0.1" min="0"><button type="button" class="step" data-for="volmin" data-d="1" aria-label="Augmenter le volume minimum" title="Augmenter (maintenir : répéter)">+</button></span></label>
       <p class="note" id="lescount"></p>
       <div id="percist" class="row" role="status"></div>
       <label class="row"><span>Favoris seulement (★)</span>
@@ -628,7 +630,7 @@
           <label class="row"><span>Confirmer la phrase</span><input type="password" id="snew2" autocomplete="new-password"></label>
           <label class="check"><input type="checkbox" id="scrypt" checked aria-describedby="scryptwhy"> <span>Chiffrer aussi les fichiers</span></label>
           <p id="scryptwhy" class="hint"></p>
-          <label class="row"><span>Verrouiller après (minutes d'inactivité)</span><input type="number" id="sidle" min="1" max="240" value="15"></label>
+          <label class="row"><span>Verrouiller après (minutes d'inactivité)</span><span class="stepper"><button type="button" class="step" data-for="sidle" data-d="-1" aria-label="Diminuer la durée du verrou" title="Diminuer (maintenir : répéter)">−</button><input type="number" id="sidle" min="1" max="240" value="15"><button type="button" class="step" data-for="sidle" data-d="1" aria-label="Augmenter la durée du verrou" title="Augmenter (maintenir : répéter)">+</button></span></label>
           <p class="warn">⚠ Phrase oubliée = données perdues si les fichiers sont chiffrés : aucune récupération possible.</p>
           <div class="btns"><button id="son">Protéger les données…</button></div>
         </div>
@@ -1698,11 +1700,11 @@ function applyTheme() {
 $("theme").onchange = () => { localStorage.setItem("theme", $("theme").value); applyTheme(); };
 lightQ.addEventListener("change", applyTheme);
 applyTheme();
-// Boutons − / + des champs numériques (seuil, volume mini) : un pas par appui, répétition en maintenant ; sans clavier
+// Boutons − (à gauche) et + (à droite) des champs numériques (seuil, volume mini, durée du verrou) : un pas par appui, répétition en maintenant ; sans clavier
 for (const b of document.querySelectorAll("button.step")) {
   const inp = $(b.dataset.for), go = () => {
     const st = +inp.step || 1, d = +b.dataset.d, dec = (String(st).split(".")[1] || "").length;
-    inp.value = Math.max(+inp.min || 0, +(((parseFloat(inp.value) || 0) + d * st)).toFixed(dec));
+    inp.value = Math.min(inp.max !== "" ? +inp.max : Infinity, Math.max(+inp.min || 0, +(((parseFloat(inp.value) || 0) + d * st)).toFixed(dec)));
     inp.dispatchEvent(new Event("input", { bubbles: true }));
   };
   let t0 = 0, t1 = 0;

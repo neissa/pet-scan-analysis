@@ -60,3 +60,16 @@ def test_index_no_duplicate_toplevel_declarations():
     html = open("index.html", encoding="utf-8").read()
     names = Counter(m.group(2) for m in re.finditer(r"^(const|let) (\w+)\b", html, re.M))
     assert not [n for n, c in names.items() if c > 1], [n for n, c in names.items() if c > 1]
+
+
+def test_numeric_inputs_have_minus_left_plus_right():
+    """Seuil, volume minimum et durée du verrou : [−] champ [+] (− à gauche, + à droite)."""
+    import re
+    html = open("index.html", encoding="utf-8").read()
+    found = {}
+    for m in re.finditer(r'<span class="stepper">(.*?)</span>', html, re.S):
+        body = m.group(1)
+        inp = re.search(r'<input[^>]*id="(\w+)"', body).group(1)
+        assert body.index('data-d="-1"') < body.index(f'id="{inp}"') < body.index('data-d="1"'), inp
+        found[inp] = True
+    assert set(found) == {"thr", "volmin", "sidle"}, found
