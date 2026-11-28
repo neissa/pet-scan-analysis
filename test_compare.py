@@ -53,3 +53,49 @@ def test_refine_shift_recovers_residual_offset_global_and_local():
     # on part des décalages actuels : si B est déjà décalée de e, le résidu est nul
     e3, _ = refine_shift(a, b, db=true_e, step=1, margin=6, center=(40, 45, 45), half=(30, 30, 30))
     assert e3 == (0, 0, 0)
+
+
+def _rotated(a, angles, t, fill=-1000):
+    """b tel que b[R (p - c) + c + t] = a[p] (rotation physique, voxels isotropes, c = centre du volume) : vérité terrain
+    écrite ici sans passer par `rigid_matrix`."""
+    import pytest
+    from scipy import ndimage
+    from compare import _rot
+    r, c = _rot(angles), (np.array(a.shape) - 1) / 2
+    return ndimage.affine_transform(a.astype(np.float32), r.T, offset=c - r.T @ (c + np.asarray(t)), order=1, cval=fill), r, c
+
+
+def _trimmed():
+    a = phantom()
+    for s in (slice(0, 6), slice(-6, None)):   # colonne arrêtée avant les bords en z : pas de faux repère au bord du champ
+        v = a[s]
+        v[v == 500] = 40
+    return a
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("angles", [(5, 0, 0), (0, 5, 0)])   # autour de l'axe z (axial) puis de l'axe antéro-postérieur
+def test_refine_rigid_recovers_rotation_and_subvoxel_shift(angles):
+    from compare import estimate_shift, refine_rigid
+    a, sp, t = _trimmed(), (4.0, 4.0, 4.0), np.array([0.6, -1.3, 2.4])   # voxels de 4 mm : décalage sous-voxel
+    b, r, c = _rotated(a, angles, t)
+    d, _ = estimate_shift(a, b)
+    (m, off), info = refine_rigid(a, b, d, sp)
+    assert all(abs(g - w) <= 1 for g, w in zip(info["angles"], angles)), info
+    p = np.array([[40, 45, 45], [20, 30, 60], [60, 60, 30]], float)
+    err_mm = np.abs((p @ m.T + off) - ((p - c) @ r.T + c + t)).max() * 4
+    assert err_mm <= 1 and info["use"] and info["after"] >= info["before"] + 0.03, (err_mm, info)
+
+
+def test_refine_rigid_without_rotation_keeps_integer_shift_and_bounds():
+    from compare import estimate_shift, refine_rigid
+    a, sp = _trimmed(), (4.0, 4.0, 4.0)
+    b = shift_volume(a, (2, -2, 4), a.shape, fill=-1000)            # translation entière exacte
+    d, _ = estimate_shift(a, b)
+    (m, off), info = refine_rigid(a, b, d, sp)
+    assert not info["use"] and info["after"] >= info["before"] - 1e-3 and max(abs(v) for v in info["angles"]) < 0.5, info
+    b15, *_ = _rotated(a, (15, 0, 0), (0, 0, 0))                      # au-delà des bornes (10°) : bornée, non retenue
+    _, info = refine_rigid(a, b15, estimate_shift(a, b15)[0], sp)
+    assert max(abs(v) for v in info["angles"]) <= 10 + 1e-6 and not info["use"], info

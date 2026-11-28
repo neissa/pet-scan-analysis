@@ -464,6 +464,7 @@ def test_follow_across_grid_spacings_resamples_reference_ct():
         assert "2,00 × 2,00 × 2,00 → 2,50 × 2,50 × 2,50" in f["warning"]
         a = json.loads(_get(srv, f"/avis?key={key}")[1])   # séance affichée non enregistrée : contrôle de grille appliqué
         assert a["details"][-1]["provisoire"] and any(w.startswith("01/07/2026 : grille différente") for w in a["avertissements"]), a
+        assert f["rigid"]["applied"] is False and f["rigid"]["after"] >= f["rigid"]["before"] - 0.01, f["rigid"]  # translation pure : inchangé
         assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}
         assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": r["peak"]})["ok"]   # ramené sur la grille de la référence
         les = json.loads(_get(srv, f"/ref?key={key}")[1])["lesions"]
@@ -546,3 +547,46 @@ def test_thumbnails_per_lesion_and_date_routes_and_pdf():
         assert [r[0] for r in sheet["rows"]] == ["L1"] and all(p.startswith(PNG) for p in sheet["rows"][0][1])
     finally:
         srv.shutdown()
+@pytest.mark.parametrize("sp_b", [(2.0, 2.0, 2.0), (2.5, 2.5, 2.5)])
+def test_load_compare_resamples_b_on_a_grid(monkeypatch, sp_b):
+    """Séance B d'espacement différent : rééchantillonnée sur la grille de A, signalée, SUV de B lus sur sa grille native ;
+    même espacement : chemin inchangé (pas d'avertissement)."""
+    import numpy as np
+    import viewer
+    sp_a, c, d = (2.0, 2.0, 2.0), (80.0, 70.0, 100.0), (10.0, -10.0, 5.0)
+    suv_a, ct_a = _mm_session(sp_a, (0, 0, 0), 160, c)
+    suv_b, ct_b = _mm_session(sp_b, d, 200, c)
+    suv_b[tuple(round((a + b) / s) for a, b, s in zip(c, d, sp_b))] = 9.5   # pic natif unique, lissé par l'interpolation
+    monkeypatch.setattr(viewer, "load_suv", lambda folder, prog=None: (suv_b, sp_b, (0, 0, 0)))
+    monkeypatch.setattr(viewer, "ct_series", lambda folder, prog=None: None)
+    monkeypatch.setattr(viewer, "load_ct", lambda *a, **k: ct_b)
+    monkeypatch.setattr(viewer, "read_patient_info", lambda folder: {})
+    state = State()
+    state.set(suv_a, sp_a, ct_a)
+    state._load_compare("b", state.vol)
+    cmp = state.cmp
+    assert state.cmp_status == "ready" and cmp["suv"].shape == suv_a.shape and cmp["score"] > 0.5, state.cmp_message
+    want = tuple(round(v / s) for v, s in zip(d, sp_a))                    # b[p + d] = a[p], en voxels de A
+    assert max(abs(a - b) for a, b in zip(cmp["shift"], want)) <= 2, cmp["shift"]
+    srv = _server(state)
+    try:
+        cs = json.loads(_get(srv, "/cstatus")[1])
+        les = json.loads(_get(srv, "/lesions?thr=4")[1])
+    finally:
+        srv.shutdown()
+    if sp_b == sp_a:
+        assert cmp["warning"] is None and cmp["native"] is None and cs["warning"] is None
+    else:
+        assert "B rééchantillonnée de 2,50 × 2,50 × 2,50 à 2,00 × 2,00 × 2,00 mm" in cs["warning"]
+        assert cmp["suv"].max() < 9.4                                      # le TEP interpolé lisse le pic...
+    assert les[0]["suv_b"] == pytest.approx(9.5)                           # ...mais le tableau lit la grille native
+
+
+def test_rigid_shift_moves_points_not_volume():
+    from compare import rigid_matrix
+    from viewer import rigid_shift
+    assert rigid_shift(None, (1, -2, 3), (10, 10, 10)) == (1, -2, 3)          # pas de rotation retenue : décalage global
+    rig = rigid_matrix((90, 0, 0), (0, 0, 0), (1, 1, 1), (0, 0, 0))            # 90° autour de z : (y, x) = (10, 0) -> (0, 10)
+    assert rigid_shift(rig, (0, 0, 0), (5, 10, 0)) == (0, -10, 10)
+    rig = rigid_matrix((0, 0, 0), (2.0, 0, 0), (2, 1, 1), (0, 0, 0))           # translation en mm -> voxels
+    assert rigid_shift(rig, (0, 0, 0), (3, 3, 3)) == (1, 0, 0)

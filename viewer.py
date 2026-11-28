@@ -25,7 +25,7 @@ from scipy import ndimage
 
 import methods
 import store
-from compare import estimate_shift, refine_shift, resample, same_grid, shift_volume
+from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
 from export_pdf import THUMB_MAX, build_followup_pdf, build_pdf
 from organs import ORGANS, segment_organs
 from patient import read_patient_info, read_sul
@@ -165,13 +165,19 @@ def _organs_overlay(rgb, lab):
     return rgb
 
 
-def _add_b(lesions, bsuv, spacing, radius_mm=12, rel=(0, 0, 0)):
+def _add_b(lesions, bsuv, spacing, radius_mm=12, rel=(0, 0, 0), native=None):
     """Évolution des lésions : pour chacune (séance A), SUVmax de la séance B autour du même point et variation en %.
     Le recalage est approximatif (translation seule) : on cherche le max dans un rayon de `radius_mm`.
-    rel = décalage manuel de B moins celui de A (voxels) : le point de B correspondant au pic p de A est p + rel."""
+    rel = décalage manuel de B moins celui de A (voxels) : le point de B correspondant au pic p de A est p + rel.
+    native = (TEP de B sur sa grille native, son espacement, décalage du recalage) quand B a été rééchantillonnée :
+    le max est lu sur la grille native (indice natif = (p + rel + décalage) × espacement A / espacement B), jamais interpolé."""
+    k, base = [1.0] * 3, (0, 0, 0)
+    if native is not None:
+        bsuv, sp_b, base = native
+        k, spacing = [a / b for a, b in zip(spacing, sp_b)], sp_b
     r = [max(1, round(radius_mm / s)) for s in spacing]
     for lesion in lesions:
-        z, y, x = (p + d for p, d in zip(lesion["peak"], rel))
+        z, y, x = (int(round((p + d + o) * f)) for p, d, o, f in zip(lesion["peak"], rel, base, k))
         lo = [max(0, c - n) for c, n in zip((z, y, x), r)]
         hi = [max(0, c + n + 1) for c, n in zip((z, y, x), r)]  # max(0, …) : une fenêtre entièrement hors volume reste vide
         win = bsuv[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]]
@@ -319,14 +325,24 @@ def local_shift(ct_ref, ctv, shift, vox, spacing):
     return tuple(a + b for a, b in zip(d, e)) if sc >= 0.5 else d
 
 
+def rigid_shift(rigid, shift, vox):
+    """Décalage entier au point vox (repère de référence) : celui de la transformation rigide (M, off) de `refine_rigid`
+    appliquée à ce point (p -> M p + off) si elle est retenue, sinon le décalage global `shift`."""
+    if rigid is None:
+        return tuple(int(s) for s in shift)
+    v = np.asarray(vox, float)
+    return tuple(int(round(d)) for d in rigid[0] @ v + rigid[1] - v)
+
+
 def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
-          ref_spacing=None, liver=None):
+          ref_spacing=None, liver=None, rigid=None):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
     par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
     cache : {id: décalage raffiné}, réutilisé d'un appel à l'autre. ref_spacing : espacement de la grille de la référence s'il
     diffère (positions converties en mm sur l'espacement de cette séance, ct_ref déjà `resample`-é ; SUV mesurées sur la
     grille native, jamais interpolées). liver : SUL moyen de la référence foie (indice de pertinence des nouvelles).
+    rigid : (M, off) de `refine_rigid` si retenue, appliquée aux positions mémorisées (`rigid_shift`) : TEP jamais rééchantillonné.
     Retourne ({id: mesure ou None hors champ}, [nouvelles, par pertinence décroissante], nombre de nouvelles détectées) ;
     seules les NEW_SCAN plus intenses (SUVmax) sont mesurées et triées."""
     ure = ureter_paths(labels, spacing) if labels is not None else []
@@ -336,7 +352,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     for les in m["lesions"]:
         vox = [v * s for v, s in zip(les["vox"], k)]
         if les["id"] not in cache:
-            cache[les["id"]] = local_shift(ct_ref, ctv, shift, vox, spacing)
+            cache[les["id"]] = local_shift(ct_ref, ctv, rigid_shift(rigid, shift, vox), vox, spacing)
         r = _with_ct(measure_at(suv, spacing, [v + d for v, d in zip(vox, cache[les["id"]])], factor, labels, ure), ctv, spacing)
         if r:
             r["shift"] = [int(v) for v in cache[les["id"]]]
@@ -556,13 +572,18 @@ class State:
         try:
             prog = lambda f: setattr(self, "cmp_progress", f)
             suv, spacing, origin = load_suv(folder, _scaled(prog, 0, 0.35))
-            if any(abs(a - b) > 0.1 * a for a, b in zip(vol[1], spacing)):
-                raise SystemExit("Grilles incompatibles : espacement " + " × ".join(f"{s:.2f}" for s in spacing) +
-                                 " mm contre " + " × ".join(f"{s:.2f}" for s in vol[1]) + " mm")
             series = ct_series(folder, _scaled(prog, 0.35, 0.45))
             ctb = load_ct(folder, suv.shape, spacing, origin, default_ct_uid(series, origin) if series else None, series,
                           _scaled(prog, 0.45, 0.8))
             patient = read_patient_info(folder)
+            warning, native_suv = None, suv
+            if not same_grid(vol[1], spacing):  # B ramenée à l'espacement de A (même origine) pour l'affichage et le recalage
+                mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
+                warning = (f"B rééchantillonnée de {mm(spacing)} à {mm(vol[1])} mm (linéaire) : TEP de B interpolé pour l'affichage "
+                           "(différence, mélange) seulement ; les SUV de B du tableau des lésions restent lues sur sa grille native ; mesure manuelle sur B approchée")
+                self.cmp_message = "Rééchantillonnage de la séance B…"
+                suv = resample(suv, spacing, vol[1], order=1, fill=0.0)
+                ctb = resample(ctb, spacing, vol[1], order=1, fill=-1000) if ctb is not None else None
             if vol[2] is None or ctb is None:
                 shift, score = (0, 0, 0), None  # pas de CT pour recaler : on garde l'alignement des grilles, sans recalage
             else:
@@ -570,6 +591,7 @@ class State:
                 self.cmp_progress = 0.85
                 shift, score = estimate_shift(vol[2], ctb)
             shift = tuple(int(s) for s in shift)
+            native = (native_suv, spacing, shift) if warning else None  # SUV de B lues sur sa grille native (`_add_b`)
             aligned = (shift_volume(suv, shift, vol[0].shape, 0.0),
                        shift_volume(ctb, shift, vol[0].shape, -1000) if ctb is not None else None)
         except SystemExit as e:
@@ -578,7 +600,8 @@ class State:
             self.cmp_status, self.cmp_message = "error", f"{type(e).__name__} : {e}"
         else:
             if self.vol is vol:  # la séance A n'a pas changé pendant le calcul
-                self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score}
+                self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score,
+                            "warning": warning, "native": native}
                 self.cmp_status, self.cmp_message = "ready", ""
         self.cmp_progress = None
 
@@ -755,7 +778,7 @@ def make_handler(state):
                                        "date_a": pa.get("Date de l'examen"), "date_b": c["patient"].get("Date de l'examen") if c else None,
                                        "weight_a": pa.get("Poids"), "weight_b": c["patient"].get("Poids") if c else None,
                                        "shift_mm": [round(s * v, 1) for s, v in zip(c["shift"], vol[1])] if c and vol else None,
-                                       "score": c["score"] if c else None})
+                                       "score": c["score"] if c else None, "warning": c.get("warning") if c else None})
                 if u.path == "/mips":  # avancement du calcul du MIP rotatif (l'angle 0 est toujours disponible)
                     return self._json({"ready": 0 if state.mips is None else len(state.mips) + 1, "total": len(ANGLES)})
                 if u.path == "/bar" and q.get("cmap") in CMAPS:
@@ -813,7 +836,7 @@ def make_handler(state):
                                                     "excretion": any(_seg_dist(pmm, a, b) < 20 for a, b in ure),
                                                     "suivi": next((c for p, c in sui if np.linalg.norm(p - pmm) <= 15), None)})
                     rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
-                    return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel) if state.cmp else les)
+                    return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
                 if u.path == "/percist":  # unité (SUL ou repli SUV) et référence hépatique ; les lésions restent dans /lesions
                     org, si = state.organs, state.sul
                     ref, msg = None, ("Référence foie indisponible : pas de CT" if ctv is None
@@ -906,7 +929,7 @@ def make_handler(state):
             sp_ref = tuple(m.get("spacing") or spacing)
             regrid = not same_grid(sp_ref, spacing)
             if not (f and f["key"] == key and f["vol"] is suv):  # recalage global une seule fois par séance et par référence
-                ct_ref = None
+                ct_ref = rig = rinfo = None
                 if date == m["ref_date"]:
                     shift, score, method = (0, 0, 0), None, "séance de référence"
                 else:
@@ -916,22 +939,26 @@ def make_handler(state):
                     if ct_ref is not None:
                         shift, score = estimate_shift(ct_ref, ctv)
                         method = "squelette (CT)"
+                        rig, rinfo = refine_rigid(ct_ref, ctv, shift, spacing)  # retenue seulement si nettement meilleure
+                        rig = rig if rinfo["use"] else None
                     else:  # dossier de référence absent ou sans CT : coordonnées DICOM seules
                         o_ref, o_cur = m.get("origin") or (0, 0, 0), state.origin or (0, 0, 0)
                         shift, score = tuple(round((a - b) / s) for a, b, s in zip(o_ref, o_cur, spacing)), None
                         method = "coordonnées DICOM (CT de référence indisponible)"
                 f = state.follow = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
-                                    "ct_ref": ct_ref, "cache": {}}
+                                    "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
             rows, new, total = track(m, suv, spacing, state.sul["factor"], labels, f["shift"], f["ct_ref"], ctv, thr, vmin, f["cache"],
-                                     sp_ref if regrid else None, self._liver_mean(vol, labels))
+                                     sp_ref if regrid else None, self._liver_mean(vol, labels), f["rigid"])
             f["rows"], f["date"] = rows, date
-            mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
+            mm, ri = (lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)), f["rigid_info"]
             warn = (f"Grille différente de la référence ({mm(sp_ref)} → {mm(spacing)} mm) : CT de référence rééchantillonné "
                     "(linéaire) pour le recalage et positions converties en mm ; SUV mesurées sur la grille native de cette séance "
                     "(non interpolées), mais SUVmax et volume dépendent de la taille du voxel (volume partiel)") if regrid else None
             return {"warning": warn, "date": date, "ref_date": m["ref_date"], "shift_mm": [round(s * v, 1) for s, v in zip(f["shift"], spacing)],
                     "score": f["score"], "method": f["method"], "unit": state.sul["unit"], "new": new[:NEW_MAX], "new_total": total,
-                    "rows": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"]} for k, r in rows.items()}}
+                    "rows": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"]} for k, r in rows.items()},
+                    "rigid": ri and {"before": round(ri["before"], 3), "after": round(ri["after"], 3), "applied": f["rigid"] is not None,
+                                     "angles": [round(a, 1) for a in ri["angles"]], "shift_mm": [round(v, 1) for v in ri["shift_mm"]]}}
 
         def _liver_mean(self, vol, labels):
             """SUL moyen de la référence foie (indice de pertinence) ; None sans organes ou sans foie exploitable."""
@@ -1096,7 +1123,8 @@ def make_handler(state):
                     les["vox"] = r["peak"]
                     m["dates"][date]["values"][lid] = _vals(r)
                 elif followed:  # ramené dans le repère de la référence (décalage raffiné autour du point, puis grille de la référence)
-                    d = local_shift(f["ct_ref"], ctv, f["shift"], [c - s for c, s in zip(cur, f["shift"])], spacing)
+                    p = [c - s for c, s in zip(cur, f["shift"])]
+                    d = local_shift(f["ct_ref"], ctv, rigid_shift(f.get("rigid"), f["shift"], p), p, spacing)
                     les["vox"] = [int(round((c - s) * b / a)) for c, s, a, b in zip(cur, d, m.get("spacing") or spacing, spacing)]
                 else:
                     return {"error": "Appliquez d'abord le suivi à cette séance"}
