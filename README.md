@@ -104,7 +104,7 @@ python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/
 
 Résultat : `dist/PetScan/` (à garder entier). Le build est propre à l'OS ; à refaire après toute modification.
 
-**Android** : projet Gradle dans `android/` (serveur Python embarqué via [Chaquopy](https://chaquo.com/chaquopy/), Python 3.10, WebView, `arm64-v8a` et `x86_64`, minSdk 26). Prérequis : JDK 17 ou 21 (pas 25), SDK Android (platform 36), Python 3.10, et `android/local.properties` (non commité) :
+**Android** : projet Gradle dans `android/` (serveur Python embarqué via [Chaquopy](https://chaquo.com/chaquopy/), Python 3.10, WebView, `arm64-v8a` et `x86_64`, minSdk 26). Prérequis : JDK 17 ou 21 (pas 25), SDK Android (platform 37, Android 17 ; AGP 9.5, Gradle 9.9, Chaquopy 17.2), Python 3.10, et `android/local.properties` (non commité) :
 
 ```
 sdk.dir=C:/Users/<vous>/AppData/Local/Android/Sdk

@@ -27,19 +27,18 @@ tasks.configureEach { if (name != "copyPython" && name != "copyPage") mustRunAft
 
 android {
     namespace = "fr.petscan"
-    compileSdk = 36
-    buildToolsVersion = "36.0.0"
+    compileSdk = 37
     defaultConfig {
         applicationId = "fr.petscan"
         minSdk = 26  // Chaquopy : 24 ; 26 pour le dossier de départ du sélecteur (EXTRA_INITIAL_URI)
-        targetSdk = 34
+        targetSdk = 37
         // version passée par la CI (-PappVersion=0.3.0) ; hors CI : build de développement
         val v = (findProperty("appVersion") as String?) ?: "0.0.0-dev"
         versionName = v
         versionCode = (v.split(".", "-").map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)).let { it[0] * 10000 + it[1] * 100 + it[2] }.coerceAtLeast(1)
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }  // tablettes + émulateur
     }
-    sourceSets["main"].assets.srcDir(copyPage)
+    sourceSets["main"].assets.srcDir(gen.get().dir("assets").asFile)  // AGP 9 : pas de Provider ; copyPage tourne avant (preBuild)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -58,6 +57,6 @@ chaquopy {
             install("pillow")
         }
     }
-    sourceSets { getByName("main") { srcDir(copyPython) } }
+    sourceSets { getByName("main") { srcDir(gen.get().dir("python").asFile) } }
 }
 
