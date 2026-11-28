@@ -55,8 +55,31 @@
   #pctbox, #tolbox, #alphabox { flex-direction: column; align-items: stretch; gap: 2px; }   /* texte au-dessus, curseur dessous */
   .tools .row input[type=range] { width: 140px; }
   #autocenter { margin-left: auto; }   /* Autocentrage et Réinitialiser le zoom : à droite de la ligne d'outils */
-  #gear { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
-  #gear[aria-expanded=true] { background: var(--line); }
+  #gear { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; padding: 4px 6px; }
+  #gear[aria-expanded=true] { background: var(--hover); }
+  /* hiérarchie : « Charger » (A) est l'action primaire ; séance B et export, secondaires, en libellés plus discrets */
+  .tb-sec > b, .tb-sec .check { color: var(--label-2); font-weight: 500; }
+  /* menu des réglages : panneau flottant sous la roue crantée (Échap ou clic ailleurs : fermé) */
+  .menuwrap { position: relative; }
+  .popover { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; display: grid; gap: 8px; width: 280px; padding: 12px 16px;
+             background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .popover .row { margin: 0; }
+
+  /* écran vide : carte centrée, l'action d'ouverture en premier */
+  /* sans séance : ni outils, ni séance B, ni export ; panneau latéral masqué sauf si l'on demande « Données enregistrées » (menu Réglages) */
+  .noimg .tools, .noimg .tb-lead.tb-sec, .noimg #pdf, .noimg #pdf + .check { display: none; }
+  .noimg:not(.dataopen) .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .noimg:not(.dataopen) .inspector, .noimg:not(.dataopen) #grip { display: none; }
+  .empty { display: grid; place-items: center; min-height: 100%; padding: 24px 0; }
+  .empty .card { width: min(100%, 480px); padding: 32px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+  .empty h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.25; font-weight: 600; }
+  .empty h2 { margin: 24px 0 8px; font-size: 13px; font-weight: 600; color: var(--label-2); }
+  .empty p { margin: 0 0 16px; color: var(--label-2); line-height: 1.5; }
+  .empty #eopen { min-height: 40px; padding: 8px 20px; font-size: 15px; }
+  .empty ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .empty li button { width: 100%; text-align: left; overflow-wrap: anywhere; background: none; border-color: transparent; color: var(--label); }
+  .empty li button:hover { border-color: var(--line); }
+  .empty .privacy { margin: 24px 0 0; font-size: 12px; color: var(--label-3); }
 
   button, select, input[type=text], input[type=number] { font: inherit; color: var(--label); min-height: 28px; border-radius: 6px;
         border: 1px solid var(--line); background: var(--surface-2); padding: 3px 10px; }
@@ -208,22 +231,32 @@
     <b>Séance A</b>
     <input id="folder" type="text" placeholder="Cliquer pour choisir le dossier DICOM (TEP + CT)" aria-label="Dossier DICOM de la séance A">
     <datalist id="recent"></datalist>
-    <button id="open">Charger</button>
+    <button id="open" class="primary">Charger</button>
   </div>
-  <div class="tb-lead">
+  <!-- secondaire : séance B (comparaison) et export -->
+  <div class="tb-lead tb-sec">
     <b>Séance B</b>
-    <input id="cfolder" type="text" placeholder="Cliquer pour choisir le dossier de la séance B (autre date, même patient)" aria-label="Dossier de la séance B">
+    <input id="cfolder" type="text" placeholder="Dossier de la séance B (autre date, même patient)" aria-label="Dossier de la séance B">
     <button id="cload">Comparer</button>
   </div>
-  <div class="tb-trail">
+  <div class="tb-trail tb-sec">
+    <button id="pdf">Exporter PDF</button>
     <label class="check" title="Coché : le PDF ne contient pas le cadre patient (nom, identifiant, naissance…)"><input type="checkbox" id="pdfanon" checked> <span>Sans identité</span></label>
-    <button id="pdf" class="primary">Exporter PDF</button>
-    <button id="gear" aria-label="Réglages" title="Afficher / masquer le panneau de réglages" aria-controls="inspector" aria-expanded="true">
+    <!-- réglages : menu déroulant (thème, panneau latéral, données enregistrées) -->
+    <div class="menuwrap">
+    <button id="gear" aria-label="Réglages" title="Réglages" aria-controls="settings" aria-expanded="false" aria-haspopup="true">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
       </svg>
     </button>
+    <div id="settings" class="popover" role="group" aria-label="Réglages" hidden>
+      <label class="row"><span>Thème</span>
+        <select id="theme"><option value="system">Identique au système</option><option value="light">Clair</option><option value="dark">Sombre</option></select></label>
+      <label class="check"><input type="checkbox" id="showinsp" checked> <span>Afficher le panneau latéral</span></label>
+      <button id="gotodata" type="button">Données enregistrées…</button>
+    </div>
+    </div>
   </div>
 </header>
 
@@ -250,6 +283,19 @@
 
 <div class="app" id="app">
   <main>
+    <!-- ===== Écran vide (aucune séance chargée) : ouvrir un dossier, dossiers récents, confidentialité ===== -->
+    <section id="empty" class="empty" aria-labelledby="emptyh" hidden>
+      <div class="card">
+        <h1 id="emptyh">Ouvrir une étude TEP/CT</h1>
+        <p>Choisissez le dossier DICOM de la séance : série TEP, avec le CT s'il est présent.</p>
+        <button id="eopen" type="button" class="primary">Ouvrir un dossier DICOM</button>
+        <div id="erecentbox" hidden>
+          <h2>Dossiers récents</h2>
+          <ul id="erecent"></ul>
+        </div>
+        <p class="privacy">Les images restent sur cet appareil : la page ne parle qu'au serveur local (127.0.0.1), rien n'est envoyé sur Internet et aucune image n'est écrite sur le disque.</p>
+      </div>
+    </section>
     <div id="views"></div>
     <section class="miprow" id="miprow" aria-label="MIP rotatif"></section>
   </main>
@@ -268,8 +314,6 @@
     <section class="pane" role="tabpanel" id="pane-image" aria-labelledby="tab-image" tabindex="0">
     <details class="sec" open>
       <summary>Affichage</summary>
-      <label class="row"><span>Thème</span>
-        <select id="theme"><option value="system">Identique au système</option><option value="light">Clair</option><option value="dark">Sombre</option></select></label>
       <div id="fz">
         <!-- le mode d'affichage (fusion / TEP / CT) se déduit des couches cochées ; le select reste l'état lu par le reste de la page -->
         <select id="mode" hidden aria-hidden="true"><option value="fusion"></option><option value="pet"></option><option value="ct"></option></select>
@@ -941,7 +985,7 @@ async function start() {
   browseOk = !!info.browse;  // sélecteur de dossier natif disponible côté serveur (tkinter)
   for (const id of ["folder", "cfolder"]) $(id).readOnly = browseOk || !!window.PetScanAndroid;
   $("recent").innerHTML = (info.recent || []).map(f => `<option value="${f.replace(/"/g, "&quot;")}">`).join("");
-  if (!info.loaded) { toast("Choisissez un dossier DICOM (TEP + CT)."); return watch(); }
+  if (!info.loaded) { showEmpty(info.recent || []); return watch(); }
   $("folder").value = info.folder || "";
   await build(info);
 }
@@ -989,7 +1033,22 @@ const fig = (v, r) => `<figure class="${r === "m" ? "mix " : ""}${r === "a" ? ""
   `<div class="wrap"><img id="img-${key(v, r)}" alt="${v} ${ROWNAME[r]}"><canvas id="cv-${key(v, r)}"></canvas></div>` +
   (v === "mip" && r === "a" ? `<input type="range" id="s-mip" aria-label="Angle du MIP">` : "") + `</figure>`;
 
+// Écran vide : carte « Ouvrir un dossier DICOM » et dossiers récents (liste vide si les récents sont désactivés dans les réglages)
+function showEmpty(recent) {
+  document.body.classList.add("noimg"); $("empty").hidden = false;
+  $("erecentbox").hidden = !recent.length;
+  $("erecent").replaceChildren(...recent.map(f => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button"; b.textContent = f; b.title = "Ouvrir ce dossier";  // textContent : chemin affiché tel quel, jamais interprété
+    b.onclick = () => { $("folder").value = f; openFolder(); };
+    li.append(b); return li;
+  }));
+}
+// sélecteur natif (PC ou Android) comme un clic dans le champ A ; sans sélecteur, on saisit le chemin dans ce champ
+$("eopen").onclick = () => window.PetScanAndroid || browseOk ? $("folder").onclick() : $("folder").focus();
+
 async function build(info) {
+  document.body.classList.remove("noimg"); $("empty").hidden = true;
   $("glob").textContent = "SUVmax global : " + info.suv_max.toFixed(2);
   shape = info.shape; spacing = info.spacing;
   ms.length = 0; pending = null; lastMove = null; marker = null; showRes(); zeroOffsets();
@@ -1485,14 +1544,24 @@ $("grip").onpointerdown = e => {
     localStorage.setItem("insp", parseInt(getComputedStyle(document.documentElement).getPropertyValue("--insp")));
   };
 };
-// Roue crantée : affiche / masque le panneau de droite (état mémorisé) ; masqué, les images prennent toute la largeur.
+// Panneau de droite affiché / masqué (case du menu Réglages, état mémorisé) ; masqué, les images prennent toute la largeur.
 function setInspHidden(h) {
   $("app").classList.toggle("noinsp", h);
-  $("gear").setAttribute("aria-expanded", String(!h));
+  $("showinsp").checked = !h;
   try { localStorage.setItem("inspHidden", h ? "1" : ""); } catch {}
 }
-$("gear").onclick = () => setInspHidden(!$("app").classList.contains("noinsp"));
+$("showinsp").onchange = () => setInspHidden(!$("showinsp").checked);
 try { setInspHidden(localStorage.getItem("inspHidden") === "1"); } catch {}
+// --- Menu des réglages (roue crantée) : s'ouvre sous le bouton ; Échap, un clic ailleurs ou un 2e clic le ferment ---
+function setMenu(open, refocus = false) {
+  $("settings").hidden = !open;
+  $("gear").setAttribute("aria-expanded", String(open));
+  if (open) $("theme").focus(); else if (refocus) $("gear").focus();
+}
+$("gear").onclick = () => setMenu($("settings").hidden);
+$("settings").onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); setMenu(false, true); } };
+document.addEventListener("pointerdown", e => { if (!$("settings").hidden && !e.target.closest(".menuwrap")) setMenu(false); });
+$("gotodata").onclick = () => { setMenu(false); document.body.classList.add("dataopen"); setInspHidden(false); selectTab("donnees", true); };
 
 // --- Onglets du panneau (WAI-ARIA tablist) : un seul onglet visible, focus mobile (flèches, Début, Fin), choix mémorisé ---
 const TABS = [...document.querySelectorAll("#inspector [role=tab]")];

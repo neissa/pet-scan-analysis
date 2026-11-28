@@ -40,7 +40,9 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 - **MIP rotatif** : projection d'intensité maximale, curseur d'angle et lecture ; trois MIP alignés sur une ligne en comparaison.
 - **Zoom et navigation** : molette = coupe, Ctrl + molette = zoom sous la souris, curseur de zoom, boutons −/+ à répétition, réinitialisation.
 - **Autocentrage** : recentre l'image sur le point courant à chaque changement.
-- **Thème** : clair, sombre ou identique au système (réglages).
+- **Thème** : clair, sombre ou identique au système (menu Réglages, roue crantée).
+- **Barre du haut** : « Charger » (séance A) est l'action principale ; séance B, « Comparer » et « Exporter PDF » (case « Sans identité ») restent secondaires ; la roue crantée ouvre le menu Réglages (thème, panneau latéral affiché ou non, accès aux données enregistrées).
+- **Écran d'accueil** : sans séance chargée, une carte centrée propose « Ouvrir un dossier DICOM » et les dossiers récents (s'ils sont activés), avec une phrase de confidentialité ; outils, séance B, export et panneau latéral n'apparaissent qu'une fois la séance ouverte.
 - **Panneau à onglets** : Image (affichage, mesures, organes, comparaison et alignement fin), Lésions (points de fixation, ganglions candidats), Suivi (carte de référence, avis, courbes, vignettes), Données (patient, données enregistrées). Flèches, Début et Fin au clavier ; badges de compteur (points affichés, avertissements du suivi) ; seul le contenu de l'onglet défile ; onglet actif mémorisé dans le navigateur (listé et supprimable dans « Données enregistrées »).
 - **Dates des séances** : JJ/mm, ou JJ/mm/aaaa si l'année diffère de l'année en cours.
 
