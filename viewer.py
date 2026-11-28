@@ -35,6 +35,7 @@ from patient import read_patient_info, read_sul
 from petscan import (_scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
                      _seg_dist, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
 import relevance
+from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error  # liste de N séances, vue « Évolution » (Cancelled, load_error : partagés)
 from store import recent, remember  # dossiers récents : désactivés par défaut, dans le dossier de données unique
 
 AXIS = {"axial": 0, "coronal": 1, "sagittal": 2}
@@ -316,18 +317,6 @@ def _hu_at(ctv, peak):
 NEW_SCAN, NEW_MAX = 100, 30  # nouvelles fixations : mesurées (par SUVmax décroissant), puis affichées (par pertinence)
 
 
-class Cancelled(Exception):
-    """Calcul long annulé par l'utilisateur (/cancel) : levé entre deux étapes, jamais au milieu d'une écriture."""
-
-
-def load_error(e):
-    """Message affiché quand la lecture d'un dossier échoue : ce qui ne va pas et que faire, sans trace technique ni chemin.
-    Les SystemExit de petscan sont déjà rédigés pour l'utilisateur ; toute autre erreur = fichiers illisibles."""
-    if isinstance(e, SystemExit):
-        return str(e)
-    return "Lecture du dossier impossible : des fichiers DICOM sont illisibles ou incomplets. Vérifiez le dossier (copie terminée ?), puis réessayez."
-
-
 # Messages d'erreur renvoyés à la page (_json({"error": …})) : une phrase, ce qui ne va pas puis que faire
 NO_VOLUME = "Aucune séance ouverte : ouvrez d'abord un dossier DICOM."
 NO_REF = "Référence introuvable : elle a peut-être été supprimée. Choisissez-en une autre dans la liste de l'onglet Suivi."
@@ -433,14 +422,43 @@ def thumb_png(crop, view, vmax, cmap="hot"):
     suv, ct = crop[view]
     rgb = render_rgb(suv, view, 0, vmax, cmap, crop["spacing"], ct, "fusion" if ct is not None else "pet", 0.7)
     h, w = rgb.shape[:2]
-    cy, cx, g = h // 2, w // 2, max(3, h // 12)
-    ln = g + max(4, h // 8)
-    for a, b in ((cy, slice(cx - ln, cx - g)), (cy, slice(cx + g, cx + ln)), (slice(cy - ln, cy - g), cx), (slice(cy + g, cy + ln), cx)):
-        rgb[a, b] = (0, 255, 255)
-    return _png(rgb)
+    return _png(_cross(rgb, h // 2, w // 2, max(3, h // 12), max(4, h // 8)))
 
 
-_SEANCE = re.compile(r"^(a|b|d:\d{4}-\d{2}-\d{2})$")
+def series_thumb(s, c, vmax):
+    """Vignette (`thumb_png`) d'une séance de la liste autour du voxel réduit c : seul le cube recadré est décodé en SUV / HU."""
+    sp = tuple(v * s["k"] for v in s["spacing"])
+    n = [max(1, round(THUMB_MM / v)) for v in sp]
+    lo = [max(0, a - m) for a, m in zip(c, n)]
+    cut = tuple(slice(l, a + m + 1) for l, a, m in zip(lo, c, n))
+    suv = s["suv"][cut].astype(np.float32) * SUV_STEP
+    ct = None if s["ct"] is None else s["ct"][cut].astype(np.float32) * CT_STEP + CT_LO
+    return thumb_png(thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax), "axial", max(vmax, 1.0))
+
+
+def _cross(rgb, cy, cx, g, n):
+    """Croix de repère cyan à branches de n pixels, centre vide de demi-côté g, en (cy, cx) ; bornée à l'image."""
+    h, w = rgb.shape[:2]
+    cl = lambda a, m: min(max(a, 0), m)
+    if 0 <= cy < h:
+        rgb[cy, cl(cx - g - n, w):cl(cx - g, w)] = rgb[cy, cl(cx + g, w):cl(cx + g + n, w)] = (0, 255, 255)
+    if 0 <= cx < w:
+        rgb[cl(cy - g - n, h):cl(cy - g, h), cx] = rgb[cl(cy + g, h):cl(cy + g + n, h), cx] = (0, 255, 255)
+    return rgb
+
+
+def render_series(series, s, view, p, vmax, cmap, mode, alpha, zoom=1.0):
+    """PNG de la séance s de la liste (`series.Series`) sur la grille de la référence : coupe passant par le voxel p de la
+    référence, recadrée (zoom) autour de ce point, croix de repère dessus. Même rendu que les coupes (`render_rgb`)."""
+    suv, ct, sp, (fr, fc) = series.plane(s, view, p)
+    w = 1 / zoom
+    box = (min(max(fc - w / 2, 0), 1 - w), min(max(fr - w / 2, 0), 1 - w), w)
+    rgb = render_rgb(suv[None], "axial", 0, vmax, cmap, (1.0, *sp), None if ct is None else ct[None], mode, alpha, box)
+    h, wd = rgb.shape[:2]
+    return _png(_cross(rgb, int((fr - box[1]) / w * h), int((fc - box[0]) / w * wd), max(4, h // 40), max(8, h // 14)))
+
+
+_SEANCE = re.compile(r"^(a|b|d:\d{4}-\d{2}-\d{2}|s:\d{1,6})$")  # s:<id> : séance de la liste (vue Évolution)
 LESION_MODES = ("aucune", "cochees", "favoris", "toutes")
 
 
@@ -498,8 +516,14 @@ class State:
         self._refct = (None, None)  # (dossier, CT) de la séance de référence du suivi, relu une fois
         # --- progression et annulation des calculs longs : drapeau coopératif vérifié entre deux étapes (lecture d'un lot de
         # fichiers, lésion suivante) ; jamais pendant l'écriture du résultat, donc l'état reste celui d'avant l'annulation ---
-        self.cancel = {w: threading.Event() for w in ("load", "compare", "follow")}
+        self.cancel = {w: threading.Event() for w in ("load", "compare", "follow", "series")}
         self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
+        self.series = Series(self.cancel["series"], self._series_ready)  # liste de N séances (vue Évolution), indépendante de A
+
+    def _series_ready(self, s):
+        """Première séance de la liste prête alors que rien n'est affiché : elle devient la séance affichée (relue en entier)."""
+        if self.vol is None and s["folder"] and self.status != "loading":
+            self.open(s["folder"])
 
     def check(self, what):
         """Lève Cancelled si l'annulation de `what` a été demandée."""
@@ -871,13 +895,19 @@ def make_handler(state):
                     what = q["what"]
                     if what not in state.cancel:
                         raise ValueError("annulation inconnue")
-                    running = {"load": state.status == "loading", "compare": state.cmp_status == "loading", "follow": state.ftask is not None}[what]
+                    running = {"load": state.status == "loading", "compare": state.cmp_status == "loading", "follow": state.ftask is not None,
+                               "series": state.series.busy}[what]
                     if running:
                         state.cancel[what].set()
                     return self._json({"cancelling": running})
                 if u.path == "/fstatus":  # étape et avancement du suivi en cours (progress None : durée inconnue)
                     t = state.ftask
                     return self._json({"running": t is not None, **(t or {"step": "", "progress": None})})
+                # --- liste de N séances (series.py) : état, image d'évolution ; ajout, retrait… en POST /srs/* ---
+                if u.path == "/srs/status":
+                    return self._json(state.series.status(q.get("names") == "1", vol[4] if vol else None))
+                if u.path == "/srs/img":
+                    return self._srs_img(q, vol)
                 if u.path == "/open":
                     folder = q["folder"]
                     if not Path(folder).is_dir():
@@ -1032,6 +1062,70 @@ def make_handler(state):
                 return self.send_error(400)
             except Exception:  # pas de trace (ni chemin) dans la console ni dans la page : une phrase lisible
                 return self._json({"error": "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."}, 500)
+
+        # --- liste de N séances (series.py) ---
+        def _srs_img(self, q, vol):
+            """Image de la vue Évolution : séance `id` de la liste, coupe `view` passant par p (voxel « z,y,x » de la séance
+            affichée, ramené sur la référence ; absent : centre de la référence). Fenêtre et palette communes à toutes."""
+            se = state.series
+            s, ref = se.get(q.get("id", "")), se.ref()
+            cmap, mode, view = q.get("cmap", "jet"), q.get("mode", "pet"), q.get("view", "axial")
+            zoom, vmax, alpha = float(q.get("zoom", 1)), float(q["vmax"]), float(q.get("alpha", 0.6))
+            if (cmap not in CMAPS or mode not in ("pet", "fusion", "ct") or view not in ("axial", "coronal", "sagittal")
+                    or not 1 <= zoom <= 8 or not 0 < vmax <= 100 or not 0 <= alpha <= 1):
+                return self._json({"error": BAD_REQUEST}, 400)
+            if s is None or s["status"] != "ready" or ref is None or ref["status"] != "ready":
+                return self._json({"error": "Séance pas encore prête : attendez la fin de son chargement (icône dossier), puis réessayez."}, 404)
+            p = se.to_ref(self._off(q, "p", 100_000), vol[4] if vol else None)[0] if q.get("p") else [n // 2 for n in ref["shape"]]
+            key = ("srs", s["id"], se.rev, view, tuple(p), vmax, cmap, mode, alpha, zoom)
+            return self._send(cached(key, lambda: render_series(se, s, view, p, vmax, cmap, mode, alpha, zoom)), "image/png")
+
+        def _srs_post(self, path):
+            """POST /srs/add {folder} ou {current: true}, /srs/remove {id}, /srs/reset, /srs/ref {id ou null : la plus ancienne},
+            /srs/offset {id, d: [dz, dy, dx]}, /srs/retry {id}, /srs/show {id} (la séance devient la séance affichée)."""
+            se, gone = state.series, "Séance introuvable dans la liste : rouvrez la liste des séances (icône dossier), puis réessayez."
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else {}
+                if not isinstance(req, dict):
+                    raise ValueError("corps")
+                sid = None if req.get("id") is None else str(req["id"])
+                if path == "/srs/add":
+                    vol = state.vol
+                    if req.get("current") is True:  # séance affichée : réduite depuis la mémoire, sans relecture
+                        if vol is None:
+                            return self._json({"error": NO_VOLUME}, 400)
+                        folder, pre = vol[4] or None, vol[:4]
+                    else:
+                        folder, pre = str(req["folder"]).strip(), None
+                        if not folder or not Path(folder).is_dir():
+                            return self._json({"error": NOT_FOLDER}, 400)
+                    try:
+                        return self._json({"id": se.add(folder, pre)})
+                    except ValueError as e:  # liste pleine, dossier déjà présent : phrase pour la page
+                        return self._json({"error": str(e)}, 409)
+                if path == "/srs/reset":
+                    se.reset()
+                    return self._json({"ok": True})
+                if path == "/srs/show":
+                    s = se.get(sid)
+                    if s is None or not s["folder"]:
+                        return self._json({"error": gone if s is None else "Séance sans dossier connu : ouvrez son dossier avec « Ajouter un dossier DICOM… »."}, 404)
+                    return self._json({"started": state.open(s["folder"])})
+                if path == "/srs/offset":
+                    d = req["d"]
+                    if not (isinstance(d, list) and len(d) == 3 and all(type(v) is int and abs(v) <= 100 for v in d)):
+                        raise ValueError("décalage")
+                    ok = se.set_offset(sid, d)
+                elif path in ("/srs/ref", "/srs/remove", "/srs/retry"):
+                    ok = {"/srs/ref": se.set_ref, "/srs/remove": se.remove, "/srs/retry": se.retry}[path](sid)
+                else:
+                    return self._json({"error": HTTP_ERRORS[404]}, 404)
+                return self._json({"ok": True}) if ok else self._json({"error": gone}, 404)
+            except (KeyError, ValueError, TypeError):
+                return self._json({"error": BAD_REQUEST}, 400)
+            except Exception:  # pas de trace (ni chemin) dans la console : un message pour la page
+                return self._json({"error": "Opération impossible sur la liste des séances : réessayez ; si l'erreur persiste, relancez NETScan."}, 500)
 
         def _session(self, vol):
             """(organes ou None, date de l'examen, message d'erreur) de la séance courante, pour mesurer aux positions mémorisées."""
@@ -1282,6 +1376,30 @@ def make_handler(state):
                     out.append({"titre": f"Séance B (comparaison) · {d}", "rows": rows, "total": len(sel), "thumbs": "coupe axiale de B au point de A",
                                 "resume": f"SUVmax {_f2(float(cb['suv'].max()))}{statut(d)} ; lésions de A relues dans B : SUVmax à ≤ 12 mm du "
                                           "même point (recalage par translation), SULpeak et volume non mesurés"})
+                elif sid.startswith("s:"):  # séance de la liste (series.py) : lésions de A relues au même point aligné
+                    se = state.series
+                    s, ref = se.get(sid[2:]), se.ref()
+                    if s is None or s["status"] != "ready" or ref is None or ref["status"] != "ready":
+                        out.append({"titre": "Séance de la liste", "resume": "Séance absente de la liste ou pas encore chargée : section vide.", "rows": None})
+                        continue
+                    d, a = s["date"] or "—", s["align"] if s["align"] and s["align"].get("ref") == ref["id"] else {}
+                    al = ("référence de la liste" if s is ref else f"alignée sur la référence (corrélation du squelette {_f2(a['score'])})"
+                          if a.get("status") == "aligned" else "non alignée sur la référence (affichée sans décalage)")
+                    rows = None
+                    if mode != "aucune":
+                        rows, (A, bb) = [], se.transform(s)
+                        for k, l in cut:
+                            if k is None:
+                                rows.append(gone)
+                                continue
+                            v, c = se.max_at(s, A @ np.asarray(se.to_ref(l["peak"], vol[4])[0], float) + bb)
+                            rows.append({"n": k, "loc": l.get("organe"), "suv_max": v, "png": c and series_thumb(s, c, v),
+                                         "delta": (v - l["suv_max"]) / l["suv_max"] * 100 if v is not None and l["suv_max"] >= 0.5 else None})
+                    out.append({"titre": f"Séance du {d} (liste des séances)" + (" · référence" if s is ref else ""), "rows": rows, "total": len(sel),
+                                "thumbs": "coupe axiale de la séance au point aligné (version réduite)",
+                                "resume": f"SUVmax {_f2(s['suv_max'])} · {al}{statut(d)} ; lésions de A relues au même point aligné : SUVmax "
+                                          "d'affichage à ≤ 12 mm (version réduite, ± 0,1 SUV), SULpeak et volume non mesurés"
+                                          + ("" if se.displayed(vol[4]) else " ; ⚠ séance affichée absente de la liste : positions approchées")})
                 else:
                     d = "/".join(reversed(sid[2:].split("-")))  # AAAA-MM-JJ -> JJ/MM/AAAA (clés de la carte)
                     if lock or d not in dates:
@@ -1402,6 +1520,8 @@ def make_handler(state):
             path = urlparse(self.path).path
             if path.startswith("/secu/"):  # chiffrement / verrou : sans volume chargé
                 return self._secu_post(path)
+            if path.startswith("/srs/"):  # liste de N séances : sans volume chargé (la première ajoutée devient la séance affichée)
+                return self._srs_post(path)
             if path.startswith("/ref/") and not store.session_ok(self._token()):
                 return self._locked()
             if path == "/followup.pdf":  # ne demande pas de volume chargé : la carte et l'avis suffisent ; protégé par le verrou comme /avis
