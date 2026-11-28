@@ -50,3 +50,13 @@ def test_keyboard_shortcuts_and_help():
         assert k in PAGE, k
     for label in ("↑ / ↓", "Page↑ / Page↓", "+ / −", "1 / 2 / 3 / 4", "< / >", "J / K", '["B",', '["?",'):
         assert label in PAGE, label  # chaque raccourci figure dans l'aide
+
+
+def test_index_no_duplicate_toplevel_declarations():
+    """Deux `const x` / `let x` de même nom au niveau racine du script font planter toute la page (SyntaxError) :
+    ce test attrape ce que pytest ne voit pas, faute d'exécuter le JavaScript (déjà arrivé en fusionnant deux travaux)."""
+    import re
+    from collections import Counter
+    html = open("index.html", encoding="utf-8").read()
+    names = Counter(m.group(2) for m in re.finditer(r"^(const|let) (\w+)\b", html, re.M))
+    assert not [n for n, c in names.items() if c > 1], [n for n, c in names.items() if c > 1]

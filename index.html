@@ -2,6 +2,7 @@
 <html lang="fr">
 <meta charset="utf-8">
 <meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1">  <!-- tablette et téléphone : mise en page à la largeur réelle (sinon 980 px réduits), zoom du navigateur toujours permis -->
 <title>NETScan</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAH4ElEQVR4nMWXe2wc1RXGf/fOzL7sddZeO1kTv3BNEpI0CkkgmDZtEYK0qK1oSUkDVJFKKlRVoioSaqsCEqgPqKiq0hb1pYKESiVESkSKKJSHSoJ5pCEBEseAEye2we/Hetc7uzsz9/SPXQc/NlAJVT1/zM7cnbnfd79zzz3nKEpmAQG1jS2Wdr4LfBFFG+AAio9nAngIp4G/B8b7FVND/XOYau5G1zdfp1D3o/QKEBD5mLiLTClAgZgRQW4x4wOPApYCsBpargX9WBk4ADQff+WLTQCDUlZparMjGOvfq6hb2WRp601QCRBDSZH/kQIABKA0yHRggg22paxbUboWMUEJXFDKQjkhSkwFVRZD5uYoDaO0Lo0bg5SHz8IISOkCCBJ4ZXGVBRKgdK2luNVGyTWICCXZSx9YGmWHUUrPI6/KCOXXxGByBRCDjkVA69LfIiXxRMrYBkFK65Ngjp5GRFByjQ00z1tbeXVS/rDkMpGyaIHBFFyUbWM5NnWf3YwdizBx4HUCr4hXLKJtB8u2EQxipCxV+Zf5KALQbIOyz+04QTBobeHncjjxGpIbLiTWUIc7MkZieyd2TZygb5yqZANBJsN4fx+ZzAQhJ4pSIGVFKu8oZSurvkUWg6JtrFAUlEI8D5PLUdd5GdUrUwwfPoxJp0nW15NsXI5tW6Qn0oyPjOMXoa19HcYr0tPTBVrj2OGSO7w8YnwWB9c5CehwDMnnia1dz/Ldexh7+E/MHjvG53btoGPzJnI+5GZzKL+IEw2zLBYmPfo+zz6yl+KEz7Xbv0N39yu88u5ThEJVBMVcRQLnll/Az6SpXreR3OD7VM2kuf6PD3Dq6Am69z/KquQUq1M24VCM0XGbt9/TzESauPHu2zm8fx+n336D1hUdvPq2+dCQrqAAKMtGAqj/6vW4fb3Yvcf52h/+TNevf8kNqePcvM0mEZqGRA7iAud1grOC57rS3PXQJBfu2sPxrmc5vu8NUqlmegYO4SiNMf4SApUVMAbthAmvbCP9wjNc/eOf89y9P+V3G09zxaoazN+GoD9HsNJDXTyL7jhA8RObuKIzxdaLmrjqWz9jyy0/Ybx3CKtfE48kmM1PVTxalyqgFOIVia/eTH5yitVbN6DbN9D57qM8sCVG9pkxIj2GfXmXe7VLxhT54aWG3RdlyafyRDovp/eM4oa/NnLBpy/h6bsfIlGfonfoNWwdQhbFg64kgBiDU5UA41G7/hL6uv9N/tqb4Mgs4WySI7kIN/p5Ej+6jdjVX+Kml2t57V9NRI7FcHsG6IhO0FY4gbUsRaghhArss4faYls6KoIORcGK4YRt8gUhnqzlpcbL+MuqT+NYFkdDEQqmQEPLlez+xQO0bF3PwRMZzGCK4IzAaRfJF4klG4guiyJFhW1HEMxHEFAa4+WJrmgn9fnbqDpvDZnJSQiqCI9a3HHhLl7asp7La6sIWTG6fv8Yd1y5g8FXXuUzOoGOx6ieitH1os+R4nJibUm8jKFz3R7qYk0EQXGJEgufxKDtMIWJAaZeeJD86ABKRVGZIrXZKkzQwN4LNtPR7vDk+Rdx/hsPs2rwLR6saWLLxnp+W3T4wtMFdo+tZsOd34dEFQXJ8/TRe0i7Q2grhMhCFZZEgdIaz53BGz1JYXIUTIjC4ClmDh0gP3WUxzJ9HM7n2Caz3N/awidTNWAVySfS3P+aIXvnfWy8dA2BX6AHWHXDDg7cfjt2suFsVl2AVykKAi9Psm0ruckB6tdtw3KijB56grXX3MX41layK6vJDfZQffAFLj32OuvDRV6a8Diycw9NN++iKp/GnXSZKfisbmzhzeu+zmj3m1iRcDnxfogCiKAth+xIL/Xt2xg+/BSdX74Ht76bde55mIm1ZHMTBPoSTm5v5om3TvFE505Ca9qp2bSK6eEMsznBndI0JRNM7H+S2fExlG1XTEgVT0LQmMCj4+JvM3jicWLhOO3rr6P74H2sabkCNz3Nmm/cyYFnfkBo7XZiX7mZbG4Y3/JRBhzXJ+5U0WhPcfCbV+EphRUKlQuuxUgVTbC0w8lXf0Nz63bs0AqUO0N1/VoOj+5nOuzxXvfzjB3rIuG00nhqmsZ+n4Z+TcOwJjXp0OJWk3n5IL4UcSKRiuCVXVAmoJRGCCjMDBOPNjJ0+mWaGjaTT4WZHc9y7MTjJDZ+img6wBlxaatx8LxwKebzBRJSzdCpM4jno02pHqjkgooESkWRj23HGOz/B4E/S6p+M/Gq5YR0M7pFIGoRICSdamITmum+M7Q2NoLlElLL8IffYeydQ+hQBDFBCbxCMrBB/MVVkUjJNyIGbTkYwmhloTJZYm4Guy6B8RSZ8ZOEm8ZYU72JKS/Jqa5/8uK79xCrXoGbm6LgzmA5YYyY+VXxfCTfBgZAtbGI41y0KECCAnWxViazAxTcIYxxMRgo5FipqukoRgnHO3jP7COfm8D3fESB5cwPO1kwfXnmARtR+9Dqe+Wa2WIBDYUBtB1lLHuS2eIkvnFhSkoLsiy6eh/hncHnUWj6prvRoTjKckAM5izOAnCYa1CM2nfuxmTRrghModQvoD6QUwQT5EteBLDCWFbko5qaBY3Jf92aKVR5Fy/K5+qDVwVZctbPs4qtmQasYKx/r0iwE5ERlLZQS3eMnCOQjBiMBBgJPgwclFIobSEyIhLsDMb69zLXnPJ/bM//A0FBs8FlmGKZAAAAAElFTkSuQmCC">
 <style>
@@ -44,7 +45,9 @@
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; gap: 8px;
            min-width: 240px; max-width: min(90vw, 560px); padding: 10px 16px; border-radius: 12px; background: var(--toast); border: 1px solid var(--line);
            box-shadow: 0 8px 24px rgba(0,0,0,.5); color: var(--label); }
-  #toast .bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+  #toast .trow { display: flex; align-items: center; gap: 12px; } #toast .trow:not(:has(> :not([hidden]))) { display: none; }
+  #toastpct { font-variant-numeric: tabular-nums; color: var(--label-2); } #toastpct:empty { display: none; }
+  #toast .bar { flex: 1 1 auto; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
   #toast .bar i { display: block; height: 100%; width: 0; background: var(--focus); border-radius: 3px; transition: width .25s ease-out; }
   #toast .bar.indet i { width: 35%; animation: slide 1.1s ease-in-out infinite alternate; }   /* durée inconnue : la barre va et vient */
   #toast.err { color: var(--warn); }
@@ -275,8 +278,57 @@
     .mrow .x, #ftbl button, button.step { min-width: 44px; } button.step { min-height: 44px; }
     .seg span { line-height: 40px; }
   }
+  /* ===== Accessibilité fine : en-têtes triables, focus, préférences système (mouvement, transparence, contraste), cibles tactiles ===== */
+  /* tri : vrai bouton dans l'en-tête (columnheader + aria-sort) ; favori : bouton ; tous deux gardent l'apparence de la cellule */
+  th button.sortb, td.fav button.favb { min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+  th button.sortb:hover:not(:disabled), td.fav button.favb:hover:not(:disabled) { background: none; color: var(--label); }
+  td.fav { text-align: center; }
+  /* focus : anneau --focus ≥ 3:1 partout (sombre #4cc3f0 : 8,4:1 sur --bg, 10,4:1 sur l'image noire ; clair #0a6a92 : 5,4:1 sur --bg, 3,5:1 sur noir),
+     doublé d'un liseré de fond ; sur l'image et sa poignée A | B : blanc cerné de noir, lisible sur toute couleur de la palette */
+  :focus-visible { box-shadow: 0 0 0 2px var(--bg); }
+  .wrap img:focus-visible, .knob:focus-visible { outline: 2px solid #fff; outline-offset: 1px; box-shadow: 0 0 0 4px #000; }
+  .wrap:has(img:focus-visible) { overflow: visible; }
+  /* mention « recherche uniquement » dans la barre du haut quand le filigrane de fond est retiré (transparence réduite) */
+  .rt-mention { display: none; color: var(--label-2); font-size: 12px; white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    body::before { display: none; }                 /* filigrane retiré de l'arrière-plan… */
+    .rt-mention { display: inline; }                /* …la mention reste lisible dans la barre du haut */
+    figcaption { background: #1c1c1e; backdrop-filter: none; }
+    :root, :root[data-theme=light] { --toast: var(--surface); }
+  }
+  @media (prefers-contrast: more) {
+    body::before { opacity: .5; }                   /* filigrane plus discret : moins de bruit derrière le texte */
+    figcaption { background: #000; color: #fff; backdrop-filter: none; } figcaption b { color: #fff; }
+    #toast, .popover { border-color: var(--label-2); }
+  }
+  @media (pointer: coarse) {
+    th button.sortb, td.fav button.favb { min-height: 44px; min-width: 44px; }
+    input[type=range] { height: 44px; } .zcol input[type=range] { width: 44px; }
+    #views, .miprow { grid-template-columns: 44px repeat(3, max-content); }
+    .splitbar { height: 44px; } .splitbar::before { top: 21px; } .knob { top: 8px; width: 28px; height: 28px; margin-left: -14px; }
+    tr.les td { height: 44px; } td.ok input { width: 24px; height: 24px; }
+  }
   /* écran étroit : vues en haut, panneau dessous avec sa propre hauteur (son cadre défile, pas la page) */
-  @media (max-width: 1000px) { .app, .app.noinsp { grid-template-columns: 1fr; } .app { grid-template-rows: minmax(0, 1fr) minmax(260px, 45%); }
+  /* ===== Mise en page tablette (portrait, < 1000 px) : poignée de hauteur du panneau, colonnes prioritaires du tableau ===== */
+  #vgrip { display: none; }
+  .tscroll { position: relative; }   /* textes .vh (absolus) des en-têtes : contenus dans le cadre qui défile, pas dans la page */
+  .miptools { width: 0; min-width: max(100%, min(480px, 60vw)); }   /* le texte d'aide n'élargit plus les colonnes des images (défilement horizontal évité) */
+  #tbl .more, #tbl tr.det { display: none; }
+  #tbl .more button { min-height: 28px; min-width: 28px; padding: 0 6px; }
+  #tbl tr.det dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 2px 12px; margin: 0; text-align: left; }
+  #tbl tr.det dt { color: var(--label-3); } #tbl tr.det dd { margin: 0 0 4px; }
+  @media (max-width: 1000px) {
+    #vgrip { display: block; position: relative; flex: none; height: 24px; cursor: row-resize; touch-action: none; }
+    #vgrip::before { content: ""; position: absolute; left: 50%; top: 9px; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: var(--label-3); }
+    #vgrip:focus-visible { outline-offset: -2px; }
+    /* colonnes prioritaires (favori, retenu, n°, pertinence, SUVmax, localisation) ; le reste dans le détail repliable de chaque ligne */
+    #tbl .opt { display: none; } #tbl .more { display: table-cell; } #tbl tr.det { display: table-row; }
+  }
+  @media (max-width: 1000px) and (pointer: coarse) { #vgrip { height: 44px; } #vgrip::before { top: 19px; } #tbl .more button { min-height: 44px; min-width: 44px; } }
+  @media (max-width: 1000px) { .app, .app.noinsp { grid-template-columns: 1fr; } .app { grid-template-rows: minmax(0, 1fr) var(--insph, minmax(260px, 45%)); }
     .app.noinsp { grid-template-rows: minmax(0, 1fr); } .inspector { border-left: 0; border-top: 1px solid var(--line); } #grip { display: none; } }
 </style>
 
@@ -294,6 +346,7 @@
     <button id="cload">Comparer</button>
   </div>
   <div class="tb-trail tb-sec">
+    <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
     <button id="pdf">Exporter PDF</button>
     <label class="check" title="Coché : le PDF ne contient pas le cadre patient (nom, identifiant, naissance…)"><input type="checkbox" id="pdfanon" checked> <span>Sans identité</span></label>
     <!-- réglages : menu déroulant (thème, panneau latéral, données enregistrées) -->
@@ -364,6 +417,9 @@
   </main>
 
   <aside class="inspector" id="inspector" aria-label="Réglages et résultats">
+    <!-- poignée de hauteur du panneau (écran étroit, panneau sous l'image) : glisser, ou flèches ↑ ↓, Début, Fin ; mémorisée (clé « insph ») -->
+    <div id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Hauteur du panneau" aria-controls="inspector"
+         title="Glisser (ou flèches ↑ ↓) pour agrandir ou réduire le panneau"></div>
     <!-- ===== Onglets du panneau (WAI-ARIA tablist : flèches, Début/Fin ; onglet mémorisé dans le navigateur) ===== -->
     <div class="tabs" role="tablist" aria-label="Panneau">
       <button type="button" role="tab" id="tab-image" data-tab="image" aria-controls="pane-image" aria-selected="true">Image</button>
@@ -426,9 +482,9 @@
     <details class="sec">
       <summary>Organes</summary>
       <label class="check" id="orgbox" title="Identification approximative, calculée en arrière-plan après le chargement">
-        <input type="checkbox" id="orgs" disabled> <span>Superposer les organes</span> <span id="orgmsg" style="color: var(--label-3)"></span></label>
+        <input type="checkbox" id="orgs" disabled> <span>Superposer les organes</span> <span id="orgmsg" role="status" style="color: var(--label-3)"></span></label>
       <div id="organs" hidden>
-        <table id="orgtbl"></table>
+        <table id="orgtbl" aria-label="Organes segmentés"></table>
         <p class="warn">Approximatif — recherche, pas un dispositif médical.</p>
       </div>
     </details>
@@ -444,7 +500,7 @@
             <button id="autoalign" class="primary" title="Cherche le décalage qui superpose le mieux le squelette de B sur celui de A">Aligner B sur A (auto)</button>
             <select id="aascope" aria-label="Zone d'alignement"><option value="local">Autour de l'affichage</option><option value="global">Corps entier</option></select>
           </div>
-          <div id="aamsg" class="hint" role="status"></div>
+          <div id="aamsg" class="hint"></div>
           <div id="offs"></div>
           <p class="hint">Chaque séance se décale séparément, en voxels (1 voxel ≈ 1,6 mm en x et y, 2,1 mm en z). Le tableau des points de fixation,
             les mesures et le PDF en tiennent compte. Les curseurs se règlent à la molette (Maj = ×10).</p>
@@ -465,9 +521,9 @@
       <label class="row" title="PERCIST : seuil de la référence foie (1,5 × moy. + 2 σ) ramené en SUV ; seuil manuel si la référence manque"><span>Seuil</span>
         <select id="thrmode"><option value="percist">PERCIST (foie)</option><option value="manuel">manuel</option></select></label>
       <label class="row"><span>Seuil des points de fixation (SUV)</span>
-        <input id="thr" type="number" value="2.5" step="0.1" min="0"><button type="button" class="step" data-for="thr" data-d="-1" aria-label="Diminuer" title="Diminuer (maintenir : répéter)">−</button><button type="button" class="step" data-for="thr" data-d="1" aria-label="Augmenter" title="Augmenter (maintenir : répéter)">+</button></label>
+        <input id="thr" type="number" value="2.5" step="0.1" min="0"><button type="button" class="step" data-for="thr" data-d="-1" aria-label="Diminuer le seuil" title="Diminuer (maintenir : répéter)">−</button><button type="button" class="step" data-for="thr" data-d="1" aria-label="Augmenter le seuil" title="Augmenter (maintenir : répéter)">+</button></label>
       <label class="row" title="Masque les points plus petits (bruit : quelques voxels isolés)"><span>Volume minimum (ml)</span>
-        <input id="volmin" type="number" value="0.1" step="0.1" min="0"><button type="button" class="step" data-for="volmin" data-d="-1" aria-label="Diminuer" title="Diminuer (maintenir : répéter)">−</button><button type="button" class="step" data-for="volmin" data-d="1" aria-label="Augmenter" title="Augmenter (maintenir : répéter)">+</button></label>
+        <input id="volmin" type="number" value="0.1" step="0.1" min="0"><button type="button" class="step" data-for="volmin" data-d="-1" aria-label="Diminuer le volume minimum" title="Diminuer (maintenir : répéter)">−</button><button type="button" class="step" data-for="volmin" data-d="1" aria-label="Augmenter le volume minimum" title="Augmenter (maintenir : répéter)">+</button></label>
       <p class="note" id="lescount"></p>
       <div id="percist" class="row" role="status"></div>
       <label class="row"><span>Favoris seulement (★)</span>
@@ -485,7 +541,7 @@
       </fieldset>
       <!-- navigation entre lignes (navStep) : ◀ ▶ ou K / J -->
       <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
-      <div class="tscroll"><table id="tbl"></table></div>
+      <div class="tscroll"><table id="tbl" aria-label="Points de fixation"></table></div>
       <p class="note">Pertinence : indice heuristique 0–100 (réglé à la main, pas une probabilité calibrée ni un avis médical) ; cliquer sur l'indice pour le détail des critères.</p>
     </details>
 
@@ -494,7 +550,7 @@
       <p class="warn">Candidats, détection approximative : règles CT + TEP (tissu mou de taille ganglionnaire entouré de graisse), sans apprentissage ; à vérifier sur les images.</p>
       <p id="nodemsg" class="hint" role="status"></p>
       <div class="lnav" data-nav="node"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Ganglion candidat précédent" title="Ganglion précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Ganglion candidat suivant" title="Ganglion suivant (J)">▶</button></div>
-      <div class="tscroll"><table id="nodetbl"></table></div>
+      <div class="tscroll"><table id="nodetbl" aria-label="Ganglions candidats"></table></div>
       <p class="note">Petit et grand axe (mm) dans le plan axial (CT de la TEP-CT) ; Conf. : confiance 0–1, heuristique. Fixant : SUVmax ≥ foie ou ≥ 1,5 × le fond autour. « Ajouter au suivi » : lésion ajoutée à la carte, marquée ganglion (RECIST : petit axe) tant que vous ne changez pas le bouton G.</p>
     </details>
     </section>
@@ -521,14 +577,14 @@
           <button id="fadd" title="Ajoute à la carte le point du curseur croisé (cliquez d'abord sur la lésion avec l'outil Naviguer)">Ajouter le point courant</button>
         </div>
       </div>
-      <p id="fmsg" class="hint" role="status"></p>
+      <p id="fmsg" class="hint"></p>
       <!-- avis (étape 3) en premier : c'est le résultat du parcours ; tableau, courbes et vignettes en appui dessous -->
       <div id="fanalyse" hidden>
         <fieldset class="layers"><legend>Avis de statut</legend><div id="favis" role="status" aria-live="polite"></div></fieldset>
         <label class="row"><span>Type de cancer</span><select id="fcancer"></select></label>
         <label class="row"><span>Méthode</span><select id="fmethod"></select></label>
       </div>
-      <div class="tscroll"><table id="ftbl"></table></div>
+      <div class="tscroll"><table id="ftbl" aria-label="Lésions suivies, mesures par date"></table></div>
       <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
       <div id="fnew"></div>
       <div id="fcurves"></div>
@@ -594,7 +650,13 @@
   <div id="grip" role="separator" aria-orientation="vertical" title="Glisser pour élargir ou réduire le panneau"></div>
 </div>
 
-<div id="toast" role="status" hidden><div id="toasttxt"></div><div class="bar" hidden><i></i></div></div>
+<!-- Toast : calcul long (étape, barre de progression, « Annuler » si l'annulation est sûre) ou message ; le pourcentage visible
+     n'est pas dans la zone lue (le lecteur d'écran lit aria-valuenow de la barre, pas chaque tic) -->
+<!-- Zones d'annonce (lecteurs d'écran) : erreurs = assertive (role="alert"), succès et étapes = polie ; remplies par say() -->
+<div id="live-polite" class="vh" aria-live="polite"></div><div id="live-alert" class="vh" role="alert"></div>
+<div id="toast" hidden><div id="toasttxt"></div>
+  <div class="trow"><div class="bar" role="progressbar" aria-labelledby="toasttxt" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+    <span id="toastpct" aria-hidden="true"></span><button id="tcancel" type="button" hidden>Annuler</button></div></div>
 <div id="tip" hidden></div>
 <p id="navlive" class="vh" role="status" aria-live="polite"></p><!-- annonces de lecture (« lésion 3 sur 27 », A / B), lecteurs d'écran seulement -->
 
@@ -602,16 +664,48 @@
 
 <script>
 const $ = id => document.getElementById(id);
-// Toast : busy = chargement en cours (pastille tournante, reste affiché) ; sinon message qui disparaît seul (erreur). Texte vide = masquer.
+// Toast : busy = calcul en cours (reste affiché) ; sinon message qui disparaît seul (erreur, ou succès si opt.ok). Texte vide = masquer.
+// opt.cancel : "load" | "compare" | "follow" = bouton « Annuler » (annulation coopérative côté serveur, /cancel)
 let toastT = 0;
-function toast(msg, busy = false, pct = null) {  // pct : avancement 0..1 renvoyé par le serveur (null = barre indéterminée)
+function toast(msg, busy = false, pct = null, opt = {}) {  // pct : avancement 0..1 renvoyé par le serveur (null = barre indéterminée)
   clearTimeout(toastT);
-  const bar = $("toast").querySelector(".bar"), known = busy && typeof pct === "number";
-  $("toast").hidden = !msg; $("toast").classList.toggle("err", !busy);
+  const bar = $("toast").querySelector(".bar"), known = busy && typeof pct === "number", p = known ? Math.round(clamp(pct, 0, 1) * 100) : 0;
+  $("toast").hidden = !msg; $("toast").classList.toggle("err", !busy && !opt.ok);
   bar.hidden = !busy; bar.classList.toggle("indet", busy && !known);
-  bar.firstElementChild.style.width = known ? Math.round(clamp(pct, 0, 1) * 100) + "%" : "";
-  $("toasttxt").textContent = (msg || "") + (known ? ` ${Math.round(clamp(pct, 0, 1) * 100)} %` : "");
+  bar.firstElementChild.style.width = known ? p + "%" : "";
+  if (known) { bar.setAttribute("aria-valuenow", p); bar.setAttribute("aria-valuetext", p + " %"); }
+  else { bar.removeAttribute("aria-valuenow"); bar.removeAttribute("aria-valuetext"); }  // indéterminée (ARIA : sans valeur)
+  if ($("toasttxt").textContent !== (msg || "")) { $("toasttxt").textContent = msg || ""; if (msg) say(msg, !busy && !opt.ok); }  // même étape : rien de neuf à annoncer
+  $("toastpct").textContent = known ? p + " %" : "";
+  const c = $("tcancel"), show = busy && !!opt.cancel;
+  if (!show || c.dataset.what !== opt.cancel) { c.disabled = false; c.textContent = "Annuler"; }
+  c.hidden = !show; c.dataset.what = show ? opt.cancel : "";
   if (msg && !busy) toastT = setTimeout(() => $("toast").hidden = true, 7000);
+}
+$("tcancel").onclick = async () => {
+  const c = $("tcancel");
+  c.disabled = true; c.textContent = "Annulation…";  // l'arrêt a lieu à la fin de l'étape en cours (lot de fichiers, lésion)
+  await fetch("/cancel?what=" + c.dataset.what).catch(() => {});
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// --- Annonces et messages d'erreur : une phrase, ce qui ne va pas puis que faire (jamais de trace technique ni de chemin) ---
+function say(msg, err = false) {  // vidée puis remplie : un même message répété est relu
+  const z = $(err ? "live-alert" : "live-polite");
+  z.textContent = ""; setTimeout(() => z.textContent = msg, 50);
+}
+const OFFLINE = "Le serveur local ne répond pas : vérifiez que NETScan est lancé, puis rechargez la page.";
+// requête impossible (serveur arrêté) non rattrapée ailleurs : un message plutôt qu'une page qui ne réagit plus
+addEventListener("unhandledrejection", e => { if (e.reason instanceof TypeError && /fetch/i.test(e.reason.message)) toast(OFFLINE); });
+// message d'une réponse en erreur (JSON du serveur), sinon `fallback`
+const errOf = async (r, fallback) => (await r.json().catch(() => ({}))).error || fallback;
+// message du suivi : texte visible sous les boutons, annoncé (erreur : assertive)
+function fsay(text, err = false) { $("fmsg").textContent = text; $("fmsg").classList.toggle("warn", err); say(text, err); }
+// --- Accessibilité : coupe annoncée (polie, une fois la molette au repos) quand elle change hors de son curseur ; mouvement réduit ---
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let cutT = 0;
+function sayCut(v) {
+  clearTimeout(cutT);
+  cutT = setTimeout(() => say(v === "mip" ? `MIP ${cur(v)} degrés` : `Coupe ${VNAME[v]} ${cur(v) + 1} sur ${+sliders[v].max + 1}`), 700);
 }
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const views = [["axial", 0], ["coronal", 1], ["sagittal", 2], ["mip", null]];
@@ -682,7 +776,7 @@ let autoCenter = false;
 const recenter = () => { for (const [v] of views) if (zoom[v].z > 1) zoom[v] = centered(v, zoom[v].z); };
 const centered = (v, z) => { const [cx, cy] = crossCenter(v), w = 1 / z; return { z, x0: clamp(cx - w / 2, 0, 1 - w), y0: clamp(cy - w / 2, 0, 1 - w) }; };
 // Curseurs verticaux de zoom (un par ligne, synchronisés) : reflètent le dernier zoom appliqué
-const syncZoom = z => document.querySelectorAll(".zoomr").forEach(s => s.value = z);
+const syncZoom = z => document.querySelectorAll(".zoomr").forEach(s => { s.value = z; s.setAttribute("aria-valuetext", `zoom × ${(+z).toFixed(1).replace(".", ",")}`); });
 function setZoom(z) {
   for (const v of SLICES) zoom[v] = centered(v, z);
   syncZoom(z);
@@ -713,6 +807,7 @@ function loadImg(v, r) {
 function refreshView(v) {
   if (sliders[v]) {
     const t = v === "mip" ? `${cur(v)}°` : `${cur(v) + 1} / ${+sliders[v].max + 1}`;
+    sliders[v].setAttribute("aria-valuetext", v === "mip" ? `${cur(v)} degrés` : `${cur(v) + 1} sur ${+sliders[v].max + 1}`);
     document.querySelectorAll(`[data-n="${v}"]`).forEach(e => e.textContent = t);
   }
   for (const r of rows()) loadImg(v, r);
@@ -918,10 +1013,19 @@ const relPts = c => `${c.nom}${c.valeur ? ` (${c.valeur})` : ""} : ${c.points > 
 const relCell = l => l.pertinence == null ? "<td>—</td>" : `<td class="rel rel-${l.pertinence_classe}"><details><summary title="${esc(
   "Indice heuristique (pas une probabilité calibrée ni un avis médical)\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${l.pertinence}</b> ${l.pertinence_classe}</summary>` +
   `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul></details></td>`;
+// tablette : colonnes toujours visibles du tableau des points ; détails ouverts (par position du pic, conservés au nouveau rendu)
+const LES_PRIO = new Set(["fav", "ok", "n", "pertinence", "suv_max", "organe"]), lesOpen = new Set();
+function toggleDet(l) {
+  const id = favId(l);
+  lesOpen.has(id) ? lesOpen.delete(id) : lesOpen.add(id);
+  renderLesions();
+  $("tbl").querySelector(`button[data-fid="${id}"]`)?.focus();
+}
 function sortBy(k) {
   // 1er clic : le plus grand d'abord (sauf # et la localisation, par ordre alphabétique)
   lesSort = lesSort.key === k ? { key: k, dir: -lesSort.dir } : { key: k, dir: k === "n" || k === "organe" || k === "dist" ? 1 : -1 };
   renderLesions();
+  $("tbl").querySelector(`th[data-k="${k}"] button`)?.focus();  // le tableau est reconstruit : le focus reste sur l'en-tête
 }
 function renderLesions() {
   const cc = lesionList.length && lesionList[0].suv_b !== undefined;  // séance B chargée : colonnes d'évolution
@@ -958,24 +1062,38 @@ function renderLesions() {
   };
   // localisation : vide tant que les organes ne sont pas calculés (champ absent), « — » si aucun organe proche
   const loc = l => `<td class="loc">${l.organe === undefined ? "" : l.organe == null ? "—" : esc(l.organe)}</td>`;
-  $("tbl").innerHTML = "<tr>" + cols.map(([k, t]) => `<th data-k="${k}"${k === "organe" ? ' class="loc"' : ""} tabindex="0" role="button" title="Trier par cette colonne" ` +
-      `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}">${t.replace("SUL", u)}${k === key ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "</tr>" +
-    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation"><td class="fav" role="button" aria-label="Favori" aria-pressed="${!!l.fav}" title="Ajouter ou retirer des favoris">${l.fav ? "★" : "☆"}</td>` +
-      `<td class="ok"><input type="checkbox" aria-label="Retenir ce point (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
+  // accessibilité : en-tête = columnheader avec aria-sort, le tri est un vrai bouton dedans ; favori = bouton ; noms avec le n° du point
+  $("tbl").innerHTML = "<tr>" + cols.map(([k, t]) => `<th data-k="${k}"${k === "organe" ? ' class="loc"' : ""} ` +
+      `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="sortb" title="${k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne"}">` +
+      `${k === "fav" ? '<span aria-hidden="true">★</span><span class="vh">Favori</span>' : k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u)}` +
+      `${k === key ? `<span aria-hidden="true">${dir > 0 ? " ▲" : " ▼"}</span>` : ""}</button></th>`).join("") + "</tr>" +
+    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="fav"><button type="button" class="favb" aria-pressed="${!!l.fav}" aria-label="Favori, point n° ${l.n}" title="Ajouter ou retirer des favoris">${l.fav ? "★" : "☆"}</button></td>` +
+      `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${l.sul_peak.toFixed(2)}</td>${percist.sul !== false ? `<td>${l.sul_max.toFixed(2)}</td>` : ""}<td>${l.suv_max.toFixed(2)}</td>` +
       `<td>${l.suv_mean.toFixed(2)}</td><td>${l.mtv_ml.toFixed(1)}</td><td>${l.tlg.toFixed(1)}</td>` +
       (cc ? `<td>${l.suv_b.toFixed(2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("");
-  for (const th of $("tbl").querySelectorAll("th[data-k]")) {
-    th.onclick = () => sortBy(th.dataset.k);
-    th.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); th.onclick(); } };
-    if (th.dataset.k === "dist") th.title = "Trier par distance au dernier point cliqué";
+  // --- tablette (< 1000 px) : colonnes secondaires masquées (CSS .opt), leurs valeurs dans un détail repliable sous chaque ligne ---
+  const head = $("tbl").rows[0];
+  head.insertAdjacentHTML("beforeend", '<th class="more"><span class="vh">Détail</span></th>');
+  cols.forEach(([k], j) => { if (!LES_PRIO.has(k)) head.cells[j].classList.add("opt"); });
+  for (const tr of [...$("tbl").querySelectorAll("tr.les")]) {
+    const l = rows[tr.dataset.i], id = "det-" + tr.dataset.i, open = lesOpen.has(favId(l));
+    const opt = cols.map(([k, t], j) => [t, tr.cells[j], k]).filter(([, , k]) => !LES_PRIO.has(k));
+    opt.forEach(([, c]) => c.classList.add("opt"));
+    tr.insertAdjacentHTML("beforeend", `<td class="more"><button type="button" data-fid="${favId(l)}" aria-expanded="${open}" aria-controls="${id}" ` +
+      `aria-label="Détail du point n° ${l.n}">${open ? "▾" : "▸"}</button></td>`);
+    tr.insertAdjacentHTML("afterend", `<tr class="det" id="${id}"${open ? "" : " hidden"}><td colspan="${cols.length + 1}"><dl>` +
+      opt.map(([t, c]) => `<div><dt>${esc(t.replace("SUL", u))}</dt><dd>${esc(c.textContent.trim() || "—")}</dd></div>`).join("") + "</dl></td></tr>");
   }
+  for (const th of $("tbl").querySelectorAll("th[data-k]")) th.querySelector("button").onclick = () => sortBy(th.dataset.k);
   for (const tr of $("tbl").querySelectorAll("tr.les")) {
     tr.onmouseenter = tr.onfocus = () => { hover = { z: rows[tr.dataset.i].peak[0], y: rows[tr.dataset.i].peak[1], x: rows[tr.dataset.i].peak[2] }; drawAll(); };
     tr.onmouseleave = tr.onblur = () => { hover = null; drawAll(); };
-    tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.fav") ? toggleFav(rows[tr.dataset.i])
+    tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.more") ? toggleDet(rows[tr.dataset.i])
+      : e.target.closest("td.fav") ? toggleFav(rows[tr.dataset.i])
       : e.target.closest("td.ok") ? toggleValid(rows[tr.dataset.i]) : gotoLesion(rows[tr.dataset.i]);
-    tr.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest("td.rel")) { e.preventDefault(); tr.onclick(e); } };
+    // la ligne elle-même seulement : bouton favori, case et détail ont déjà leur action clavier native
+    tr.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === tr) { e.preventDefault(); tr.onclick(e); } };
   }
   navSync("les", rows);
 }
@@ -999,31 +1117,32 @@ async function loadNodes() {
   const my = ++nodeTok;
   if (!$("nodesec").open) return;
   for (let k = 0; k < 400 && my === nodeTok; k++) {
-    const r = await fetch("/nodes").then(x => x.json()).catch(() => ({ error: "Ganglions indisponibles" }));
+    const r = await fetch("/nodes").then(x => x.json()).catch(() => ({ error: OFFLINE }));
     if (my !== nodeTok) return;
-    if (r.error || r.status === "unavailable") { nodeList = []; renderNodes(); $("nodemsg").textContent = r.error || "Indisponible : pas de CT."; return; }
+    if (r.status !== "computing") $("nodesec").removeAttribute("aria-busy");
+    if (r.error || r.status === "unavailable") { nodeList = []; renderNodes(); $("nodemsg").textContent = r.error || "Indisponible : cette séance n'a pas de CT."; return; }
     if (r.status === "ready") {
       nodeList = r.nodes; renderNodes();
       $("nodemsg").textContent = `${r.nodes.length} candidat${r.nodes.length > 1 ? "s" : ""}, dont ${r.nodes.filter(n => n.fixant).length} fixant(s) ; ` +
         `petit axe ≥ 15 mm : ${r.nodes.filter(n => n.petit_axe_mm >= 15).length}, 10–15 mm : ${r.nodes.filter(n => n.petit_axe_mm >= 10 && n.petit_axe_mm < 15).length}.`;
       return;
     }
-    $("nodemsg").textContent = "Calcul en cours (après les organes)…";
+    $("nodemsg").textContent = "Détection des ganglions candidats (après la segmentation des organes)…"; $("nodesec").setAttribute("aria-busy", "true");
     await new Promise(res => setTimeout(res, 1500));
   }
 }
 function renderNodes() {
   const { key, dir } = nodeSort;
   const rows = [...nodeList].sort((a, b) => (typeof a[key] === "string" ? a[key].localeCompare(b[key], "fr") : a[key] - b[key]) * dir);
-  $("nodetbl").innerHTML = !rows.length ? "" : "<tr>" + NODE_COLS.map(([k, t]) => `<th data-k="${k}" tabindex="0" role="button" title="Trier par cette colonne" ` +
-      `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}">${t}${k === key ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "<th></th></tr>" +
+  $("nodetbl").innerHTML = !rows.length ? "" : "<tr>" + NODE_COLS.map(([k, t]) => `<th data-k="${k}" ` +
+      `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="sortb" title="Trier par cette colonne">${t}` +
+      `${k === key ? `<span aria-hidden="true">${dir > 0 ? " ▲" : " ▼"}</span>` : ""}</button></th>`).join("") + '<th><span class="vh">Action</span></th></tr>' +
     rows.map((n, i) => `<tr class="les" data-i="${i}" tabindex="0" title="Aller à ce ganglion candidat (${esc(n.volume_ml)} ml, ${esc(n.hu_median)} HU)">` +
       `<td class="loc">${esc(n.chaine)}</td><td>${n1(n.petit_axe_mm)}</td><td>${n1(n.grand_axe_mm)}</td><td>${n2(n.suv_max)}</td>` +
-      `<td>${n.fixant ? "oui" : "non"}</td><td>${n2(n.confiance)}</td><td><button data-add title="Ajoute ce point à la carte de suivi, marqué ganglion">Ajouter au suivi</button></td></tr>`).join("");
-  for (const th of $("nodetbl").querySelectorAll("th[data-k]")) {
-    th.onclick = () => { const k = th.dataset.k; nodeSort = nodeSort.key === k ? { key: k, dir: -nodeSort.dir } : { key: k, dir: k === "chaine" ? 1 : -1 }; renderNodes(); };
-    th.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); th.onclick(); } };
-  }
+      `<td>${n.fixant ? "oui" : "non"}</td><td>${n2(n.confiance)}</td><td><button data-add title="Ajoute ce point à la carte de suivi, marqué ganglion" aria-label="Ajouter au suivi : ganglion ${esc(n.chaine)}, petit axe ${n1(n.petit_axe_mm)} mm">Ajouter au suivi</button></td></tr>`).join("");
+  for (const th of $("nodetbl").querySelectorAll("th[data-k]"))
+    th.querySelector("button").onclick = () => { const k = th.dataset.k; nodeSort = nodeSort.key === k ? { key: k, dir: -nodeSort.dir } : { key: k, dir: k === "chaine" ? 1 : -1 }; renderNodes();
+      $("nodetbl").querySelector(`th[data-k="${k}"] button`)?.focus(); };
   for (const tr of $("nodetbl").querySelectorAll("tr.les")) {
     const vox = rows[tr.dataset.i].centre.map(Math.round);
     tr.onclick = e => e.target.closest("button[data-add]") ? addLesion(vox) : gotoLesion({ peak: vox });
@@ -1074,13 +1193,15 @@ async function openFolder() {
   watch();
 }
 
-// Suit un chargement en cours ; à la fin, reconstruit la page (en cas d'erreur l'ancien volume reste affiché).
+// Suit un chargement en cours ; à la fin, reconstruit la page (en cas d'erreur ou d'annulation l'ancien volume reste affiché).
+// Renvoie le statut final ("ready", "error", "cancelled", "idle"). Pendant le chargement, « Charger » est désactivé (pas de double clic).
 async function watch(rebuild = true) {
   for (;;) {
-    const s = await (await fetch("/status")).json();
-    if (s.message) toast(s.message, s.status === "loading", s.progress);
-    if (s.status !== "loading") return s.status === "ready" ? (rebuild ? start() : afterCt()) : undefined;
-    await new Promise(r => setTimeout(r, 700));
+    const s = await (await fetch("/status")).json(), loading = s.status === "loading";
+    for (const id of ["open", "eopen"]) { $(id).disabled = loading; $(id).title = loading ? "Chargement en cours : attendez la fin ou annulez-le" : ""; }
+    if (s.message) toast(s.message, loading, s.progress, loading ? { cancel: "load" } : { ok: s.status === "cancelled" });
+    if (!loading) { if (s.status === "ready") await (rebuild ? start() : afterCt()); return s.status; }
+    await sleep(700);
   }
 }
 
@@ -1115,12 +1236,14 @@ function layout() {
   const m = document.querySelector("main");
   if (!shape) return;
   const sum = SLICES.reduce((s, v) => { const [W, H] = mmSize(v); return s + W / H; }, 0);
-  const free = m.clientWidth - 32 - 28 - 3 * 12 - 3 * 2 - 2;  // padding, curseur de zoom, 3 écarts, bordures, marge d'arrondi
+  const zc = matchMedia("(pointer: coarse)").matches ? 44 : 28;  // colonne du curseur de zoom (44 px au tactile)
+  const free = m.clientWidth - 32 - zc - 3 * 12 - 3 * 2 - 2;  // padding, curseur de zoom, 3 écarts, bordures, marge d'arrondi
   m.style.setProperty("--vh", Math.max(120, Math.floor(free / sum)) + "px");
   drawAll();
 }
 
 const ROWNAME = { a: "A", b: "B", m: "Mix" };
+const VNAME = { axial: "axiale", coronal: "coronale", sagittal: "sagittale", mip: "MIP" };
 // Date de chaque lot d'images dans les légendes : JJ/MM, avec l'année (JJ/MM/AAAA) si ce n'est pas l'année en cours. Entrée : « JJ/MM/AAAA » du DICOM.
 const fmtDate = d => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || ""); return !m ? "" : +m[3] === new Date().getFullYear() ? `${m[1]}/${m[2]}` : d; };
 const sessDate = { a: "", b: "" };
@@ -1134,7 +1257,7 @@ const fig = (v, r) => `<figure class="${r === "m" ? "mix " : ""}${r === "a" ? ""
   (r === "m" ? SPLITBAR : "") +
   `<figcaption><span${r === "m" ? ' data-rn="m"' : ` data-rd="${r}"`}>${ROWNAME[r]}</span> · ${v} ` +
   (v === "mip" && r !== "a" ? "<b>de face</b>" : `<b data-n="${v}"${r === "a" ? ` id="n-${v}"` : ""}></b>`) + `</figcaption>` +
-  `<div class="wrap"><img id="img-${key(v, r)}" alt="${v} ${ROWNAME[r]}">` +
+  `<div class="wrap"><img id="img-${key(v, r)}" alt="Coupe ${VNAME[v]}, séance ${ROWNAME[r]}">` +
   (r === "m" ? `<img id="img-${v}-f" class="flipb" alt="" aria-hidden="true" hidden>` : "") +  // Alterner A / B : B recalée par-dessus
   `<canvas id="cv-${key(v, r)}"></canvas>` + (r === "m" ? `<span class="fliplab" aria-hidden="true" hidden></span>` : "") + `</div>` +
   (v === "mip" && r === "a" ? `<input type="range" id="s-mip" aria-label="Angle du MIP">` : "") + `</figure>`;
@@ -1164,7 +1287,7 @@ async function build(info) {
       `<div class="zcol"><input type="range" class="zoomr" id="zr-${r}" min="1" max="16" step="any" value="1" ` +
       `aria-label="Zoom des vues (ligne ${ROWNAME[r]})" title="Zoom, centré sur le point courant (molette)"></div>` +
       SLICES.map(v => fig(v, r)).join("") + `</div>`).join("") +
-    `<div class="vrow"><div></div>` + SLICES.map(v => `<input type="range" id="s-${v}" aria-label="Coupe ${v}">`).join("") + `</div>`;
+    `<div class="vrow"><div></div>` + SLICES.map(v => `<input type="range" id="s-${v}" aria-label="Coupe ${VNAME[v]}">`).join("") + `</div>`;
   $("miprow").innerHTML = "<div></div>" + ROWS.map(r => fig("mip", r)).join("") + `<div class="miptools"><button id="play" disabled>Lecture</button>` +
     `<p class="hint">Le curseur d'angle (ou la molette sur le MIP, 10° par cran) fait tourner le MIP de A autour de l'axe vertical ; B et le mix restent de face.</p></div>`;
   $("play").onclick = togglePlay;
@@ -1197,7 +1320,7 @@ async function build(info) {
     } else {  // MIP : le curseur est l'angle de rotation, de 0 à 350° par pas de 10°
       s.min = 0; s.max = 350; s.step = 10; s.value = 0;
     }
-    s.oninput = () => { if (autoCenter) { recenter(); SLICES.forEach(refreshView); } else refreshView(v); };
+    s.oninput = () => { if (autoCenter) { recenter(); SLICES.forEach(refreshView); } else refreshView(v); if (document.activeElement !== s) sayCut(v); };
   }
   // comparaison : on repart de la séance A seule ; si le serveur a déjà une séance B recalée, l'interface la reprend
   cmpMode = "a"; setCmpReady(false);
@@ -1313,7 +1436,8 @@ function setupImg(v, r) {
 // Ligne mix : poignée(s) au-dessus des images, toutes liées à la même position split (0..1) ; souris, doigt ou flèches (±1 %).
 function setSplit(f) {
   split = Math.round(clamp(f, 0, 1) * 1000) / 1000;
-  for (const k of document.querySelectorAll(".knob")) { k.style.left = split * 100 + "%"; k.setAttribute("aria-valuenow", Math.round(split * 100)); }
+  for (const k of document.querySelectorAll(".knob")) { k.style.left = split * 100 + "%"; k.setAttribute("aria-valuenow", Math.round(split * 100));
+    k.setAttribute("aria-valuetext", `A ${Math.round(split * 100)} %, B ${100 - Math.round(split * 100)} %`); }
   if (!cmpReady || mixMode() !== "swipe") return;
   for (const [v] of views) { loadImg(v, "m"); drawCell(v, "m"); }
 }
@@ -1390,15 +1514,16 @@ async function autoAlign() {
   try {
     const r = await (await fetch(`/autoalign?scope=${local ? "local" : "global"}&c=${cur("axial")},${cur("coronal")},${cur("sagittal")}` +
                                  `&oa=${offParam("A")}&ob=${offParam("B")}`)).json();
-    if (r.error) { $("aamsg").textContent = r.error; return; }
+    if (r.error) { $("aamsg").textContent = r.error; say(r.error, true); return; }
     const val = r.ob.map(v => -v), limited = val.some(v => Math.abs(v) > 40);
     for (let k = 0; k < 3; k++) { off.B[k] = clamp(val[k], -40, 40); $(`oB${k}`).value = off.B[k]; offLabel("B", k); }
     const sc = String(r.score.toFixed(2)).replace(".", ",");
     $("aamsg").textContent = `B ${r.e.every(v => v === 0) ? "déjà alignée" : "recalée de (z ; y ; x) = " + r.e.map(v => -v).join(" ; ") + " voxels"}` +
       ` — corrélation du squelette ${sc}` + (r.score < 0.3 ? " (faible : peu d'os dans la zone, essayez « Corps entier » ou une autre coupe)" : "") +
       (limited ? ". Décalage limité à ±40 voxels." : ".");
+    say($("aamsg").textContent);
     offChanged();
-  } catch (e) { $("aamsg").textContent = "Alignement impossible : " + e.message; }
+  } catch (e) { $("aamsg").textContent = OFFLINE; say(OFFLINE, true); }
   finally { btn.disabled = false; }
 }
 
@@ -1426,9 +1551,10 @@ async function openCompare() {
 }
 async function watchCompare() {
   for (;;) {
-    const s = await (await fetch("/cstatus")).json();
-    if (s.status === "loading") { toast(s.message, true, s.progress); await new Promise(r => setTimeout(r, 700)); continue; }
-    toast(s.status === "error" ? s.message : "");
+    const s = await (await fetch("/cstatus")).json(), loading = s.status === "loading";
+    $("cload").disabled = loading; $("cload").title = loading ? "Comparaison en cours : attendez la fin ou annulez-la" : "";
+    if (loading) { toast(s.message, true, s.progress, { cancel: "compare" }); await sleep(700); continue; }
+    toast(s.status === "error" || s.status === "cancelled" ? s.message : "", false, null, { ok: s.status === "cancelled" });
     setCmpReady(!!s.ready);
     sessDate.b = s.ready ? fmtDate(s.date_b) : ""; showDates();
     if (s.ready) {
@@ -1446,7 +1572,7 @@ function togglePlay() {
   const play = $("play");
   if (playTimer) { clearInterval(playTimer); playTimer = 0; play.textContent = "Lecture"; return; }
   play.textContent = "Pause";
-  playTimer = setInterval(() => { const s = sliders.mip; s.value = (+s.value + 10) % 360; refreshView("mip"); }, 150);
+  playTimer = setInterval(() => { const s = sliders.mip; s.value = (+s.value + 10) % 360; refreshView("mip"); }, reduceMotion.matches ? 1000 : 150);
 }
 
 // Après un changement de série CT : mêmes coupes, nouvelle image, organes et mesures CT recalculés.
@@ -1462,7 +1588,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
     const r = await (await fetch("/organs")).json();
     if (r.status === "unavailable") { $("orgbox").hidden = true; return; }
     if (r.status === "ready") {
-      $("orgmsg").textContent = "";
+      $("orgmsg").textContent = ""; $("orgbox").removeAttribute("aria-busy");
       $("orgtbl").innerHTML = "<tr><th style='text-align:left'>Organe</th><th>Volume ml</th><th>SUVmax</th><th>SUVmean</th><th>HU moyen</th></tr>" +
         r.organes.map(o => `<tr><td style="text-align:left"><span style="color:${o.couleur}">■</span> ${o.nom}</td><td>${o.volume_ml.toFixed(0)}</td>` +
                            `<td>${o.suv_max.toFixed(1)}</td><td>${o.suv_mean.toFixed(1)}</td><td>${o.hu_mean.toFixed(0)}</td></tr>`).join("");
@@ -1471,7 +1597,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
       lesions();  // la localisation des points de fixation n'est disponible qu'une fois les organes calculés
       return;
     }
-    $("orgmsg").textContent = "(calcul…)";
+    $("orgmsg").textContent = "Segmentation des organes…"; $("orgbox").setAttribute("aria-busy", "true");
     await new Promise(r => setTimeout(r, 1000));
   }
 }
@@ -1551,13 +1677,12 @@ $("ctlayers").onchange = async () => {
   if (!uid) { $("lpet").checked = true; return syncMode(); }  // « Aucun CT » : le TEP reste la seule couche
   if (uid !== curCt) {  // autre série : rechargement du seul CT en arrière-plan (quelques secondes)
     const r = await (await fetch("/ctseries?uid=" + encodeURIComponent(uid))).json();
+    const back = () => { const b = document.querySelector(`input[name=ctl][value="${curCt}"]`); if (b) b.checked = true; };
     if (r.error || r.started === false) {
-      toast(r.error || "Chargement déjà en cours");
-      const back = document.querySelector(`input[name=ctl][value="${curCt}"]`);
-      if (back) back.checked = true;
-      return;
+      toast(r.error || "Un chargement est déjà en cours : attendez la fin ou annulez-le.");
+      return back();
     }
-    await watch(false);
+    if (r.started === true && await watch(false) !== "ready") return back();  // erreur ou annulation : la couche reste l'ancienne
     curCt = uid;
   }
   syncMode();
@@ -1605,7 +1730,7 @@ for (const [id, open] of [["folder", () => openFolder()], ["cfolder", () => open
     browsing = true;  // un seul dialogue à la fois (le serveur attend la fermeture de la boîte)
     toast("Choisissez le dossier dans la fenêtre qui s'ouvre…", true);
     try { const r = await (await fetch("/browse")).json(); toast(""); if (r.folder) { $(id).value = r.folder; open(); } }
-    catch { toast("Sélecteur de dossier indisponible : saisissez le chemin.", false); }
+    catch { toast("Sélecteur de dossier indisponible : saisissez le chemin du dossier dans le champ.", false); }
     finally { browsing = false; }
   };
 }
@@ -1621,9 +1746,8 @@ async function saveBlob(blob, name) {
   }
   const url = await new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ko(f.error); f.readAsDataURL(blob); });
   const mime = name.endsWith(".pdf") ? "application/pdf" : "application/json";
-  if (!NetScanAndroid.saveFile(name, mime, url.slice(url.indexOf(",") + 1))) throw new Error("enregistrement refusé par l'appli (type, taille ou stockage)");
-  toast((mime === "application/pdf" ? "PDF" : "Fichier") + " enregistré dans Téléchargements : " + name);
-  $("toast").classList.remove("err");  // succès : pas le style d'erreur de toast()
+  if (!NetScanAndroid.saveFile(name, mime, url.slice(url.indexOf(",") + 1))) throw new Error("Enregistrement refusé par l'appareil : vérifiez l'espace de stockage libre, puis réessayez.");
+  toast((mime === "application/pdf" ? "PDF" : "Fichier") + " enregistré dans Téléchargements : " + name, false, null, { ok: true });
 }
 // Export PDF : envoie l'état de l'écran (3 coupes, zoom, réglages, mesures, infos patient) ; le serveur refait le rendu.
 // La séance exportée est celle de la dernière ligne cliquée (A, B, mix A | B ou différence).
@@ -1633,15 +1757,17 @@ $("pdf").onclick = async () => {
     vmax: +$("vmax").value, cmap: $("cmap").value, mode: $("mode").value, alpha: +$("alpha").value, organs: $("orgs").checked, cmp: cmpMode, split, oa: off.A.map(v => -v), ob: off.B.map(v => -v),
     measures: ms.map(m => ({ v: m.v, i: m.i, text: m.text, items: m.items })), sans_identite: $("pdfanon").checked,
   };
-  $("pdf").disabled = true;
+  $("pdf").disabled = true; $("pdf").textContent = "Préparation du PDF…";
+  toast("Préparation du PDF (rendu des trois coupes)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
   try {
     const r = await fetch("/export.pdf", { method: "POST", headers: { "Content-Type": "application/json" },
                                            body: JSON.stringify({ state, patient: state.sans_identite ? {} : window.patientInfo || {} }) });
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.ok) throw new Error(await errOf(r, "Export PDF impossible : réessayez ; si l'erreur persiste, rechargez la page."));
     const d = new Date(), p = n => String(n).padStart(2, "0");
+    toast("");
     await saveBlob(await r.blob(), `tep-ct-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.pdf`);
-  } catch (e) { toast("Export PDF impossible : " + e.message); }
-  $("pdf").disabled = false;
+  } catch (e) { toast(e instanceof TypeError ? OFFLINE : e.message); }
+  $("pdf").disabled = false; $("pdf").textContent = "Exporter PDF";
 };
 $("autocenter").onclick = () => {
   autoCenter = !autoCenter;
@@ -1663,6 +1789,29 @@ $("grip").onpointerdown = e => {
     localStorage.setItem("insp", parseInt(getComputedStyle(document.documentElement).getPropertyValue("--insp")));
   };
 };
+// --- Tablette (< 1000 px, panneau sous l'image) : hauteur du panneau réglée par la poignée #vgrip (glisser ou flèches),
+// mémorisée dans le navigateur sous la clé « insph » (listée dans « Données enregistrées »). Pincement, appui long et loupe : sur l'image, inchangés.
+function setInspH(h, save = true) {
+  const max = Math.max(200, $("app").clientHeight - 120), v = Math.round(clamp(h, 160, max));  // l'image garde au moins 120 px
+  document.documentElement.style.setProperty("--insph", v + "px");
+  const g = $("vgrip");
+  g.setAttribute("aria-valuemin", 160); g.setAttribute("aria-valuemax", max); g.setAttribute("aria-valuenow", v);
+  g.setAttribute("aria-valuetext", `${v} pixels`);
+  if (save) try { localStorage.setItem("insph", v); } catch {}
+  layout();
+}
+try { if (localStorage.getItem("insph")) setInspH(+localStorage.getItem("insph"), false); } catch {}
+$("vgrip").onpointerdown = e => {
+  e.preventDefault(); $("vgrip").setPointerCapture(e.pointerId);
+  $("vgrip").onpointermove = ev => setInspH($("app").getBoundingClientRect().bottom - ev.clientY, false);
+  $("vgrip").onpointerup = $("vgrip").onpointercancel = () => { $("vgrip").onpointermove = null; setInspH($("inspector").offsetHeight); };
+};
+$("vgrip").onfocus = () => setInspH($("inspector").offsetHeight, false);  // valeur lue dès le focus (séparateur focalisable)
+$("vgrip").onkeydown = e => {
+  const h = $("inspector").offsetHeight, d = { ArrowUp: 24, ArrowDown: -24, PageUp: 120, PageDown: -120, Home: -1e4, End: 1e4 }[e.key];
+  if (d === undefined) return;
+  e.preventDefault(); setInspH(h + d);
+};
 // Panneau de droite affiché / masqué (case du menu Réglages, état mémorisé) ; masqué, les images prennent toute la largeur.
 function setInspHidden(h) {
   $("app").classList.toggle("noinsp", h);
@@ -1679,6 +1828,8 @@ function setMenu(open, refocus = false) {
 }
 $("gear").onclick = () => setMenu($("settings").hidden);
 $("settings").onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); setMenu(false, true); } };
+// menu non modal (motif « disclosure ») : il se ferme quand le focus part ailleurs (Tab), sans piéger le focus
+$("settings").addEventListener("focusout", e => { if (e.relatedTarget && !e.target.closest(".menuwrap").contains(e.relatedTarget)) setMenu(false); });
 document.addEventListener("pointerdown", e => { if (!$("settings").hidden && !e.target.closest(".menuwrap")) setMenu(false); });
 $("gotodata").onclick = () => { setMenu(false); document.body.classList.add("dataopen"); setInspHidden(false); selectTab("donnees", true); };
 
@@ -1789,15 +1940,17 @@ function renderFollow() {
       : `<br><small title="Diamètres au CT (plan axial, tolérance HU) : plus grand × petit axe">CT ${n1(v.ct.long_mm)} × ${n1(v.ct.short_mm)} mm</small>`) + "</td>";
   const pct = (a, b) => a && b && b.suv_max >= 0.5 ? (a.suv_max - b.suv_max) / b.suv_max * 100 : null;
   const dl = v => v == null ? "<td>—</td>" : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${v > 0 ? "+" : ""}${v.toFixed(0)}</td>`;
-  $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th>Δ % réf.</th><th>Δ % préc.</th><th></th></tr>` +
+  $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th>Δ % réf.</th><th>Δ % préc.</th><th><span class="vh">Actions</span></th></tr>` +
     fmap.lesions.map((l, i) => {
       const vs = cols.map(c => c.vals[l.id]), k = vs.map((v, j) => v ? j : -1).filter(j => j >= 0), last = vs[k[k.length - 1]];
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
         `<td>${esc(l.name)}<br><small>${esc(l.organe || "")}${l.ganglion ? (l.ganglion_auto ? " · ganglion (auto, à confirmer)" : " · ganglion") : ""}${l.since !== fmap.ref_date ? " · depuis " + esc(l.since) : ""}</small></td>` +
         vs.map(cell).join("") + dl(k.length > 1 ? pct(last, vs[0]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
-        `<td class="ok"><button data-op="name" title="Renommer">✎</button><button data-op="note" title="Note libre">N</button>` +
-        `<button data-op="ganglion" aria-pressed="${!!l.ganglion}" title="${l.ganglion ? "Ganglion (RECIST : petit axe) : retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">G</button>` +
-        `<button data-op="status" title="${l.status === "exclu" ? "Valider" : "Exclure"}">${l.status === "exclu" ? "✓" : "✗"}</button><button data-op="remove" title="Retirer de la carte">×</button></td></tr>`;
+        // boutons icônes : nom accessible = action + lésion concernée (le title seul n'est pas lu partout)
+        `<td class="ok"><button data-op="name" title="Renommer" aria-label="Renommer ${esc(l.name)}">✎</button><button data-op="note" title="Note libre" aria-label="Note libre sur ${esc(l.name)}">N</button>` +
+        `<button data-op="ganglion" aria-pressed="${!!l.ganglion}" aria-label="Ganglion (RECIST, petit axe) : ${esc(l.name)}" title="${l.ganglion ? "Ganglion (RECIST : petit axe) : retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">G</button>` +
+        `<button data-op="status" title="${l.status === "exclu" ? "Valider" : "Exclure"}" aria-label="${l.status === "exclu" ? "Valider" : "Exclure"} ${esc(l.name)}">${l.status === "exclu" ? "✓" : "✗"}</button>` +
+        `<button data-op="remove" title="Retirer de la carte" aria-label="Retirer ${esc(l.name)} de la carte">×</button></td></tr>`;
     }).join("");
   for (const tr of $("ftbl").querySelectorAll("tr.les")) {
     const l = fmap.lesions[tr.dataset.i];
@@ -1813,6 +1966,7 @@ function renderFollow() {
     row.append(`Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml.toFixed(1)} ml` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
     for (const [t, f] of [["Voir", () => gotoLesion(n)], ["Valider", () => addLesion(n.peak)], ["Ignorer", () => { fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
       const b = document.createElement("button"); b.textContent = t; b.onclick = f; row.append(" ", b);
+      b.setAttribute("aria-label", `${t} : nouvelle fixation SUVmax ${n2(n.suv_max)}`);
     }
     return row;
   }));
@@ -1826,22 +1980,39 @@ function goFollow(l) {
 async function applyFollow(ask = true) {
   const key = $("frefs").value;
   if (!key || ask && !confirm(`Appliquer la référence ${key.slice(0, 8)} à cette séance ? Elle sera recalée sur la séance de référence, puis chaque lésion mémorisée y sera mesurée.`)) return;
-  $("fapply").disabled = true; $("fmsg").textContent = "Suivi en cours (recalage et mesures)…";
+  // --- calcul long : actions du suivi désactivées (pas de double clic), étape et avancement lus sur /fstatus, « Annuler » sûr ---
+  const btns = [...document.querySelectorAll(".factions button")], was = btns.map(b => b.disabled);
+  btns.forEach(b => b.disabled = true); $("fapply").textContent = "Suivi en cours…";
+  $("followsec").setAttribute("aria-busy", "true"); fsay("Suivi en cours : recalage, puis mesure de chaque lésion.");
+  let polling = true, r;
+  (async () => {
+    while (polling) {
+      const t = await fetch("/fstatus").then(x => x.json()).catch(() => null);
+      if (polling && t && t.running) toast(t.step, true, t.progress, { cancel: "follow" });
+      await sleep(500);
+    }
+  })();
   try {
-    const r = await fetch(`/follow?key=${key}&thr=${parseFloat($("thr").value) || 2.5}&vmin=${parseFloat($("volmin").value) || 0}`).then(x => x.json());
-    if (r.error) { $("fmsg").textContent = r.error; return; }
+    r = await fetch(`/follow?key=${key}&thr=${parseFloat($("thr").value) || 2.5}&vmin=${parseFloat($("volmin").value) || 0}`).then(x => x.json());
+  } finally {
+    polling = false; toast("");
+    btns.forEach((b, i) => b.disabled = was[i]); $("fapply").textContent = "Appliquer le suivi";
+    $("followsec").removeAttribute("aria-busy");
+  }
+  {
+    if (r.error) { fsay(r.error, !r.cancelled); return; }
     fkey = key; fres = r;
     $("frecord").disabled = r.date === r.ref_date;
-    $("fmsg").textContent = `Recalage : ${r.method}, décalage (z ; y ; x) = ${r.shift_mm.map(v => String(v).replace(".", ",")).join(" ; ")} mm` +
+    fsay(`Recalage : ${r.method}, décalage (z ; y ; x) = ${r.shift_mm.map(v => String(v).replace(".", ",")).join(" ; ")} mm` +
       (r.score != null ? `, corrélation du squelette ${n2(r.score)}` : "") +
       (r.rigid ? `. Rotation rigide ${r.rigid.applied ? "appliquée aux positions" : "non retenue"} : ${n2(r.rigid.before)} → ${n2(r.rigid.after)}, ` +
-        `angles (z ; y ; x) ${r.rigid.angles.map(v => String(v).replace(".", ",")).join(" ; ")}°, translation ${r.rigid.shift_mm.map(v => String(v).replace(".", ",")).join(" ; ")} mm` : "") + `. ${r.new_total} nouvelle(s) fixation(s) détectée(s) (≥ ${$("thr").value} SUV), ${r.new.length} affichée(s) par pertinence décroissante.` + (r.warning ? ` ⚠ ${r.warning}.` : "");
+        `angles (z ; y ; x) ${r.rigid.angles.map(v => String(v).replace(".", ",")).join(" ; ")}°, translation ${r.rigid.shift_mm.map(v => String(v).replace(".", ",")).join(" ; ")} mm` : "") + `. ${r.new_total} nouvelle(s) fixation(s) détectée(s) (≥ ${$("thr").value} SUV), ${r.new.length} affichée(s) par pertinence décroissante.` + (r.warning ? ` ⚠ ${r.warning}.` : ""));
     await showMap();
-  } finally { $("fapply").disabled = false; }
+  }
 }
 async function defineRef() {
   const vmin = parseFloat($("volmin").value) || 0, vals = valMap(), sel = lesionList.filter(l => isValid(l, vals) && l.mtv_ml >= vmin);
-  if (!sel.length) return $("fmsg").textContent = "Aucun point retenu (✓) dans le tableau des points de fixation.";
+  if (!sel.length) return fsay("Aucun point retenu : cochez (✓) au moins un point dans l'onglet Lésions, puis réessayez.", true);
   if (!confirm(`Définir ${sel.length} lésion(s) retenue(s) comme carte de référence de ce patient (séance du ${sessDate.a || "?"}) ?`)) return;
   const body = { lesions: sel.map(l => ({ vox: l.peak })) };
   let r = await post("/ref/define", body);
@@ -1849,16 +2020,16 @@ async function defineRef() {
     if (!confirm("Une référence existe déjà pour ce patient : la remplacer ? Ses dates enregistrées seront perdues.")) return;
     r = await post("/ref/define", { ...body, replace: true });
   }
-  if (r.error) return $("fmsg").textContent = r.error;
+  if (r.error) return fsay(r.error, true);
   await loadRefs(); loadData();
-  $("fmsg").textContent = `Référence enregistrée : ${r.n} lésion(s).`;
+  fsay(`Référence enregistrée : ${r.n} lésion(s).`);
 }
 async function addLesion(vox) {
-  if (!fkey) return $("fmsg").textContent = "Choisissez d'abord une référence (ou définissez-en une).";
+  if (!fkey) return fsay("Aucune référence choisie : choisissez-en une dans la liste ou définissez-en une.", true);
   const name = prompt("Nom de la lésion (facultatif)", "");
   if (name === null) return;
   const r = await post("/ref/update", { key: fkey, op: "add", vox, name });
-  if (r.error) return $("fmsg").textContent = r.error;
+  if (r.error) return fsay(r.error, true);
   if (fres && fres.date !== fmap.ref_date) await applyFollow(false); else await showMap();
 }
 async function editLesion(l, op) {
@@ -1871,7 +2042,7 @@ async function editLesion(l, op) {
   else if (op === "status") body.status = l.status === "exclu" ? "valide" : "exclu";
   else if (!confirm(`Retirer ${l.name} de la carte (et ses mesures de toutes les dates) ?`)) return;
   const r = await post("/ref/update", body);
-  if (r.error) $("fmsg").textContent = r.error;
+  if (r.error) fsay(r.error, true);
   await showMap();
 }
 $("fapply").onclick = () => applyFollow();
@@ -1880,7 +2051,7 @@ $("fadd").onclick = () => addLesion(["axial", "coronal", "sagittal"].map((v, k) 
 $("frecord").onclick = async () => {
   if (!fres || !confirm(`Enregistrer les mesures du ${fres.date} dans la carte du patient (nombres seulement) ?`)) return;
   const r = await post("/ref/record", { key: fkey });
-  $("fmsg").textContent = r.error || `Mesures du ${fres.date} enregistrées.`;
+  fsay(r.error || `Mesures du ${fres.date} enregistrées.`, !!r.error);
   await showMap(); loadData();
 };
 $("frefs").onchange = () => { fkey = $("frefs").value; fres = null; $("frecord").disabled = true; showMap(); };
@@ -1913,12 +2084,12 @@ async function renderAnalyse() {
       (d.exclues.length ? `<br>Exclues du calcul : ${esc(d.exclues.join(", "))}` : "") + hetero(d.heterogeneite) +
       ("pe_non_cible" in d && !d.provisoire ? `<br><label><input type="checkbox" data-pe="${esc(d.date)}"${d.pe_non_cible ? " checked" : ""}> ` +
         "Progression sans équivoque des non-cibles (jugement du lecteur)</label>" : "") + "</p>").join("") +
-    (a.tableau ? `<table><tr>${a.tableau.colonnes.map(c => `<th>${esc(c)}</th>`).join("")}</tr>` +
+    (a.tableau ? `<table aria-label="Tableau de l'avis par date"><tr>${a.tableau.colonnes.map(c => `<th>${esc(c)}</th>`).join("")}</tr>` +
       a.tableau.lignes.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("") + "</table>" : "") +
     `</details><p class="note">${esc(a.mention)}</p>`;
   for (const cb of $("favis").querySelectorAll("input[data-pe]")) cb.onchange = async () => {
     const r = await post("/ref/update", { key: fkey, op: "pe_non_cible", date: cb.dataset.pe, value: cb.checked });
-    if (r.error) $("fmsg").textContent = r.error;
+    if (r.error) fsay(r.error, true);
     await renderAnalyse();
   };
 }
@@ -1937,7 +2108,7 @@ function fillMethods(sel) {
 }
 async function saveMethod() {
   const r = await post("/ref/update", { key: fkey, op: "method", cancer: $("fcancer").value, methode: $("fmethod").value });
-  if (r.error) $("fmsg").textContent = r.error;
+  if (r.error) fsay(r.error, true);
   await showMap();
 }
 $("fcancer").onchange = () => { fillMethods(); saveMethod(); };
@@ -1979,7 +2150,7 @@ function curveSvg(id, dates, series, unit, refLine, sum) {
     `<title id="${id}">${esc(sum)}</title>${grid}${axes}${ref}${body}${xl}</svg>`;
 }
 function curveTable(dates, series, unit) {
-  return `<details class="subsec"><summary>Tableau des valeurs (${esc(unit)})</summary><table><tr><th>Série</th>${dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
+  return `<details class="subsec"><summary>Tableau des valeurs (${esc(unit)})</summary><table aria-label="Valeurs des courbes (${esc(unit)})"><tr><th>Série</th>${dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     series.map(s => `<tr><th>${esc(s.nom)}</th>${s.pts.map(p => `<td>${p ? fnum(p.v) : "—"}</td>`).join("")}</tr>`).join("") + "</table></details>";
 }
 function renderCurves(a) {
@@ -2040,14 +2211,16 @@ $("fcurves").onchange = e => { if (e.target.id === "fcmet") { fcurveMet = e.targ
 async function renderThumbs() {
   const box = $("fthumbgrid");
   if (!fmap || !$("fthumbs").open) return box.replaceChildren();
-  const t = await fetch("/thumbs?key=" + fkey).then(x => x.json());
+  box.setAttribute("aria-busy", "true");
+  if (!box.firstChild) box.innerHTML = `<p class="hint" role="status">Préparation des vignettes…</p>`;
+  const t = await fetch("/thumbs?key=" + fkey).then(x => x.json()).finally(() => box.removeAttribute("aria-busy"));
   if (t.error || !t.lesions.length) return box.innerHTML = `<p class="hint">${esc(t.error || "Aucune lésion retenue.")}</p>`;
   const view = $("fthumbco").checked ? "coronal" : "axial", vn = view === "axial" ? "axiale" : "coronale";
   const img = (l, d) => `<img loading="lazy" decoding="async" src="/thumb?key=${fkey}&lesion=${encodeURIComponent(l.id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}" ` +
     `alt="${esc(l.name)}, ${esc(d)} : coupe ${vn} TEP/CT centrée sur la lésion">`;
   box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → ${fnum(t.vmax)}, ` +
     `croix au centre. « — » : séance pas encore ouverte avec le suivi appliqué (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
-    `<div><table><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
+    `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     t.lesions.map(l => `<tr><th>${esc(l.name)}</th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
       : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
 }
@@ -2057,14 +2230,16 @@ $("fthumbco").onchange = renderThumbs;
 // --- Rapport de suivi (PDF) : le serveur le construit sans identité à partir de la carte et de l'avis ---
 $("freport").onclick = async () => {
   if (!fkey) return;
-  $("freport").disabled = true;
+  $("freport").disabled = true; $("freport").textContent = "Préparation du rapport…";
+  toast("Préparation du rapport de suivi (PDF)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
   try {
     const r = await fetch("/followup.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: fkey }) });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "HTTP " + r.status);
+    if (!r.ok) throw new Error(await errOf(r, "Rapport de suivi impossible : réessayez ; si l'erreur persiste, rechargez la page."));
     const d = new Date(), p = n => String(n).padStart(2, "0");
+    toast("");
     await saveBlob(await r.blob(), `suivi-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.pdf`);
-  } catch (e) { $("fmsg").textContent = "Rapport de suivi impossible : " + e.message; }
-  $("freport").disabled = !fmap;
+  } catch (e) { toast(""); fsay(e instanceof TypeError ? OFFLINE : e.message, true); }
+  $("freport").disabled = !fmap; $("freport").textContent = "Rapport de suivi (PDF)";
 };
 
 // --- Données enregistrées : inventaire sans identité (appli et navigateur), aperçu puis suppression confirmée ---
@@ -2082,7 +2257,8 @@ async function loadData() {
   $("xgo").disabled = !refs.refs.length;
   const favs = lsFav().length, prefs = lsKeys().length - favs;
   $("dinv").textContent = `Appli : ${d.patients} patient(s) pseudonymisé(s), ${d.lesions} lésion(s), ${d.dates} date(s) ; ${d.fichiers.length} fichier(s), ${ko(d.octets)}. ` +
-    `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème, panneau, onglet actif, filtre des lésions).`;
+    `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème « theme », largeur du panneau « insp », hauteur du panneau en tablette « insph », ` +
+    `panneau masqué « inspHidden », onglet actif « insptab », filtre des lésions « lesfilter »).`;
   $("drecent").checked = d.recent_on;
   $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
     `<option value="recent">Dossiers récents</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout (appli et navigateur)</option>`;
@@ -2129,7 +2305,7 @@ async function secuPost(path, body) {
 }
 $("son").onclick = async () => {
   const a = $("snew").value;
-  if (a !== $("snew2").value) { $("smsg").textContent = "Les deux phrases diffèrent."; return; }
+  if (a !== $("snew2").value) { $("smsg").textContent = "Les deux phrases diffèrent : saisissez la même phrase dans les deux champs."; return; }
   const chiffre = $("scrypt").checked;
   if (!confirm(chiffre ? "Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
                          "définitivement perdues : aucune récupération n'est possible."
@@ -2142,8 +2318,8 @@ $("sphrase").onkeydown = e => { if (e.key === "Enter") $("sopen").click(); };
 $("slock").onclick = () => secuPost("/secu/lock");
 $("xgo").onclick = async () => {
   const r = await fetch(`/data/export?key=${encodeURIComponent($("xkey").value)}${$("xdir").checked ? "&dossier=1" : ""}`);
-  if (!r.ok) { $("smsg").textContent = (await r.json()).error || "Export impossible"; return; }
-  try { await saveBlob(await r.blob(), "suivi-pseudonymise.json"); } catch (e) { $("smsg").textContent = "Export impossible : " + e.message; }
+  if (!r.ok) { $("smsg").textContent = await errOf(r, "Export impossible : réessayez."); return; }
+  try { await saveBlob(await r.blob(), "suivi-pseudonymise.json"); } catch (e) { $("smsg").textContent = e.message; }
 };
 $("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
 
@@ -2254,7 +2430,6 @@ for (const [name, n] of Object.entries(NAV)) {
 // jamais automatique si le système demande moins d'animations (prefers-reduced-motion).
 let flipFade = 0, flipTimer = 0;
 const flipB = () => flipFade >= 0.5;
-const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const flipText = () => flipFade === 0 ? "A" + (sessDate.a ? " " + sessDate.a : "") : flipFade === 1 ? "B" + (sessDate.b ? " " + sessDate.b : "")
   : `A → B ${Math.round(flipFade * 100)} %`;
 function setFade(f) {
