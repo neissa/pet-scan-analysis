@@ -232,6 +232,12 @@
   .presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 4px; margin: 4px 0; }
   .presets button { padding: 4px 6px; }
   .presets button[aria-pressed=true]::before { content: "✓ "; }
+  /* --- Filtre de pertinence des points de fixation (segments de largeur libre : le libellé du milieu est long) --- */
+  fieldset.lfilter { border: 0; margin: 8px 0; padding: 0; }
+  fieldset.lfilter legend { padding: 0; margin-bottom: 4px; color: var(--label-2); }
+  .lfilter .seg { flex-wrap: wrap; }
+  .lfilter .seg span { min-width: 0; }
+  .lfilter .hint { margin-top: 4px; }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
   #patientgrid dt { color: var(--label-3); } #patientgrid dd { margin: 0; overflow-wrap: anywhere; }
 
@@ -426,6 +432,17 @@
       <div id="percist" class="row" role="status"></div>
       <label class="row"><span>Favoris seulement (★)</span>
         <input id="favonly" type="checkbox"></label>
+      <!-- ===== Filtre de pertinence (lesKeep) : mémorisé dans le navigateur, clé « lesfilter » ===== -->
+      <fieldset class="lfilter">
+        <legend>Afficher</legend>
+        <div class="seg">
+          <label><input type="radio" name="relf" value="all" checked><span>Toutes</span></label>
+          <label><input type="radio" name="relf" value="mid"><span>Moyennes et hautes</span></label>
+          <label><input type="radio" name="relf" value="high"><span>Hautes</span></label>
+        </div>
+        <label class="check"><input type="checkbox" id="hidephysio"> <span>Masquer les excrétions et fixations physiologiques</span></label>
+        <p class="hint">Pertinence : indice heuristique, non calibré. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
+      </fieldset>
       <div class="tscroll"><table id="tbl"></table></div>
       <p class="note">Pertinence : indice heuristique 0–100 (réglé à la main, pas une probabilité calibrée ni un avis médical) ; cliquer sur l'indice pour le détail des critères.</p>
     </details>
@@ -868,8 +885,6 @@ function renderLesions() {
   lesionList.forEach(l => { l.fav = favs.has(favId(l)) ? 1 : 0; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
   const vmin = parseFloat($("volmin").value) || 0;
   const shown = lesionList.filter(l => l.mtv_ml >= vmin);
-  $("lescount").textContent = `${shown.length} point${shown.length > 1 ? "s" : ""} affiché${shown.length > 1 ? "s" : ""} sur ${lesionList.length}`;
-  setBadge("badge-lesions", shown.length, "points de fixation");
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
   const u = percist.unit || "SUL", ref = percist.ref, kept = shown.filter(l => l.ok), f2 = v => v.toFixed(2);
   $("percist").innerHTML = (percist.error ? `<p class="warn">${esc(percist.error)}</p>` : "") +
@@ -882,11 +897,14 @@ function renderLesions() {
     `<span>Seuil utilisé <b>${esc($("thr").value)} SUV (${percist.auto ? "PERCIST" : "manuel"})</b></span>` +
     `<span>Total retenu (${kept.length} point${kept.length > 1 ? "s" : ""} ✓) <b>MTV ${kept.reduce((s, l) => s + l.mtv_ml, 0).toFixed(1)} ml · ` +
     `TLG ${kept.reduce((s, l) => s + l.tlg_sul, 0).toFixed(1)} (${u})</b></span>`;
-  const rows = shown.filter(l => !$("favonly").checked || l.fav).sort((a, b) => {
+  const rows = shown.filter(l => (!$("favonly").checked || l.fav) && lesKeep(l)).sort((a, b) => {
     const x = a[key], y = b[key], nx = x == null || x === "", ny = y == null || y === "";
     if (nx || ny) return nx - ny || a.n - b.n;
     return (typeof x === "string" ? x.localeCompare(y, "fr") : x - y) * dir || a.n - b.n;
   });
+  // compteur et badge : points affichés (volume minimum, favoris, filtre de pertinence) sur tous les points détectés
+  $("lescount").textContent = `${rows.length} point${rows.length > 1 ? "s" : ""} affiché${rows.length > 1 ? "s" : ""} sur ${lesionList.length}`;
+  setBadge("badge-lesions", rows.length, "points de fixation");
   const evo = l => {  // variation de SUVmax de B vers A, en rouge si hausse > 25 %, en bleu si baisse > 25 %
     if (l.delta_pct == null) return `<td>—</td>`;
     return `<td class="${l.delta_pct > 25 ? "up" : l.delta_pct < -25 ? "down" : ""}">${l.delta_pct > 0 ? "+" : ""}${l.delta_pct.toFixed(0)}</td>`;
@@ -2011,7 +2029,7 @@ async function loadData() {
   $("xgo").disabled = !refs.refs.length;
   const favs = lsFav().length, prefs = lsKeys().length - favs;
   $("dinv").textContent = `Appli : ${d.patients} patient(s) pseudonymisé(s), ${d.lesions} lésion(s), ${d.dates} date(s) ; ${d.fichiers.length} fichier(s), ${ko(d.octets)}. ` +
-    `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème, panneau, onglet actif).`;
+    `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème, panneau, onglet actif, filtre des lésions).`;
   $("drecent").checked = d.recent_on;
   $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
     `<option value="recent">Dossiers récents</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout (appli et navigateur)</option>`;
@@ -2092,6 +2110,24 @@ function syncPresets() {
 }
 const setPreset = k => { $("vmax").value = vpValue(k); refresh(); };
 for (const b of document.querySelectorAll("[data-vp]")) b.onclick = () => setPreset(b.dataset.vp);
+
+// ===== Filtre de pertinence des points de fixation : classe (toutes / moyennes et hautes / hautes) et physiologiques masqués =====
+// Mémorisé dans le navigateur (clé « lesfilter », listée dans « Données enregistrées ») ; J/K suivent les lignes affichées.
+const LESF0 = { rel: "all", physio: false };
+let lesFilter = LESF0;
+try { lesFilter = { ...LESF0, ...JSON.parse(localStorage.getItem("lesfilter") || "{}") }; } catch {}
+// physiologique : au contact d'un organe à fixation physiologique, ou critère « localisation » / « excrétion possible » pénalisé
+const isPhysio = l => !!l.physio || (l.pertinence_detail || []).some(c => c.points < 0 && (c.nom === "localisation" || c.nom === "excrétion possible"));
+const lesKeep = l => (lesFilter.rel === "all" || l.pertinence_classe === "haute" || lesFilter.rel === "mid" && l.pertinence_classe === "moyenne")
+  && !(lesFilter.physio && isPhysio(l));
+function setLesFilter(f) {
+  lesFilter = { ...lesFilter, ...f };
+  try { localStorage.setItem("lesfilter", JSON.stringify(lesFilter)); } catch {}
+  if (lesionList.length) renderLesions();
+}
+for (const r of document.querySelectorAll("input[name=relf]")) { r.checked = r.value === lesFilter.rel; r.onchange = () => setLesFilter({ rel: r.value }); }
+$("hidephysio").checked = lesFilter.physio;
+$("hidephysio").onchange = () => setLesFilter({ physio: $("hidephysio").checked });
 
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();

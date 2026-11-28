@@ -12,3 +12,12 @@ def test_suv_presets():
     assert 'cerveau: ["Cerveau", 10,' in PAGE and 'lesions: ["Lésions", 8,' in PAGE
     assert ".presets button[aria-pressed=true]::before" in PAGE  # état actif : forme (coche) en plus de la couleur
     assert "syncPresets();" in PAGE and "liverSuv()" in PAGE
+
+
+def test_relevance_filter():
+    """Filtre de pertinence : 3 segments radio, case physiologique, compteur filtré, clé localStorage documentée dans Données."""
+    for v in ("all", "mid", "high"):
+        assert f'name="relf" value="{v}"' in PAGE
+    assert 'id="hidephysio"' in PAGE and "non calibré" in PAGE
+    assert "lesKeep(l)" in PAGE and 'localStorage.setItem("lesfilter"' in PAGE
+    assert "filtre des lésions" in PAGE  # inventaire du panneau « Données enregistrées »
