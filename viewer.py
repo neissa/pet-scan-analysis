@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -26,7 +27,7 @@ from scipy import ndimage
 import methods
 import store
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
-from export_pdf import THUMB_MAX, build_followup_pdf, build_pdf
+from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, THUMB_MAX, _f2, build_followup_pdf, build_pdf
 from method_recist import mark_node
 from nodes import detect_nodes, node_at
 from organs import ORGANS, segment_organs
@@ -439,6 +440,27 @@ def thumb_png(crop, view, vmax, cmap="hot"):
     return _png(rgb)
 
 
+_SEANCE = re.compile(r"^(a|b|d:\d{4}-\d{2}-\d{2})$")
+LESION_MODES = ("aucune", "cochees", "favoris", "toutes")
+
+
+def pdf_options(req):
+    """Sections de l'export PDF demandées par la page : (séances sans doublon, mode, ids [[z, y, x]…]), ou None si ni
+    `seances` ni `lesions` (page des coupes seule). ValueError sur toute entrée invalide (types, au plus 30 séances, 200 ids)."""
+    if "seances" not in req and "lesions" not in req:
+        return None
+    se, le = req.get("seances", ["a"]), req.get("lesions", {"mode": "aucune"})
+    if not isinstance(se, list) or len(se) > 30 or not all(isinstance(s, str) and _SEANCE.match(s) for s in se):
+        raise ValueError("seances")
+    if not isinstance(le, dict) or le.get("mode") not in LESION_MODES:
+        raise ValueError("lesions")
+    ids = le.get("ids", [])
+    if not isinstance(ids, list) or len(ids) > 200 or not all(
+            isinstance(p, list) and len(p) == 3 and all(type(c) is int and 0 <= c < 100_000 for c in p) for p in ids):
+        raise ValueError("ids")
+    return list(dict.fromkeys(se)), le["mode"], ids
+
+
 def _ask_folder():
     import tkinter as tk
     from tkinter import filedialog
@@ -489,6 +511,7 @@ class State:
         self.origin = origin  # (z0, y0, x0) en mm, coordonnées DICOM du voxel 0 ; None : démo
         self.follow = None    # dernier suivi appliqué à cette séance : {key, shift, score, method, cache, rows}
         self._ref = (None, None)  # (clé, référence foie PERCIST) calculée à la demande
+        self.les_last = None      # (suv, seuil, lésions) du dernier /lesions : le tableau affiché, pour le PDF
         self.organs = self.mips = self.cts = self.cmp = None
         self.cmp_status, self.cmp_message = "idle", ""
         self._ctcache, self._orgcache, self._nodecache = {}, {}, {}
@@ -929,21 +952,8 @@ def make_handler(state):
                         if not ref:
                             return self._json({"error": "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."})
                         q["thr"] = ref["seuil_suv"]
-                    les = analyze(suv, float(np.prod(spacing)) / 1000, float(q["thr"]), spacing, state.sul["factor"],
-                                  org[0] if org is not None else None)
-                    if org is not None:
-                        for lesion in les:
-                            lesion["organe"] = _organ_at_peak(org[0], spacing, lesion["peak"])
-                    # indice de pertinence : foie, CT au pic, trajet urétéral (< 20 mm, comme `measure_at`), lésion suivie à ≤ 15 mm
-                    foie, sp = self._liver_mean(vol, org[0] if org is not None else None), np.array(spacing)
-                    ure, sui = ureter_paths(org[0], spacing) if org is not None else [], self._suivi(vol, sp)
-                    nd = state.nodes_of(vol, org[0], compute=False) if org is not None else None  # sans attendre leur calcul
-                    for lesion in les:
-                        pmm = np.array(lesion["peak"]) * sp
-                        relevance.annotate(lesion, {"foie": foie, "hu": _hu_at(ctv, lesion["peak"]),
-                                                    "excretion": any(_seg_dist(pmm, a, b) < 20 for a, b in ure),
-                                                    "suivi": next((c for p, c in sui if np.linalg.norm(p - pmm) <= 15), None),
-                                                    **({} if nd is None else {"ganglion": node_at(nd, lesion["peak"], spacing) is not None})})
+                    les = self._lesions(vol, float(q["thr"]))
+                    state.les_last = (suv, float(q["thr"]), les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
                     rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
                     return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
                 if u.path == "/percist":  # unité (SUL ou repli SUV) et référence hépatique ; les lésions restent dans /lesions
@@ -1087,6 +1097,26 @@ def make_handler(state):
                     "rigid": ri and {"before": round(ri["before"], 3), "after": round(ri["after"], 3), "applied": f["rigid"] is not None,
                                      "angles": [round(a, 1) for a in ri["angles"]], "shift_mm": [round(v, 1) for v in ri["shift_mm"]]}}
 
+        def _lesions(self, vol, thr):
+            """Points de fixation de la séance A au seuil `thr` (SUV) : organe, indice de pertinence ; sans la séance B."""
+            suv, spacing, ctv = vol[:3]
+            org = state.organs  # organes pas encore calculés : pas de champs « organe » ni « physio »
+            les = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, state.sul["factor"], org[0] if org is not None else None)
+            if org is not None:
+                for lesion in les:
+                    lesion["organe"] = _organ_at_peak(org[0], spacing, lesion["peak"])
+            # indice de pertinence : foie, CT au pic, trajet urétéral (< 20 mm, comme `measure_at`), lésion suivie à ≤ 15 mm
+            foie, sp = self._liver_mean(vol, org[0] if org is not None else None), np.array(spacing)
+            ure, sui = ureter_paths(org[0], spacing) if org is not None else [], self._suivi(vol, sp)
+            nd = state.nodes_of(vol, org[0], compute=False) if org is not None else None  # sans attendre leur calcul
+            for lesion in les:
+                pmm = np.array(lesion["peak"]) * sp
+                lesion["excretion"] = any(_seg_dist(pmm, a, b) < 20 for a, b in ure)
+                relevance.annotate(lesion, {"foie": foie, "hu": _hu_at(ctv, lesion["peak"]), "excretion": lesion["excretion"],
+                                            "suivi": next((c for p, c in sui if np.linalg.norm(p - pmm) <= 15), None),
+                                            **({} if nd is None else {"ganglion": node_at(nd, lesion["peak"], spacing) is not None})})
+            return les
+
         def _liver_mean(self, vol, labels):
             """SUL moyen de la référence foie (indice de pertinence) ; None sans organes ou sans foie exploitable."""
             try:
@@ -1188,6 +1218,87 @@ def make_handler(state):
                                 "vignettes à consulter à l'écran (panneau « Vignettes » du suivi)."}
             png = lambda d, l: (d, l["id"]) in g["crops"] and thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"])
             return {"dates": g["dates"], "vmax": g["vmax"], "rows": [(l["name"], [png(d, l) or None for d in g["dates"]]) for l in g["lesions"]]}
+
+        # --- sections par séance de l'export PDF (POST /export.pdf, corps `seances` et `lesions`). Sans identité quoi qu'il
+        # arrive : rangs, numéros de lésion (L1…), organes segmentés, dates d'examen et nombres, jamais un nom de lésion
+        # saisi, un dossier ni un en-tête patient ---
+        def _pdf_lesions(self, vol):
+            """(seuil, lésions) : le tableau affiché (dernier /lesions de cette séance), sinon recalculé au seuil 2,5."""
+            last = getattr(state, "les_last", None)
+            return last[1:] if last and last[0] is vol[0] else (2.5, self._lesions(vol, 2.5))
+
+        def _pdf_sections(self, vol, seances, mode, ids, rel):
+            """{sections, total} pour `export_pdf._section` : une section par séance demandée ("a", "b", "d:AAAA-MM-JJ"),
+            au plus PDF_SESSIONS_MAX calculées. Lésions choisies par leur pic [z, y, x] (champ `peak` de /lesions)."""
+            suv, spacing, ctv, patient = vol[:4]
+            thr, les = self._pdf_lesions(vol)
+            if mode == "toutes":
+                sel = list(enumerate(les, 1))
+            else:  # pic exact, sinon à 1 voxel près (seuil changé) ; introuvable : ligne « non retrouvée », pas une erreur
+                sel = []
+                for p in ids if mode != "aucune" else []:
+                    near = [k for k, l in enumerate(les, 1) if l["peak"] == p] or \
+                           [k for k, l in enumerate(les, 1) if max(abs(a - b) for a, b in zip(l["peak"], p)) <= 1]
+                    sel.append((near[0], les[near[0] - 1]) if near else (None, None))
+            cut = sel[:PDF_LESIONS_MAX]
+            png = lambda s, c, p, v: thumb_png(thumb_crop(s, c, spacing, p, v), "axial", max(v, 1.0))
+            flags = lambda l: ([f"physio ({l['physio']})"] if l.get("physio") else []) + (["excrétion possible"] if l.get("excretion") else [])
+            row = lambda k, l: {"n": k, "loc": l.get("organe"), "suv_max": l["suv_max"], "sul_peak": l.get("sul_peak"), "vol_ml": l["mtv_ml"],
+                                "pertinence": l.get("pertinence"), "classe": l.get("pertinence_classe"), "flags": flags(l)}
+            gone = {"n": "—", "absente": True}
+            m, dates, st, lock, key = None, {}, {}, None, None
+            try:
+                key = store.patient_key(patient)
+                m, dates = self._avis_dates(vol, key) if key else (None, {})
+                if m:
+                    st = {x["date"]: f"{x['libelle']} ({x['statut']})" for x in methods.avis(m, dates).get("details", []) if "date" in x}
+            except store.Locked:
+                lock = "Carte de suivi non lue : données verrouillées (onglet Données)."
+            statut = lambda d: f" · statut : {st[d]}" if d in st else ""
+            out = []
+            for sid in seances[:PDF_SESSIONS_MAX]:
+                if sid == "a":
+                    d = patient.get("Date de l'examen") or "—"
+                    out.append({"titre": f"Séance A (affichée) · {d}", "total": len(sel), "thumbs": "coupe axiale au pic, fenêtre SUV 0 → SUVmax",
+                                "resume": f"SUVmax {_f2(float(suv.max()))} · {len(les)} point(s) de fixation ≥ {_f2(thr)} SUV{statut(d)}",
+                                "rows": None if mode == "aucune" else [gone if k is None else {**row(k, l), "png": png(suv, ctv, l["peak"], l["suv_max"])}
+                                                                       for k, l in cut]})
+                elif sid == "b":
+                    cb = state.cmp
+                    if not cb:
+                        out.append({"titre": "Séance B", "resume": "Séance B non chargée : section vide.", "rows": None})
+                        continue
+                    d = (cb.get("patient") or {}).get("Date de l'examen") or "—"
+                    rows = None
+                    if mode != "aucune":  # lésions de A relues dans B (max à ≤ 12 mm du même point, `_add_b`)
+                        rows = []
+                        for k, l in cut:
+                            if k is None:
+                                rows.append(gone)
+                                continue
+                            sb = _add_b([{"peak": l["peak"], "suv_max": l["suv_max"]}], cb["suv"], spacing, rel=rel, native=cb.get("native"))[0]["suv_b"]
+                            rows.append({"n": k, "loc": l.get("organe"), "suv_max": sb, "delta": (sb - l["suv_max"]) / l["suv_max"] * 100 if l["suv_max"] >= 0.5 else None,
+                                         "png": png(cb["suv"], cb["ctv"], [p + r for p, r in zip(l["peak"], rel)], sb)})
+                    out.append({"titre": f"Séance B (comparaison) · {d}", "rows": rows, "total": len(sel), "thumbs": "coupe axiale de B au point de A",
+                                "resume": f"SUVmax {_f2(float(cb['suv'].max()))}{statut(d)} ; lésions de A relues dans B : SUVmax à ≤ 12 mm du "
+                                          "même point (recalage par translation), SULpeak et volume non mesurés"})
+                else:
+                    d = "/".join(reversed(sid[2:].split("-")))  # AAAA-MM-JJ -> JJ/MM/AAAA (clés de la carte)
+                    if lock or d not in dates:
+                        out.append({"titre": f"Date {d}", "resume": lock or "Date absente de la carte de suivi de ce patient : section vide.", "rows": None})
+                        continue
+                    vals, g = dates[d].get("values") or {}, self._thumb_grid(vol, key) or {"crops": {}, "vmax": 1.0}
+                    les_m = [l for l in m["lesions"] if vals.get(l["id"])]
+                    rows = None if mode == "aucune" else [
+                        {"n": l["id"], "loc": l.get("organe"), "suv_max": vals[l["id"]].get("suv_max"), "sul_peak": vals[l["id"]].get("sul_peak"),
+                         "vol_ml": vals[l["id"]].get("vol_ml"), "flags": vals[l["id"]].get("flags") or [],
+                         "png": thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"]) if (d, l["id"]) in g["crops"] else None} for l in les_m]
+                    out.append({"titre": f"Date {d} · carte de suivi" + (" (référence)" if d == m["ref_date"] else "") + (" *" if dates[d].get("provisoire") else ""),
+                                "resume": f"{len(les_m)} lésion(s) suivie(s) mesurée(s) · SUVmax {_f2(max([vals[l['id']]['suv_max'] for l in les_m], default=None))}"
+                                          f"{statut(d)} ; toutes les lésions de la carte (n° L…), valeurs enregistrées",
+                                "rows": rows, "total": len(les_m), "thumbs": "coupe axiale, fenêtre SUV commune" if any(r["png"] for r in rows or []) else None,
+                                "thumbs_note": "Vignette non disponible pour cette date (séance non ouverte avec le suivi appliqué depuis le lancement)."})
+            return {"sections": out, "total": len(seances)}
 
         def _ref_post(self, path, req, vol):
             """Carte de référence : définition (/ref/define), modification (/ref/update), ajout d'une date (/ref/record)."""
@@ -1317,16 +1428,16 @@ def make_handler(state):
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 if not 0 < n <= 2_000_000:
-                    return self.send_error(413)
+                    return self._json({"error": "Requête trop volumineuse : retirez des mesures, puis réessayez."}, 413)
                 req = json.loads(self.rfile.read(n))
                 if path != "/export.pdf":
                     return self._json(self._ref_post(path, req, vol))
             except store.Locked:
                 return self._locked()
-            except (KeyError, ValueError, TypeError, AttributeError, IndexError) as e:
-                if path != "/export.pdf":
-                    return self._json({"error": BAD_REQUEST}, 400)
-                return self.send_error(400)
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+                return self._json({"error": BAD_REQUEST}, 400)
+            except Exception:  # pas de trace (ni chemin) dans la console ; la page lit un message plutôt qu'une connexion coupée
+                return self._json({"error": "Opération impossible sur cette séance : réessayez ; si l'erreur persiste, rechargez la séance."}, 500)
             try:
                 st = req["state"]
                 if st["cmap"] not in CMAPS or st["mode"] not in ("pet", "fusion", "ct"):
@@ -1337,12 +1448,21 @@ def make_handler(state):
                 cm = st.get("cmp") if cmpd and st.get("cmp") in ("a", "b", "swipe", "diff") else "a"
                 split, b = float(st.get("split", 0.5)), ((cmpd["suv"], cmpd["ctv"]) if cmpd else None)
                 oa, ob = (tuple(int(c) for c in st.get(k, (0, 0, 0))) for k in ("oa", "ob"))  # décalages manuels affichés
+                opts = pdf_options(req)  # sections par séance demandées (None : page des coupes seule, comme avant)
+                anon = req.get("sans_identite", st.get("sans_identite", True))
+                if not isinstance(anon, bool):
+                    raise ValueError("sans_identite")
                 pdf = build_pdf(lambda view, i, vmax, cmap, mode, alpha, box:
                                 render_study((suv, ctv), b, cm, split, view, i, vmax, cmap, spacing, mode, alpha, box, labels,
                                              None, oa, ob),
-                                suv.shape, st, req.get("patient") or {})
-            except (KeyError, ValueError, TypeError, AttributeError):
-                return self.send_error(400)
+                                suv.shape, {**st, "sans_identite": anon}, req.get("patient") or {},
+                                opts and self._pdf_sections(vol, *opts, tuple(y - x for x, y in zip(oa, ob))))
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+                return self._json({"error": BAD_REQUEST}, 400)
+            except store.Locked:
+                return self._locked()
+            except Exception:  # pas de trace (ni chemin) dans la console : un message pour la page
+                return self._json({"error": "Export PDF impossible à construire : réessayez ; si l'erreur persiste, rechargez la séance."}, 500)
             self._send(pdf, "application/pdf", extra={"Content-Disposition": 'attachment; filename="tep-ct.pdf"'})
 
         # --- Verrou et chiffrement du dossier de données (store.py) : phrase secrète en corps POST, jamais dans l'URL ni

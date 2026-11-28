@@ -15,11 +15,15 @@ import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.View;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.URLUtil;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
@@ -77,6 +81,24 @@ public class MainActivity extends Activity {
             @Override
             public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 pageUrl = url;
+            }
+        });
+        // défense en profondeur : la page a ses propres boîtes (ux2dConfirm / ux2dPrompt), mais sans WebChromeClient un
+        // confirm()/prompt() natif oublié répondrait Annuler sans rien afficher ; ici, une AlertDialog Android (page locale seulement)
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsAlert(WebView v, String url, String msg, JsResult r) {
+                return ask(url, msg, null, r, false);
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String msg, JsResult r) {
+                return ask(url, msg, null, r, true);
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView v, String url, String msg, String def, JsPromptResult r) {
+                return ask(url, msg, def == null ? "" : def, r, true);
             }
         });
         // secours : un lien de téléchargement ordinaire vers le serveur local (les exports de la page passent par saveFile)
@@ -236,6 +258,28 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Fermer", null)
                     .show();
         });
+        return true;
+    }
+
+    /** Boîte native pour alert / confirm / prompt (def non nul : champ de saisie). Non annulable par Retour : chaque boîte
+     *  rend exactement une réponse, par l'un de ses boutons. Page hors du serveur local : refusée (Annuler). */
+    boolean ask(String url, String msg, String def, JsResult r, boolean cancel) {
+        if (!SaveRules.allowedPage(url, PORT)) {
+            r.cancel();
+            return true;
+        }
+        EditText in = def == null ? null : new EditText(this);
+        if (in != null) {
+            in.setText(def);
+            in.setSingleLine(true);
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setMessage(msg).setCancelable(false).setView(in)
+                .setPositiveButton("OK", (d, w) -> {
+                    if (in != null) ((JsPromptResult) r).confirm(in.getText().toString());
+                    else r.confirm();
+                });
+        if (cancel) b.setNegativeButton("Annuler", (d, w) -> r.cancel());
+        b.show();
         return true;
     }
 

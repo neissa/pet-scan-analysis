@@ -601,6 +601,36 @@ def test_index_android_save_bridge():
     assert page.count("await saveBlob(") == 3  # /export.pdf, /followup.pdf, /data/export
 
 
+def test_ref_define_errors_are_json(monkeypatch):
+    """« Définir comme référence » : patient sans identifiant et erreur imprévue (écriture) -> message JSON lisible par la page."""
+    import store
+    suv, sp, ct = demo()
+    state = State()
+    srv = _server(state)
+    try:
+        state.set(suv, sp, None, {"Date de l'examen": "01/01/2026"}, "d")
+        assert "Identifiant" in _post(srv, "/ref/define", {"lesions": [{"vox": [30, 30, 30]}]})["error"]
+        state.set(suv, sp, None, {"Identifiant": "PH-0002", "Naissance": "01/01/1950", "Date de l'examen": "01/01/2026"}, "d")
+        monkeypatch.setattr(store, "save_map", lambda *a: (_ for _ in ()).throw(OSError("disque plein")))
+        r = _post(srv, "/ref/define", {"lesions": [{"vox": [30, 30, 30]}]})
+        assert r["error"] and "disque" not in r["error"]   # pas de détail interne
+        assert _post(srv, "/ref/define", {"lesions": [{"vox": [30, 30, 30]}]}, site="cross-site") == 403
+    finally:
+        srv.shutdown()
+
+
+def test_index_no_native_dialogs():
+    """Garde-fou : la WebView Android (sans WebChromeClient) répond Annuler à confirm() et null à prompt() sans rien
+    afficher ; la page passe par ux2dConfirm / ux2dPrompt (<dialog> modal)."""
+    import re
+    from pathlib import Path
+    page = (Path(__file__).with_name("index.html")).read_text(encoding="utf-8")
+    code = re.sub(r"<!--.*?-->|/\*.*?\*/", "", page, flags=re.S)
+    code = re.sub(r"(?<![:\"'])//[^\n]*", "", code)  # commentaires de ligne (pas les URL http://)
+    assert not re.findall(r"(?<![\w$])(?:confirm|prompt|alert)\s*\(", code)
+    assert "function ux2dConfirm(" in page and "function ux2dPrompt(" in page and "showModal()" in page
+
+
 def _wait(cond, n=200):
     for _ in range(n):
         if cond():
