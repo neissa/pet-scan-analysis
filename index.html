@@ -168,6 +168,19 @@
   .rel-haute { color: var(--s3); } .rel-moyenne { color: var(--warn); } .rel-faible { color: var(--label-3); }
   td.rel ul { margin: 2px 0 0; padding-left: 14px; color: var(--label-2); white-space: normal; min-width: 220px; }
   tr.excl td:not(.ok) { color: var(--label-3); text-decoration: line-through; }   /* point exclu (physiologique ou décoché) */
+  /* --- Parcours guidé du suivi : 1 Référence → 2 Appliquer → 3 Avis ; l'état se lit au texte et à la forme (pas à la couleur seule) --- */
+  .steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 8px 0 12px; padding: 0; }
+  .steps li { position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--label-2); }
+  .steps li:not(:last-child)::after { content: "→" / ""; position: absolute; right: -14px; top: 12px; color: var(--label-3); }
+  .steps b { display: block; color: var(--label); }
+  .steps small { display: block; font-size: 12px; line-height: 1.35; margin-top: 2px; }
+  .steps .sm { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--label-3); font-weight: 700; font-size: 12px; color: var(--label-2); }
+  .steps li[data-s=fait] .sm { border-color: var(--label-2); color: var(--label); }                  /* fait : coche */
+  .steps li[aria-current=step] { border: 2px solid var(--accent-text); padding: 7px; }                  /* en cours : cadre épais + pastille pleine */
+  .steps li[aria-current=step] .sm { background: var(--accent-text); border-color: var(--accent-text); color: var(--surface); }
+  .steps li[data-s=bloq] { border-style: dashed; }                                                       /* bloquée : cadre pointillé + pastille creuse */
+  .steps li[data-s=bloq] .sm { border-style: dashed; }
+  .factions select { width: 100%; margin-top: 4px; }
   #fcurves .curve { margin-top: 10px; } #fcurves svg { display: block; }
   #fcurves .lg { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
   #fthumbgrid > div { overflow-x: auto; } #fthumbgrid table { width: auto; } #fthumbgrid td { padding: 2px; }
@@ -351,14 +364,23 @@
     <section class="pane" role="tabpanel" id="pane-suivi" aria-labelledby="tab-suivi" tabindex="0" hidden>
     <details class="sec" id="followsec" open>
       <summary>Suivi (carte de référence)</summary>
+      <!-- Parcours guidé : état déduit de /refs, /ref, /follow et /avis (renderSteps), aucun état serveur en plus -->
+      <ol class="steps" id="fsteps" aria-label="Étapes du suivi">
+        <li id="fstep1"><span class="sm" aria-hidden="true">1</span><span><b>Référence</b><small></small></span></li>
+        <li id="fstep2"><span class="sm" aria-hidden="true">2</span><span><b>Appliquer</b><small></small></span></li>
+        <li id="fstep3"><span class="sm" aria-hidden="true">3</span><span><b>Avis</b><small></small></span></li>
+      </ol>
       <p id="fbanner" class="hint" role="status"></p>
-      <div class="btns">
+      <!-- actions dans l'ordre des étapes ; seule celle de l'étape en cours est en style primaire -->
+      <div class="factions">
         <select id="frefs" aria-label="Référence à appliquer"></select>
-        <button id="fapply" class="primary" title="Recale cette séance sur la référence et mesure chaque lésion mémorisée à sa position">Appliquer le suivi</button>
-        <button id="fdefine" title="Enregistre les points retenus (✓, au-dessus du volume minimum) du tableau des points de fixation comme carte de référence de ce patient">Définir comme référence</button>
-        <button id="fadd" title="Ajoute à la carte le point du curseur croisé (cliquez d'abord sur la lésion avec l'outil Naviguer)">Ajouter le point courant</button>
-        <button id="frecord" disabled title="Ajoute les mesures de cette séance (nombres seulement) à la carte du patient">Enregistrer cette date</button>
-        <button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button>
+        <div class="btns">
+          <button id="fdefine" title="Enregistre les points retenus (✓, au-dessus du volume minimum) du tableau des points de fixation comme carte de référence de ce patient">Définir comme référence</button>
+          <button id="fapply" title="Recale cette séance sur la référence et mesure chaque lésion mémorisée à sa position">Appliquer le suivi</button>
+          <button id="frecord" disabled title="Ajoute les mesures de cette séance (nombres seulement) à la carte du patient">Enregistrer cette date</button>
+          <button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button>
+          <button id="fadd" title="Ajoute à la carte le point du curseur croisé (cliquez d'abord sur la lésion avec l'outil Naviguer)">Ajouter le point courant</button>
+        </div>
       </div>
       <p id="fmsg" class="hint" role="status"></p>
       <table id="ftbl"></table>
@@ -937,6 +959,7 @@ async function loadPatient() {
     dt.textContent = k; dd.textContent = p[k];  // textContent : jamais d'injection HTML depuis le DICOM
     return [dt, dd];
   }));
+  renderSteps();  // la date d'examen dit si cette séance est la référence
 }
 
 // Hauteur commune des images (--vh) : les 3 vues d'une ligne (largeur = hauteur × rapport d'aspect physique) remplissent la largeur.
@@ -1515,6 +1538,7 @@ async function loadRefs() {
   $("frefs").hidden = $("fapply").disabled = !r.refs.length;
   const c = r.refs.find(x => x.key === r.current);
   if (c) $("frefs").value = c.key;
+  frefsN = r.refs.length; flocked = !!r.locked;
   $("fbanner").textContent = r.locked ? "Données verrouillées : déverrouillez-les dans « Données enregistrées » pour voir les références."
     : c ? `Patient reconnu : ${c.n} lésion(s) de référence (${c.ref_date}).`
     : r.refs.length ? "Pas de référence reconnue pour ce patient : choisissez-en une dans la liste (même patient) ou définissez-en une."
@@ -1529,6 +1553,38 @@ async function showMap() {
   renderFollow();
   renderThumbs();
   await renderAnalyse();
+  renderSteps();
+}
+// --- Parcours guidé du suivi : chaque étape est « fait », « en cours » ou « bloquée » (avec sa raison), d'après les données déjà chargées ---
+let frefsN = 0, flocked = false;  // nombre de références et verrou, lus dans /refs
+function renderSteps() {
+  const has = !!fmap, dates = has ? fmap.dates_sorted.length : 0;
+  const examDate = (window.patientInfo || {})["Date de l'examen"];
+  const isRef = has && (fres ? fres.date === fmap.ref_date : !!examDate && examDate === fmap.ref_date);  // cette séance est la référence
+  const recorded = has && fres && !!fmap.dates[fres.date];
+  const st = [
+    flocked ? ["bloq", "données verrouillées (onglet Données)"]
+      : has ? ["fait", `${fmap.lesions.length} lésion(s), réf. ${fmap.ref_date}`]
+      : ["cours", frefsN ? "choisir la référence de ce patient dans la liste" : "aucune référence définie"],
+    !has ? ["bloq", "aucune référence définie"]
+      : isRef ? ["fait", "cette séance est la référence"]
+      : fres ? ["fait", "séance recalée et mesurée"] : ["cours", "recaler cette séance et mesurer les lésions"],
+    !has ? ["bloq", "aucune référence définie"]
+      : fres && !isRef && !recorded ? ["cours", "avis provisoire : enregistrer la date"]
+      : dates >= 2 ? ["fait", "avis disponible"]
+      : isRef ? ["bloq", "une seule date : ouvrir une séance ultérieure"] : ["bloq", "séance non recalée"]];
+  const WORD = { fait: "Fait", cours: "En cours", bloq: "Bloquée" };
+  const cur = st.findIndex(([s]) => s === "cours");
+  st.forEach(([s, why], i) => {
+    const li = $("fstep" + (i + 1));
+    li.dataset.s = s;
+    if (i === cur) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+    li.querySelector(".sm").textContent = s === "fait" ? "✓" : i + 1;
+    li.querySelector("small").textContent = `${WORD[s]} : ${why}`;
+  });
+  // une seule action primaire : celle de l'étape en cours (rapport de suivi quand tout est fait)
+  const next = cur === 0 ? (frefsN ? "fapply" : "fdefine") : cur === 1 ? "fapply" : cur === 2 ? "frecord" : has ? "freport" : null;
+  for (const id of ["fdefine", "fapply", "frecord", "freport"]) $(id).classList.toggle("primary", id === next);
 }
 // Une ligne par lésion, une colonne par date (référence, dates enregistrées, puis cette séance si elle n'est pas enregistrée) ;
 // variation du SUVmax en % par rapport à la référence et à la date précédente (dernière colonne mesurée).
@@ -1900,5 +1956,6 @@ syncTool();
 buildOffsets();
 let tab0 = "image"; try { tab0 = localStorage.getItem("insptab") || tab0; } catch {}
 selectTab(tab0);
+renderSteps();
 start();
 </script>
