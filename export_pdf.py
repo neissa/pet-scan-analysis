@@ -58,6 +58,13 @@ def _draw_items(ax, items, box, size):
                     bbox=dict(facecolor="black", alpha=0.7, pad=1, edgecolor="none"))
 
 
+def _watermark(fig):
+    for fx in (0.22, 0.5, 0.78):  # filigrane sous les images (zorder -1), en diagonale
+        for fy in (0.12, 0.3, 0.5, 0.7, 0.88):
+            fig.text(fx, fy, "NETScan · Recherche uniquement · Pas un dispositif médical", fontsize=9, rotation=25, ha="center", va="center",
+                     color="#808080", alpha=0.18, zorder=-1)
+
+
 def build_pdf(render, shape, state, patient=None):
     """render(view, i, vmax, cmap, mode, alpha, box) -> PNG (octets) du rendu à l'écran ; shape = (nz, ny, nx).
     state : {views: [{view, i, z, x0, y0} x3], vmax, cmap, mode, alpha, measures: [{v, i, text, items}]}.
@@ -67,10 +74,7 @@ def build_pdf(render, shape, state, patient=None):
     fig = Figure(figsize=(W, H))
     fig.text(M / W, 1 - 0.7 / H, "Compte rendu TEP/CT", fontsize=16, fontweight="bold", va="center")
     fig.text(1 - M / W, 1 - 0.7 / H, datetime.now().strftime("Exporté le %d/%m/%Y à %H:%M"), fontsize=8, ha="right", va="center", color="#555")
-    for fx in (0.22, 0.5, 0.78):  # filigrane sous les images (zorder -1), en diagonale
-        for fy in (0.12, 0.3, 0.5, 0.7, 0.88):
-            fig.text(fx, fy, "NETScan · Recherche uniquement · Pas un dispositif médical", fontsize=9, rotation=25, ha="center", va="center",
-                     color="#808080", alpha=0.18, zorder=-1)
+    _watermark(fig)
     y = 1.05  # position courante depuis le haut de la page, en pouces
 
     if patient:
@@ -125,4 +129,226 @@ def build_pdf(render, shape, state, patient=None):
     fig.text(0.5, 0.5 * M / H, "Recherche — ne constitue pas un dispositif médical.", fontsize=7, ha="center", color="#777")
     buf = io.BytesIO()
     fig.savefig(buf, format="pdf")
+    return buf.getvalue()
+
+
+# --- Rapport de suivi : avis de statut, courbes, tableau par date, vignettes. Sans identité : ni nom, ni identifiant, ni
+# naissance, ni chemin, ni pseudonyme ; seules les dates d'examen (JJ/MM/AAAA) et les nombres mesurés y figurent. ---
+COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#d62728", "#8c564b"]
+MARKS = ["o", "s", "^", "D", "P"]
+THUMB_MAX = 6  # vignettes dans le PDF : au plus 6 lésions × 6 dates, sinon renvoi vers l'écran
+_f2 = lambda v: "—" if v is None else f"{v:.2f}".replace(".", ",")
+
+
+class _Pages:
+    """Pages A4 remplies de haut en bas (y en pouces depuis le haut) ; nouvelle page quand la place manque."""
+
+    def __init__(self):
+        self.fig, self.n, self.figs = None, 0, []
+        self.new()
+
+    def new(self):
+        self.n += 1
+        self.fig = f = Figure(figsize=(W, H))
+        self.figs.append(f)
+        _watermark(f)
+        f.text(0.5, 0.5 * M / H, f"Recherche uniquement — aide à la lecture, pas un avis médical ni un dispositif médical · page {self.n}",
+               fontsize=7, ha="center", color="#777")
+        self.y = M
+
+    def need(self, h):
+        if self.y + h > H - M:
+            self.new()
+
+    def text(self, s, size=7.5, width=118, gap=0.0, **kw):
+        for ln in textwrap.wrap(str(s), int(width * 7.5 / size), subsequent_indent="   ") or [""]:
+            self.need(size / 72 * 1.45)
+            self.fig.text(M / W, 1 - self.y / H, ln, fontsize=size, va="top", **kw)
+            self.y += size / 72 * 1.45
+        self.y += gap
+
+    def axes(self, h, w=None, x=M):
+        self.need(h)
+        ax = self.fig.add_axes([x / W, 1 - (self.y + h) / H, (w or W - 2 * M) / W, h / H])
+        self.y += h
+        return ax
+
+
+def _xs(dates):
+    """Abscisses en jours réels (dates JJ/MM/AAAA) ; rang de la date si l'une est illisible."""
+    try:
+        t = [datetime.strptime(d, "%d/%m/%Y") for d in dates]
+        return [(x - t[0]).days for x in t]
+    except ValueError:
+        return list(range(len(dates)))
+
+
+def _xaxis(ax, xs, dates, unit):
+    ax.set_xticks(xs)
+    ax.set_xticklabels(dates, fontsize=6.5, rotation=30 if len(dates) > 4 else 0, ha="right" if len(dates) > 4 else "center")
+    ax.tick_params(axis="y", labelsize=6.5)
+    ax.set_ylabel(unit, fontsize=7)
+    ax.set_ylim(bottom=0)
+    if len(xs) == 1:
+        ax.set_xlim(xs[0] - 1, xs[0] + 1)
+    ax.grid(axis="y", color="#ddd", lw=0.5)
+
+
+def _curves(pg, m, rec, det):
+    """Même logique que le panneau de courbes de la page : cible PERCIST (référence, nadir) puis lésions suivies (SULpeak,
+    repli SULmax) ; dates enregistrées seulement."""
+    byd, rd = {x["date"]: x for x in det}, m["ref_date"]
+    ref = next((x["reference"] for x in det if "reference" in x), None)
+    xs, nan = _xs(rec), float("nan")
+    pg.text("Courbes d'évolution (dates enregistrées)", size=10, fontweight="bold", gap=0.05)
+    pk = [ref[1] if d == rd and ref else byd[d]["cible"][1] if "cible" in byd.get(d, {}) else None for d in rec]
+    if any(v is not None for d, v in zip(rec, pk) if d != rd):
+        pg.y += 0.2  # place du titre de l'axe
+        ax = pg.axes(2.0, w=W - 2 * M - 1.6, x=M + 0.5)
+        ax.plot(xs, [nan if v is None else v for v in pk], "-o", color="#222", lw=2, ms=4, label="Cible PERCIST")
+        if ref:
+            ax.axhline(ref[1], color="#666", ls="--", lw=0.8, label=f"référence {_f2(ref[1])}")
+            if rd in rec:
+                ax.plot([xs[rec.index(rd)]], [ref[1]], "s", color="#222", ms=6)
+        nd = next((x["nadir"] for x in reversed(det) if x.get("nadir")), None)
+        if nd and nd[0] in rec:
+            ax.plot([xs[rec.index(nd[0])]], [nd[1]], "D", color="#d62728", ms=7, label=f"nadir {nd[0]} ({_f2(nd[1])})")
+        _xaxis(ax, xs, rec, "SULpeak / SULmax")
+        ax.set_title("Cible PERCIST (carré : référence, losange : nadir)", fontsize=8)
+        ax.legend(fontsize=6, loc="best")
+        pg.y += 0.55
+    else:
+        pg.text("Cible PERCIST : pas encore de date suivie enregistrée (ou méthode sans cible SUV).", color="#555", gap=0.1)
+    tgt = ref and ref[0]
+    excl = [t for x in det for t in x.get("exclues", [])]
+    ax, any_pt = None, False
+    for i, l in enumerate(m["lesions"]):
+        vs = [((m["dates"][d].get("values") or {}).get(l["id"]) or {}) for d in rec]
+        ys = [v.get("sul_peak", v.get("sul_max")) for v in vs]
+        why = "exclue de la carte" if l.get("status") == "exclu" else next(
+            (t[len(l["name"]) + 2:-1] for t in excl if t.startswith(l["name"] + " (")), None) or (
+            "excrétion possible" if any("excrétion possible" in v.get("flags", []) for v in vs) else None)
+        if all(y is None for y in ys):
+            continue
+        if ax is None:
+            pg.y += 0.2
+            ax = pg.axes(2.3, w=W - 2 * M - 1.6, x=M + 0.5)
+        any_pt = True
+        ax.plot(xs, [nan if y is None else y for y in ys], marker=MARKS[i % 5], ms=4, color="#999" if why else COLORS[i % 6],
+                ls="--" if why else "-", lw=2.5 if l["name"] == tgt else 1.2, label=str(l["name"])[:30] + (f" (exclue : {why})" if why else ""))
+    if any_pt:
+        _xaxis(ax, xs, rec, m.get("unit") or "SUL")
+        ax.set_title("Lésions suivies : SULpeak (repli SULmax) ; pointillé gris = exclue du calcul", fontsize=8)
+        ax.legend(fontsize=5.5, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+        pg.y += 0.55
+    else:
+        pg.text("Lésions suivies : aucune valeur enregistrée.", color="#555", gap=0.1)
+
+
+def _pct(a, b):
+    return (a["suv_max"] - b["suv_max"]) / b["suv_max"] * 100 if a and b and b["suv_max"] >= 0.5 else None
+
+
+def _table(pg, m, dates):
+    """Tableau de suivi : une ligne par lésion, une colonne par date ; SUVmax · SULpeak, Δ % du SUVmax vs référence et vs
+    date précédente mesurée (comme le tableau de la page). Par blocs de 6 dates."""
+    order = list(dates)
+    pg.text(f"Tableau de suivi ({len(order)} date(s) ; SUVmax · SULpeak ; Δ % du SUVmax vs référence et vs date précédente)",
+            size=10, fontweight="bold", gap=0.05)
+    pc = lambda v: "—" if v is None else f"{v:+.0f} %"
+    rows = []
+    for l in m["lesions"]:
+        vs = [(dates[d].get("values") or {}).get(l["id"]) for d in order]
+        cells, prev = [], None
+        for v in vs:
+            cells.append("—" if not v else f"{_f2(v.get('suv_max'))} · pk {_f2(v.get('sul_peak'))}" + (" !" if v.get("flags") else "") +
+                         f"\nréf {pc(_pct(v, vs[0]) if v is not vs[0] else None)} · préc {pc(_pct(v, prev))}")
+            prev = v or prev
+        rows.append((str(l["name"])[:22] + (" (exclue)" if l.get("status") == "exclu" else ""), cells))
+    if not rows:
+        return pg.text("Aucune lésion suivie.", color="#555")
+    for k in range(0, len(order), 6):
+        cols = [d + (" *" if dates[d].get("provisoire") else "") for d in order[k:k + 6]]
+        ax = pg.axes(0.25 + 0.34 * (len(rows) + 1), w=W - 2 * M - 1.2, x=M + 1.2)
+        ax.axis("off")
+        t = ax.table(cellText=[c[k:k + 6] for _, c in rows], rowLabels=[n for n, _ in rows], colLabels=cols, loc="upper center",
+                     cellLoc="center", bbox=[0, 0, 1, 1])
+        t.auto_set_font_size(False)
+        t.set_fontsize(6)
+        pg.y += 0.15
+    pg.text("pk : SULpeak ; ! : drapeau (excrétion possible, contact, fenêtre) ; * : séance affichée, non enregistrée.", size=6.5, color="#555", gap=0.15)
+
+
+def _thumbs(pg, th):
+    """Planche de vignettes : lignes = lésions, colonnes = dates ; th = {dates, rows: [(nom, [PNG ou None])], vmax} ou {note}."""
+    pg.text("Vignettes TEP/CT par lésion", size=10, fontweight="bold", gap=0.05)
+    if not th or th.get("note") or not th.get("rows"):
+        return pg.text((th or {}).get("note") or "Vignettes indisponibles.", color="#555", gap=0.1)
+    pg.text(f"Coupe axiale au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → {_f2(th['vmax'])}, "
+            "repère au centre. « — » : séance non ouverte dans cette session.", size=6.5, color="#555", gap=0.05)
+    nd, c, lab = len(th["dates"]), 0.95, 1.1
+    pg.need(0.2 + c)
+    for j, d in enumerate(th["dates"]):
+        pg.fig.text((M + lab + j * (c + 0.08) + c / 2) / W, 1 - pg.y / H, d, fontsize=6.5, ha="center", va="top")
+    pg.y += 0.17
+    for name, pngs in th["rows"]:
+        pg.need(c + 0.08)
+        pg.fig.text(M / W, 1 - (pg.y + c / 2) / H, str(name)[:18], fontsize=6.5, va="center")
+        for j, png in enumerate(pngs[:nd]):
+            ax = pg.fig.add_axes([(M + lab + j * (c + 0.08)) / W, 1 - (pg.y + c) / H, c / W, c / H])
+            ax.set_xticks([]); ax.set_yticks([])
+            if png:
+                ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
+            else:
+                ax.text(0.5, 0.5, "—", ha="center", va="center", fontsize=9, color="#777", transform=ax.transAxes)
+        pg.y += c + 0.08
+    pg.y += 0.1
+
+
+def followup_figures(m, avis, dates=None, thumbs=None):
+    """Pages (Figures matplotlib) du rapport de suivi. m : carte de lésions (store) ; avis : `methods.avis` ; dates :
+    {date: mesures} dans l'ordre chronologique (séance affichée provisoire comprise), par défaut celles de la carte ;
+    thumbs : planche de `_thumbs`. Seuls les champs listés sont lus : le dossier, l'origine et le pseudonyme de la carte jamais."""
+    from methods import CANCERS, MENTION
+    from store import date_key
+    dates = dates or {d: m["dates"][d] for d in sorted(m["dates"], key=date_key)}
+    rec = [d for d in dates if d in m["dates"] and not dates[d].get("provisoire")]
+    det = [x for x in avis.get("details", []) if not x.get("provisoire")]
+    pg = _Pages()
+    pg.fig.text(M / W, 1 - 0.7 / H, "Rapport de suivi TEP/CT", fontsize=16, fontweight="bold", va="center")
+    pg.fig.text(1 - M / W, 1 - 0.7 / H, datetime.now().strftime("Exporté le %d/%m/%Y à %H:%M"), fontsize=8, ha="right", va="center", color="#555")
+    pg.y = 1.05
+    ch = avis.get("choix") or {}
+    pg.text(f"Méthode d'analyse : {avis.get('methode', '—')} · Type de cancer : {CANCERS.get(ch.get('cancer'), ch.get('cancer') or '—')}", size=9)
+    pg.text(f"Référence : {m['ref_date']} · {len(dates)} date(s) d'examen : {', '.join(dates)} · "
+            f"{sum(l.get('status') == 'valide' for l in m['lesions'])} lésion(s) suivie(s) retenue(s) sur {len(m['lesions'])}", size=8, gap=0.12)
+    pg.text("Avis de statut", size=10, fontweight="bold", gap=0.03)
+    if avis.get("error"):
+        pg.text(avis["error"], color="#b00", gap=0.1)
+    else:
+        pg.text(f"{avis.get('libelle', '—')} ({avis.get('statut', '—')}) à la dernière date", size=9, fontweight="bold", gap=0.04)
+        for x in avis.get("details", []):
+            h = x.get("heterogeneite") or {}
+            n = h.get("comptes") or {}
+            pg.text(f"• {x['date']}{' (séance affichée, non enregistrée)' if x.get('provisoire') else ''} : {x['libelle']} ({x['statut']}). "
+                    f"{x.get('texte', '')}." + (f" Exclues du calcul : {', '.join(x['exclues'])}." if x.get("exclues") else "") +
+                    (f" Lésions : {n.get('baisse', 0)} en baisse, {n.get('stable', 0)} stable(s), {n.get('hausse', 0)} en hausse"
+                     + (" — réponse mixte." if h.get("mixte") else ".") if n else ""), gap=0.03)
+    pg.text(avis.get("mention") or MENTION, size=7, color="#555", fontstyle="italic", gap=0.15)
+    _curves(pg, m, rec, det)
+    _table(pg, m, dates)
+    _thumbs(pg, thumbs)
+    pg.text("Avertissements de comparabilité", size=10, fontweight="bold", gap=0.03)
+    for w in avis.get("avertissements", []) or ["Aucun."]:
+        pg.text(f"• {w}")
+    return pg.figs
+
+
+def build_followup_pdf(m, avis, dates=None, thumbs=None):
+    """Octets du PDF A4 (plusieurs pages) du rapport de suivi, construit en mémoire ; voir `followup_figures`."""
+    from matplotlib.backends.backend_pdf import PdfPages
+    buf = io.BytesIO()
+    with PdfPages(buf, metadata={"Title": "Rapport de suivi TEP/CT", "Author": "", "Creator": "NETScan"}) as pdf:
+        for f in followup_figures(m, avis, dates, thumbs):
+            pdf.savefig(f)
     return buf.getvalue()

@@ -25,7 +25,7 @@ from scipy import ndimage
 import methods
 import store
 from compare import estimate_shift, refine_shift, resample, same_grid, shift_volume
-from export_pdf import build_pdf
+from export_pdf import build_followup_pdf, build_pdf
 from organs import ORGANS, segment_organs
 from patient import read_patient_info, read_sul
 from petscan import (_scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
@@ -906,18 +906,31 @@ def make_handler(state):
             return {"acq": {k: vol[3][k] for k in ("Activité injectée", "Poids", "Incorporation", "Machine") if k in vol[3]},
                     "unit": state.sul["unit"], "liver": {"mean": ref["mean"], "sd": ref["sd"]} if ref else None}
 
-        def _avis(self, vol, key):
-            """Avis de la méthode choisie pour la carte `key` : dates enregistrées, plus cette séance si le suivi y est
+        def _avis_dates(self, vol, key):
+            """(carte `key` ou None, {date: mesures} chronologique) : dates enregistrées, plus cette séance si le suivi y est
             appliqué sans être enregistré (marquée provisoire)."""
             m = store.load_map(key)
             if not m:
-                return {"error": "Référence introuvable"}
+                return None, {}
             dates = dict(m["dates"])
-            f = state.follow
+            f = getattr(state, "follow", None)  # absent tant qu'aucune séance n'est chargée
             if vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f and f["date"] not in dates:
                 labels = state.organs[0] if state.organs else None
                 dates[f["date"]] = {"values": {k: _vals(r) for k, r in f["rows"].items()}, **self._cond(vol, labels), "provisoire": True}
-            return methods.avis(m, {d: dates[d] for d in sorted(dates, key=store.date_key)})
+            return m, {d: dates[d] for d in sorted(dates, key=store.date_key)}
+
+        def _avis(self, vol, key):
+            """Avis de la méthode choisie pour la carte `key` (voir `_avis_dates`)."""
+            m, dates = self._avis_dates(vol, key)
+            return methods.avis(m, dates) if m else {"error": "Référence introuvable"}
+
+        # --- rapport PDF du suivi (POST /followup.pdf) : construit sans identité à partir de la carte et de l'avis ---
+        def _followup_pdf(self, req, vol):
+            """(octets du PDF, None) ou (None, message d'erreur)."""
+            m, dates = self._avis_dates(vol, str(req["key"]))
+            if not m:
+                return None, "Référence introuvable"
+            return build_followup_pdf(m, methods.avis(m, dates), dates), None
 
         def _ref_post(self, path, req, vol):
             """Carte de référence : définition (/ref/define), modification (/ref/update), ajout d'une date (/ref/record)."""
@@ -1009,6 +1022,19 @@ def make_handler(state):
             if not self._allowed(True):
                 return self.send_error(403)
             path = urlparse(self.path).path
+            if path == "/followup.pdf":  # ne demande pas de volume chargé : la carte et l'avis suffisent
+                try:
+                    n = int(self.headers.get("Content-Length", 0))
+                    if not 0 < n <= 10_000:
+                        return self._json({"error": "Requête invalide"}, 400)
+                    pdf, err = self._followup_pdf(json.loads(self.rfile.read(n)), state.vol)
+                except (KeyError, ValueError, TypeError, AttributeError):
+                    return self._json({"error": "Requête invalide"}, 400)
+                except Exception as e:  # pas de trace (ni chemin) dans la console : un message pour la page
+                    return self._json({"error": f"Rapport impossible : {type(e).__name__}"}, 500)
+                if err:
+                    return self._json({"error": err}, 404)
+                return self._send(pdf, "application/pdf", extra={"Content-Disposition": 'attachment; filename="suivi.pdf"'})
             if path not in ("/export.pdf", "/ref/define", "/ref/update", "/ref/record"):
                 return self.send_error(404)
             vol = state.vol

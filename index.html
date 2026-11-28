@@ -313,6 +313,7 @@
         <button id="fdefine" title="Enregistre les points retenus (✓, au-dessus du volume minimum) du tableau des points de fixation comme carte de référence de ce patient">Définir comme référence</button>
         <button id="fadd" title="Ajoute à la carte le point du curseur croisé (cliquez d'abord sur la lésion avec l'outil Naviguer)">Ajouter le point courant</button>
         <button id="frecord" disabled title="Ajoute les mesures de cette séance (nombres seulement) à la carte du patient">Enregistrer cette date</button>
+        <button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button>
       </div>
       <p id="fmsg" class="hint" role="status"></p>
       <table id="ftbl"></table>
@@ -1366,6 +1367,7 @@ async function loadRefs() {
 async function showMap() {
   fmap = fkey ? await fetch("/ref?key=" + fkey).then(x => x.json()) : null;
   if (fmap && fmap.error) fmap = null;
+  $("freport").disabled = !fmap;
   renderFollow();
   await renderAnalyse();
 }
@@ -1616,6 +1618,21 @@ $("fcurves").onclick = e => {
   $("fcurves").querySelector(`[data-lid="${CSS.escape(id)}"]`)?.focus();
 };
 $("fcurves").onchange = e => { if (e.target.id === "fcmet") { fcurveMet = e.target.value; renderCurves(lastAvis); $("fcmet").focus(); } };
+
+// --- Rapport de suivi (PDF) : le serveur le construit sans identité à partir de la carte et de l'avis ---
+$("freport").onclick = async () => {
+  if (!fkey) return;
+  $("freport").disabled = true;
+  try {
+    const r = await fetch("/followup.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: fkey }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "HTTP " + r.status);
+    const a = document.createElement("a"), d = new Date(), p = n => String(n).padStart(2, "0");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = `suivi-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.pdf`;
+    a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { $("fmsg").textContent = "Rapport de suivi impossible : " + e.message; }
+  $("freport").disabled = !fmap;
+};
 
 // --- Données enregistrées : inventaire sans identité (appli et navigateur), aperçu puis suppression confirmée ---
 const lsKeys = () => { const k = []; try { for (let i = 0; i < localStorage.length; i++) k.push(localStorage.key(i)); } catch {} return k; };

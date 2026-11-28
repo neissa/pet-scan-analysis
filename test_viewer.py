@@ -474,3 +474,22 @@ def test_follow_across_grid_spacings_resamples_reference_ct():
     w = resample(v, (2, 2, 2), (1, 1, 1))                                               # origine gardée, linéaire
     assert w.shape == (5, 7, 9) and w[0, 0, 0] == v[0, 0, 0] and w[2, 2, 2] == v[1, 1, 1]
     assert w[1, 0, 0] == (v[0, 0, 0] + v[1, 0, 0]) / 2
+
+
+def test_followup_pdf_route_guard_and_errors():
+    import store
+    from test_export_pdf import _map
+    store.save_map("a" * 64, _map(3))
+    state = State()
+    srv = _server(state)   # aucun volume chargé : la carte suffit
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("POST", "/followup.pdf", body=json.dumps({"key": "a" * 64}),
+                  headers={"Host": f"127.0.0.1:{srv.server_port}", "Content-Type": "application/json"})
+        r = c.getresponse()
+        assert r.status == 200 and r.getheader("Content-Type") == "application/pdf" and r.read().startswith(b"%PDF")
+        assert _post(srv, "/followup.pdf", {"key": "a" * 64}, site="cross-site") == 403
+        assert "error" in _post(srv, "/followup.pdf", {"key": "b" * 64})
+        assert "error" in _post(srv, "/followup.pdf", {})
+    finally:
+        srv.shutdown()
