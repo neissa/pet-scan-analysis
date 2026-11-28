@@ -238,6 +238,12 @@
   .lfilter .seg { flex-wrap: wrap; }
   .lfilter .seg span { min-width: 0; }
   .lfilter .hint { margin-top: 4px; }
+  /* --- Navigation entre lignes (◀ ▶, J / K) : ligne courante = fond + barre d'accent à gauche (forme et couleur) --- */
+  .lnav { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
+  .lnav button { min-width: 32px; padding: 0 8px; }
+  .lnav .lpos { color: var(--label-2); font-variant-numeric: tabular-nums; }
+  tr.navcur td { background: var(--surface-2); } tr.navcur td:first-child { box-shadow: inset 3px 0 0 var(--accent-text); }
+  #fnew .navcur { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-text); padding-left: 8px; border-radius: 4px; }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
   #patientgrid dt { color: var(--label-3); } #patientgrid dd { margin: 0; overflow-wrap: anywhere; }
 
@@ -443,6 +449,8 @@
         <label class="check"><input type="checkbox" id="hidephysio"> <span>Masquer les excrétions et fixations physiologiques</span></label>
         <p class="hint">Pertinence : indice heuristique, non calibré. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
       </fieldset>
+      <!-- navigation entre lignes (navStep) : ◀ ▶ ou K / J -->
+      <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
       <div class="tscroll"><table id="tbl"></table></div>
       <p class="note">Pertinence : indice heuristique 0–100 (réglé à la main, pas une probabilité calibrée ni un avis médical) ; cliquer sur l'indice pour le détail des critères.</p>
     </details>
@@ -451,6 +459,7 @@
       <summary>Ganglions candidats</summary>
       <p class="warn">Candidats, détection approximative : règles CT + TEP (tissu mou de taille ganglionnaire entouré de graisse), sans apprentissage ; à vérifier sur les images.</p>
       <p id="nodemsg" class="hint" role="status"></p>
+      <div class="lnav" data-nav="node"><button type="button" data-d="-1" aria-label="Ganglion candidat précédent" title="Ganglion précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-label="Ganglion candidat suivant" title="Ganglion suivant (J)">▶</button></div>
       <div class="tscroll"><table id="nodetbl"></table></div>
       <p class="note">Petit et grand axe (mm) dans le plan axial (CT de la TEP-CT) ; Conf. : confiance 0–1, heuristique. Fixant : SUVmax ≥ foie ou ≥ 1,5 × le fond autour. « Ajouter au suivi » : lésion ajoutée à la carte, marquée ganglion (RECIST : petit axe) tant que vous ne changez pas le bouton G.</p>
     </details>
@@ -486,6 +495,7 @@
         <label class="row"><span>Méthode</span><select id="fmethod"></select></label>
       </div>
       <div class="tscroll"><table id="ftbl"></table></div>
+      <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
       <div id="fnew"></div>
       <div id="fcurves"></div>
       <details class="subsec" id="fthumbs"><summary>Vignettes</summary>
@@ -552,6 +562,8 @@
 
 <div id="toast" role="status" hidden><div id="toasttxt"></div><div class="bar" hidden><i></i></div></div>
 <div id="tip" hidden></div>
+<p id="navlive" class="vh" role="status" aria-live="polite"></p><!-- annonces de lecture (« lésion 3 sur 27 », A / B), lecteurs d'écran seulement -->
+
 <canvas id="loupe" width="160" height="160" hidden></canvas>
 
 <script>
@@ -930,6 +942,7 @@ function renderLesions() {
       : e.target.closest("td.ok") ? toggleValid(rows[tr.dataset.i]) : gotoLesion(rows[tr.dataset.i]);
     tr.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest("td.rel")) { e.preventDefault(); tr.onclick(e); } };
   }
+  navSync("les", rows);
 }
 
 function gotoLesion(l) {
@@ -981,6 +994,7 @@ function renderNodes() {
     tr.onclick = e => e.target.closest("button[data-add]") ? addLesion(vox) : gotoLesion({ peak: vox });
     tr.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === tr) { e.preventDefault(); gotoLesion({ peak: vox }); } };
   }
+  navSync("node", rows);
 }
 $("nodesec").ontoggle = loadNodes;
 
@@ -1764,6 +1778,7 @@ function renderFollow() {
     }
     return row;
   }));
+  navSync("new", fres ? fres.new : []);
 }
 // Position de la lésion sur la séance affichée : pic mesuré par le suivi, sinon la position de référence (séance de référence)
 function goFollow(l) {
@@ -2128,6 +2143,85 @@ function setLesFilter(f) {
 for (const r of document.querySelectorAll("input[name=relf]")) { r.checked = r.value === lesFilter.rel; r.onchange = () => setLesFilter({ rel: r.value }); }
 $("hidephysio").checked = lesFilter.physio;
 $("hidephysio").onchange = () => setLesFilter({ physio: $("hidephysio").checked });
+
+// ===== Navigation entre lésions (J / K, ◀ ▶) : ordre courant du tableau (trié, filtré), même action que le clic sur la ligne =====
+// seq : ordre figé au début de la navigation ; il n'est pas refait pendant un saut (le tri « Dist. » change à chaque point visité),
+// seulement quand le tableau change pour une autre raison (tri, filtre, seuil, clic sur une ligne).
+const NAV = {
+  les: { box: "tbl", what: "Point de fixation", go: l => gotoLesion(l), tip: l => `SUVmax ${n2(l.suv_max)}${l.organe ? ", " + l.organe : ""}` },
+  node: { box: "nodetbl", what: "Ganglion candidat", go: n => gotoLesion({ peak: n.centre.map(Math.round) }), tip: n => `${n.chaine}, petit axe ${n1(n.petit_axe_mm)} mm` },
+  new: { box: "fnew", what: "Nouvelle fixation", go: n => gotoLesion(n), tip: n => `SUVmax ${n2(n.suv_max)}` },
+};
+for (const n of Object.values(NAV)) Object.assign(n, { seq: [], rows: [], cur: null });
+let navMoving = false, navActive = null;
+const navId = o => o && String(o.peak || o.centre);  // même point d'un rendu à l'autre (les objets sont recréés au rechargement)
+const announce = t => { $("navlive").textContent = ""; setTimeout(() => $("navlive").textContent = t, 30); };  // vidé puis rempli : relu même si identique
+const navEls = n => n.box === "fnew" ? [...$("fnew").children] : [...$(n.box).querySelectorAll("tr.les")];
+function navSync(name, rows) {
+  const n = NAV[name];
+  n.rows = rows;
+  if (!navMoving) n.seq = rows;
+  navMark(name);
+}
+function navMark(name) {
+  const n = NAV[name], id = navId(n.cur), bar = document.querySelector(`.lnav[data-nav="${name}"]`);
+  navEls(n).forEach((el, k) => {
+    const on = !!id && navId(n.rows[el.dataset.i ?? k]) === id;
+    el.classList.toggle("navcur", on);
+    if (on) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
+  });
+  const i = n.seq.findIndex(o => navId(o) === id);
+  if (name === "new") bar.hidden = !n.seq.length;
+  bar.querySelector(".lpos").textContent = n.seq.length ? `${i < 0 ? "–" : i + 1} / ${n.seq.length}` : "aucun";
+  for (const b of bar.querySelectorAll("button")) b.disabled = !n.seq.length;
+}
+// Liste visée par J / K : la dernière utilisée si son onglet est visible, sinon celle de l'onglet affiché
+function navTarget() {
+  const tab = document.querySelector("#inspector [role=tab][aria-selected=true]")?.dataset.tab;
+  const vis = name => !!$(NAV[name].box).offsetParent;  // onglet affiché et section dépliée
+  if (navActive && vis(navActive) && NAV[navActive].seq.length) return navActive;
+  return tab === "suivi" ? "new" : "les";
+}
+function navStep(d, name = navTarget()) {
+  const n = NAV[name];
+  if (name === "new" && !(fmap && fres)) n.seq = [];
+  if (!n.seq.length) return announce(`${n.what} : aucun dans le tableau affiché`);
+  let i = n.seq.findIndex(o => navId(o) === navId(n.cur));
+  i = i < 0 ? (d > 0 ? 0 : n.seq.length - 1) : clamp(i + d, 0, n.seq.length - 1);
+  n.cur = n.seq[i]; navActive = name;
+  navMoving = true;
+  try { n.go(n.cur); } finally { navMoving = false; }
+  navMark(name);
+  const el = navEls(n).find(e => e.classList.contains("navcur"));
+  if (el) el.scrollIntoView({ block: "nearest" });
+  const end = d > 0 ? i === n.seq.length - 1 : i === 0;  // bornes : on s'arrête, pas de retour au début
+  announce(`${n.what} ${i + 1} sur ${n.seq.length}${end ? (d > 0 ? " (dernier)" : " (premier)") : ""} : ${n.tip(n.cur)}`);
+}
+for (const bar of document.querySelectorAll(".lnav")) bar.onclick = e => { const b = e.target.closest("button[data-d]"); if (b) navStep(+b.dataset.d, bar.dataset.nav); };
+// un clic (ou le focus) dans un tableau en fait la liste de J / K ; un clic sur une ligne en fait le point de départ
+for (const [name, n] of Object.entries(NAV)) {
+  $(n.box).addEventListener("focusin", () => { navActive = name; });
+  $(n.box).addEventListener("click", e => {
+    navActive = name;
+    const el = e.target.closest(n.box === "fnew" ? "#fnew > *" : "tr.les");
+    if (!el || e.target.closest("td.fav, td.ok, td.rel, button[data-add]")) return;
+    if (n.box === "fnew" && e.target.textContent !== "Voir") return;
+    n.cur = n.rows[el.dataset.i ?? navEls(n).indexOf(el)];
+    n.seq = n.rows; navMark(name);
+  }, true);  // capture : avant le clic de la ligne, qui refait le tableau
+}
+
+// ===== Raccourcis clavier de lecture : jamais pendant la saisie (champ, liste), ni avec Ctrl / Alt / Cmd (navigateur, lecteur d'écran) =====
+const typing = t => t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT" ||
+  t.tagName === "INPUT" && !/^(checkbox|radio|range|button|submit|reset)$/.test(t.type);
+document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+  if (!shape || document.body.classList.contains("noimg")) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const act = { j: () => navStep(1), k: () => navStep(-1) }[k];
+  if (!act) return;
+  e.preventDefault(); act();
+});
 
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();

@@ -21,3 +21,12 @@ def test_relevance_filter():
     assert 'id="hidephysio"' in PAGE and "non calibré" in PAGE
     assert "lesKeep(l)" in PAGE and 'localStorage.setItem("lesfilter"' in PAGE
     assert "filtre des lésions" in PAGE  # inventaire du panneau « Données enregistrées »
+
+
+def test_lesion_navigation():
+    """J / K et ◀ ▶ pour les trois tableaux (points, ganglions, nouvelles fixations), annonce polie, ligne courante marquée."""
+    for name in ("les", "node", "new"):
+        assert f'data-nav="{name}"' in PAGE and f'navSync("{name}"' in PAGE
+    assert 'id="navlive"' in PAGE and 'aria-live="polite"' in PAGE
+    assert "j: () => navStep(1)" in PAGE and "k: () => navStep(-1)" in PAGE
+    assert "tr.navcur td:first-child" in PAGE and 'setAttribute("aria-current", "true")' in PAGE
