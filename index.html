@@ -247,6 +247,17 @@
   .wrap img.flipb { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; }
   .fliplab { position: absolute; right: 8px; bottom: 8px; z-index: 2; padding: 2px 10px; border-radius: 6px; line-height: 1.4; pointer-events: none;
              font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f5f5f7; background: rgba(28,28,30,.8); }
+  /* --- Aide des raccourcis clavier --- */
+  #keyhelp { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px;
+             background: var(--surface); color: var(--label); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  #keyhelp::backdrop { background: rgba(0,0,0,.5); }
+  #keyhelp h2 { margin: 0 0 8px; font-size: 17px; }
+  #keyhelp h3 { margin: 16px 0 4px; font-size: 13px; color: var(--label-2); }
+  #keyhelp table { margin-top: 0; font-size: 13px; }
+  #keyhelp td { text-align: left; vertical-align: top; } #keyhelp td:first-child { white-space: nowrap; width: 11em; padding-right: 16px; }   /* même colonne de touches dans tous les groupes */
+  kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+        background: var(--surface-2); font: 600 12px/1.6 var(--font); text-align: center; }
+  #keyhelp form { margin-top: 16px; text-align: right; }
   #fnew .navcur { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-text); padding-left: 8px; border-radius: 4px; }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
   #patientgrid dt { color: var(--label-3); } #patientgrid dd { margin: 0; overflow-wrap: anywhere; }
@@ -321,8 +332,17 @@
   <label class="row" id="alphabox" hidden title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
     <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
   <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite)">Autocentrage</button>
-  <button id="reset">Réinitialiser le zoom</button>
+  <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>
+  <button id="keysbtn" type="button" aria-haspopup="dialog" aria-keyshortcuts="?" title="Raccourcis clavier (?)">Raccourcis</button>
 </nav>
+
+<!-- ===== Aide des raccourcis clavier (touche ?) : dialog modal natif (focus piégé, Échap ferme), focus rendu à la fermeture ===== -->
+<dialog id="keyhelp" aria-labelledby="keyhelph">
+  <h2 id="keyhelph">Raccourcis clavier</h2>
+  <div id="keylist"></div>
+  <p class="hint">Inactifs pendant la saisie dans un champ ou une liste, et avec Ctrl, Alt ou Cmd (réservés au navigateur). Avec un lecteur d'écran, passez en mode formulaire (focus) pour les utiliser.</p>
+  <form method="dialog"><button class="primary" autofocus>Fermer</button></form>
+</dialog>
 
 <div class="app" id="app">
   <main>
@@ -372,12 +392,12 @@
         <select id="cmap"><option>jet</option><option>hot</option><option value="gray_r">gris</option></select></label>
       <label class="row"><span>Fenêtre SUV max <b id="vmaxv">10</b></span>
         <input id="vmax" type="range" min="1" max="30" step="0.5" value="10"></label>
-      <!-- ===== Préréglages de fenêtre SUV (syncPresets) : état actif = remplissage + coche ===== -->
+      <!-- ===== Préréglages de fenêtre SUV (syncPresets) : état actif = remplissage + coche ; touches 1 à 4 ===== -->
       <div class="presets" id="vpresets" role="group" aria-label="Préréglages de fenêtre SUV">
-        <button type="button" data-vp="corps">Corps entier</button>
-        <button type="button" data-vp="foie">Foie</button>
-        <button type="button" data-vp="cerveau">Cerveau</button>
-        <button type="button" data-vp="lesions">Lésions</button>
+        <button type="button" data-vp="corps" aria-keyshortcuts="1">Corps entier</button>
+        <button type="button" data-vp="foie" aria-keyshortcuts="2">Foie</button>
+        <button type="button" data-vp="cerveau" aria-keyshortcuts="3">Cerveau</button>
+        <button type="button" data-vp="lesions" aria-keyshortcuts="4">Lésions</button>
       </div>
       <p class="hint" id="vphint"></p>
       <div class="cbar"><img id="bar" alt="Échelle de couleur SUV"><div><span id="barmin">SUV 0</span><span id="barmax">10</span></div></div>
@@ -435,7 +455,7 @@
     <p class="note">Recherche uniquement, pas un dispositif médical. Molette sur une image : coupe suivante / précédente (Maj = ×10 ;
       sur le MIP : angle ±10°) ; Ctrl + molette : zoom centré sur la souris. Le curseur vertical à gauche de chaque ligne zoome les trois vues
       autour du point courant. Molette sur un curseur : ajuste sa valeur (Maj = ×10). Une loupe ×4 suit la souris.
-      Un clic sur un point de fixation du tableau y amène les trois coupes.</p>
+      Un clic sur un point de fixation du tableau y amène les trois coupes. Touche ? : liste des raccourcis clavier.</p>
     </section>
 
     <!-- ===== Onglet Lésions : points de fixation, ganglions candidats ===== -->
@@ -464,7 +484,7 @@
         <p class="hint">Pertinence : indice heuristique, non calibré. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
       </fieldset>
       <!-- navigation entre lignes (navStep) : ◀ ▶ ou K / J -->
-      <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
+      <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
       <div class="tscroll"><table id="tbl"></table></div>
       <p class="note">Pertinence : indice heuristique 0–100 (réglé à la main, pas une probabilité calibrée ni un avis médical) ; cliquer sur l'indice pour le détail des critères.</p>
     </details>
@@ -473,7 +493,7 @@
       <summary>Ganglions candidats</summary>
       <p class="warn">Candidats, détection approximative : règles CT + TEP (tissu mou de taille ganglionnaire entouré de graisse), sans apprentissage ; à vérifier sur les images.</p>
       <p id="nodemsg" class="hint" role="status"></p>
-      <div class="lnav" data-nav="node"><button type="button" data-d="-1" aria-label="Ganglion candidat précédent" title="Ganglion précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-label="Ganglion candidat suivant" title="Ganglion suivant (J)">▶</button></div>
+      <div class="lnav" data-nav="node"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Ganglion candidat précédent" title="Ganglion précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Ganglion candidat suivant" title="Ganglion suivant (J)">▶</button></div>
       <div class="tscroll"><table id="nodetbl"></table></div>
       <p class="note">Petit et grand axe (mm) dans le plan axial (CT de la TEP-CT) ; Conf. : confiance 0–1, heuristique. Fixant : SUVmax ≥ foie ou ≥ 1,5 × le fond autour. « Ajouter au suivi » : lésion ajoutée à la carte, marquée ganglion (RECIST : petit axe) tant que vous ne changez pas le bouton G.</p>
     </details>
@@ -509,7 +529,7 @@
         <label class="row"><span>Méthode</span><select id="fmethod"></select></label>
       </div>
       <div class="tscroll"><table id="ftbl"></table></div>
-      <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
+      <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
       <div id="fnew"></div>
       <div id="fcurves"></div>
       <details class="subsec" id="fthumbs"><summary>Vignettes</summary>
@@ -2278,11 +2298,52 @@ for (const ev of ["load", "error"]) document.addEventListener(ev, e => {
 // ===== Raccourcis clavier de lecture : jamais pendant la saisie (champ, liste), ni avec Ctrl / Alt / Cmd (navigateur, lecteur d'écran) =====
 const typing = t => t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT" ||
   t.tagName === "INPUT" && !/^(checkbox|radio|range|button|submit|reset)$/.test(t.type);
+// Liste affichée par l'aide (touche ?) ; « / » et « + » restent du texte, le reste devient des touches
+const KEYS = [
+  ["Image", [["↑ / ↓", "Coupe suivante / précédente de la vue survolée ou cliquée (Maj : ×10 ; MIP : ±10°)"], ["Page↑ / Page↓", "10 coupes plus loin / plus près"],
+             ["+ / −", "Zoom avant / arrière des trois coupes"], ["0", "Réinitialiser le zoom"],
+             ["N", "Outil Naviguer"], ["R", "Outil Règle"], ["M", "Outil Mesure auto"], ["Échap", "Annuler la règle en cours"]]],
+  ["Fenêtre SUV", [["1 / 2 / 3 / 4", "Préréglage corps entier, foie, cerveau, lésions"], ["< / >", "SUV max − / + 0,5"]]],
+  ["Lésions", [["J / K", "Point suivant / précédent dans l'ordre du tableau (aussi ganglions et nouvelles fixations : dernier tableau utilisé)"],
+               ["Entrée", "Sur une ligne du tableau : y amener les trois coupes"]]],
+  ["Comparaison", [["B", "Alterner A / B sur la ligne du bas (contrôle du recalage)"]]],
+  ["Souris", [["Molette", "Coupe suivante / précédente (Maj : ×10)"], ["Ctrl + Molette", "Zoom sous la souris"]]],
+  ["Aide", [["?", "Afficher cette aide"], ["Échap", "Fermer l'aide"]]],
+];
+$("keylist").innerHTML = KEYS.map(([g, ks]) => `<h3>${g}</h3><table>` + ks.map(([k, d]) => `<tr><td>${k.split(" ").map(t => t === "/" || t === "+" ? ` ${t} ` :
+  `<kbd>${esc(t)}</kbd>`).join("")}</td><td>${esc(d)}</td></tr>`).join("") + "</table>").join("");
+let keyFrom = null;  // élément qui avait le focus : il le retrouve à la fermeture
+function openHelp() { if ($("keyhelp").open) return; keyFrom = document.activeElement; $("keyhelp").showModal(); $("keyhelp").scrollTop = 0; }  // le focus va sur « Fermer », la liste reste lue depuis le haut
+$("keyhelp").addEventListener("close", () => { if (keyFrom && keyFrom.isConnected) keyFrom.focus(); keyFrom = null; });
+$("keysbtn").onclick = openHelp;
+// vue visée par les flèches : celle sous la souris, sinon la dernière cliquée, sinon l'axiale
+let kbView = "axial";
+document.addEventListener("pointerdown", e => { const im = e.target.closest?.(".wrap img"); if (im) kbView = im.id.slice(4).split("-")[0]; });
+function stepSlice(d) {  // comme la molette : MIP = angle de A par pas de 10°
+  const v = lastMove?.v || kbView, s = sliders[v];
+  if (!s || s.disabled) return;
+  s.value = v === "mip" ? ((+s.value + d * 10) % 360 + 360) % 360 : clamp(+s.value + d, 0, +s.max);
+  s.dispatchEvent(new Event("input"));
+}
+const setTool = t => { $("toolsel").value = t; $("toolsel").onchange(); announce("Outil " + $("toolsel").selectedOptions[0].textContent); };
+const stepVmax = d => { $("vmax").value = clamp(+$("vmax").value + d, 1, 30); refresh(); };
 document.addEventListener("keydown", e => {
-  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || $("keyhelp").open) return;
+  if (e.key === "?") { e.preventDefault(); return openHelp(); }
   if (!shape || document.body.classList.contains("noimg")) return;
-  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const act = { j: () => navStep(1), k: () => navStep(-1), b: () => flipToggle() }[k];
+  const t = e.target, k = e.key.length === 1 ? e.key.toLowerCase() : e.key, x10 = e.shiftKey ? 10 : 1;
+  // flèches et pages : partout sauf sur les contrôles qui s'en servent (curseurs, boutons radio, onglets, poignée A | B, lignes de tableau)
+  const free = !t.matches?.("input[type=range], input[type=radio], [role=tab], [role=slider], tr, .pane");  // .pane : son contenu défile
+  const nav = free && { ArrowUp: () => stepSlice(x10), ArrowDown: () => stepSlice(-x10), PageUp: () => stepSlice(10), PageDown: () => stepSlice(-10) }[e.key];
+  // chiffres par position (e.code) : mêmes touches en AZERTY (sans Maj) et en QWERTY
+  const dig = { Digit0: "0", Numpad0: "0", Digit1: "corps", Numpad1: "corps", Digit2: "foie", Numpad2: "foie",
+                Digit3: "cerveau", Numpad3: "cerveau", Digit4: "lesions", Numpad4: "lesions" }[e.code];
+  const act = nav || {
+    j: () => navStep(1), k: () => navStep(-1), b: () => flipToggle(),
+    n: () => setTool("nav"), r: () => setTool("ruler"), m: () => setTool("auto"),
+    "+": () => setZoom(clamp(zoom.axial.z * 1.25, 1, 16)), "=": () => setZoom(clamp(zoom.axial.z * 1.25, 1, 16)),
+    "-": () => setZoom(clamp(zoom.axial.z * 0.8, 1, 16)), "<": () => stepVmax(-0.5), ">": () => stepVmax(0.5),
+  }[k] || (dig === "0" ? () => $("reset").click() : dig ? () => setPreset(dig) : null);
   if (!act) return;
   e.preventDefault(); act();
 });

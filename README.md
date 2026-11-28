@@ -36,10 +36,11 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 
 ### Visualisation
 - **Trois coupes** : axial, coronal, sagittal synchronisés, avec fenêtre SUV réglable et fusion TEP + CT.
-- **Préréglages de fenêtre SUV** : « Corps entier », « Foie », « Cerveau », « Lésions » (SUV max 5, 3, 10 et 8) en plus du curseur ; dès que la référence foie PERCIST est connue, corps, foie et lésions deviennent 2,5 ×, 1,5 × et 4 × le SUV moyen du foie (arrondis à 0,5). Le préréglage actif est rempli et coché.
+- **Préréglages de fenêtre SUV** : « Corps entier », « Foie », « Cerveau », « Lésions » (SUV max 5, 3, 10 et 8 ; touches 1 à 4) en plus du curseur ; dès que la référence foie PERCIST est connue, corps, foie et lésions deviennent 2,5 ×, 1,5 × et 4 × le SUV moyen du foie (arrondis à 0,5). Le préréglage actif est rempli et coché.
 - **Opacité du TEP** : curseur de 0 à 100 %. En mesure, réglé automatiquement (TEP ≥ 70 %, CT ≤ 20 %), modifiable ensuite.
 - **MIP rotatif** : projection d'intensité maximale, curseur d'angle et lecture ; trois MIP alignés sur une ligne en comparaison.
 - **Zoom et navigation** : molette = coupe, Ctrl + molette = zoom sous la souris, curseur de zoom, boutons −/+ à répétition, réinitialisation.
+- **Raccourcis clavier** (touche `?` ou bouton « Raccourcis » : aide en boîte de dialogue modale, Échap ferme et rend le focus) : ↑ / ↓ coupe suivante / précédente de la vue survolée ou cliquée (Maj ×10), Page↑ / Page↓ 10 coupes, + / − / 0 zoom, N / R / M outil (Naviguer, Règle, Mesure auto), 1 à 4 préréglages SUV, < / > SUV max ∓ 0,5, J / K lésion suivante / précédente, B alterner A / B. Inactifs pendant la saisie (champ, liste) et avec Ctrl / Alt / Cmd ; les flèches restent aux curseurs, onglets, boutons radio et lignes de tableau qui s'en servent ; chiffres lus par position (mêmes touches en AZERTY et QWERTY).
 - **Autocentrage** : recentre l'image sur le point courant à chaque changement.
 - **Thème** : clair, sombre ou identique au système (menu Réglages, roue crantée).
 - **Barre du haut** : « Charger » (séance A) est l'action principale ; séance B, « Comparer » et « Exporter PDF » (case « Sans identité ») restent secondaires ; la roue crantée ouvre le menu Réglages (thème, panneau latéral affiché ou non, accès aux données enregistrées).

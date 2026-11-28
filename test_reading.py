@@ -39,3 +39,14 @@ def test_ab_flip():
     assert 'r === "b" || r === "f" ? "b"' in PAGE  # le calque B passe par le rendu existant (/img, cmp=b), pas de nouvelle route
     assert "prefers-reduced-motion: reduce" in PAGE and "!reduceMotion.matches" in PAGE
     assert 'class="fliplab"' in PAGE  # libellé A / B en coin
+
+
+def test_keyboard_shortcuts_and_help():
+    """Touche ? : dialog modal listant les raccourcis ; touches de lecture câblées ; jamais pendant la saisie ni avec Ctrl / Alt / Cmd."""
+    assert '<dialog id="keyhelp"' in PAGE and "showModal()" in PAGE and 'addEventListener("close"' in PAGE
+    assert 'if (e.key === "?")' in PAGE and 'id="keysbtn"' in PAGE
+    assert "e.ctrlKey || e.metaKey || e.altKey || typing(e.target)" in PAGE
+    for k in ("j:", "k:", "b:", "n:", "r:", "m:", '"+":', '"-":', '"<":', '">":', "ArrowUp:", "PageDown:", "Digit0:", "Digit4:"):
+        assert k in PAGE, k
+    for label in ("↑ / ↓", "Page↑ / Page↓", "+ / −", "1 / 2 / 3 / 4", "< / >", "J / K", '["B",', '["?",'):
+        assert label in PAGE, label  # chaque raccourci figure dans l'aide
