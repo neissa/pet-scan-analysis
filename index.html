@@ -375,7 +375,7 @@
     </div>
     <label class="row" id="alphabox" hidden title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
       <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-    <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite)">Autocentrage</button>
+    <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite) ; avec une lésion choisie dans le tableau, les trois coupes se centrent et zooment sur elle (≈ 80 mm autour)">Autocentrage</button>
     <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>  </nav>
   <div class="tb-trail tb-sec">
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
@@ -1160,8 +1160,8 @@ function gotoLesion(l) {
   const [z, y, x] = l.peak.map((p, k) => clamp(p + off.A[k], 0, shape[k] - 1));
   sliders.axial.value = z; sliders.coronal.value = y; sliders.sagittal.value = x;
   if (sliders.mip) sliders.mip.value = 0;  // le repère n'a de sens que sur le MIP de face
-  // vues zoomées : on recentre sur le point pour qu'il reste visible
-  for (const [v] of views) if (zoom[v].z > 1) zoom[v] = centered(v, zoom[v].z);
+  // vues zoomées : on recentre sur le point pour qu'il reste visible ; avec l'autocentrage, zoom sur l'entourage de la lésion (ux2)
+  if (!(autoCenter && ux2LesionZoom())) for (const [v] of views) if (zoom[v].z > 1) zoom[v] = centered(v, zoom[v].z);
   refresh();
   renderLesions();  // la colonne Dist. repart de ce point
 }
@@ -1841,10 +1841,22 @@ $("pdf").onclick = async () => {
   $("pdf").disabled = false; $("pdf").textContent = "Exporter";
 };
 $("ux2-pdfbtn").onclick = () => ux2Open("ux2-pdfdlg");
+// ===== ux2 : autocentrage sur la lésion courante (repère posé par gotoLesion) : trois coupes sur elle, fenêtre ≈ 80 mm autour =====
+// Un seul zoom pour les trois coupes (curseur commun) : le plus petit côté physique des trois vues montre 80 mm, borné à [1, 16].
+const UX2_WIN_MM = 80;
+function ux2LesionZoom() {
+  if (!marker || !shape) return false;
+  const p = [marker.z, marker.y, marker.x].map((v, k) => clamp(v + off.A[k], 0, shape[k] - 1));
+  sliders.axial.value = p[0]; sliders.coronal.value = p[1]; sliders.sagittal.value = p[2];
+  const z = clamp(Math.min(...SLICES.map(v => Math.min(...mmSize(v)))) / UX2_WIN_MM, 1, 16);
+  for (const v of SLICES) zoom[v] = centered(v, z);
+  syncZoom(z);
+  return true;
+}
 $("autocenter").onclick = () => {
   autoCenter = !autoCenter;
   $("autocenter").setAttribute("aria-pressed", autoCenter);
-  if (autoCenter) { recenter(); refresh(); }
+  if (autoCenter) { if (!ux2LesionZoom()) recenter(); refresh(); }  // sans lésion courante : recentrage sur le curseur croisé (inchangé)
 };
 $("reset").onclick = () => { for (const [v] of views) zoom[v] = { z: 1, x0: 0, y0: 0 }; syncZoom(1); refresh(); };
 $("clear").onclick = () => { ms.length = 0; pending = null; marker = null; showRes(); drawAll(); };

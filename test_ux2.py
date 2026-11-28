@@ -35,6 +35,14 @@ def test_shortcuts_tab_replaces_help_dialog():
     assert "Molette sur une image" not in img[:img.index("</section>")]
 
 
+def test_autocenter_zooms_on_current_lesion():
+    """Autocentrage : lésion courante (repère) = centrage + fenêtre ≈ 80 mm bornée au zoom max ; sinon recentrage inchangé."""
+    assert "const UX2_WIN_MM = 80;" in PAGE and "/ UX2_WIN_MM, 1, 16)" in PAGE and "mmSize(v)" in PAGE
+    assert "if (!ux2LesionZoom()) recenter();" in PAGE                      # bouton
+    assert "if (!(autoCenter && ux2LesionZoom()))" in PAGE                  # option active : à chaque lésion choisie
+    assert '$("reset").onclick = () => { for (const [v] of views) zoom[v] = { z: 1, x0: 0, y0: 0 }' in PAGE
+
+
 def test_resize_grip_merged_into_tab_bar():
     """Poignée de hauteur dans la barre des onglets (hors du tablist), clavier et mémorisation « insph » gardés."""
     bar = PAGE[PAGE.index('<div class="ux2-tabbar">'):PAGE.index('id="panes"')]
