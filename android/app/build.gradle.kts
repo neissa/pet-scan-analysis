@@ -36,7 +36,7 @@ android {
         // version passée par la CI (-PappVersion=0.3.0) ; hors CI : build de développement
         val v = (findProperty("appVersion") as String?) ?: "0.0.0-dev"
         versionName = v
-        versionCode = v.split(".", "-").take(3).map { it.toIntOrNull() ?: 0 }.let { (a, b, c) -> a * 10000 + b * 100 + c }.coerceAtLeast(1)
+        versionCode = (v.split(".", "-").map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)).let { it[0] * 10000 + it[1] * 100 + it[2] }.coerceAtLeast(1)
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }  // tablettes + émulateur
     }
     sourceSets["main"].assets.srcDir(copyPage)

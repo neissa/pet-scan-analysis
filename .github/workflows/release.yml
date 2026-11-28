@@ -69,7 +69,9 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: APK de debug
         working-directory: android
-        run: ./gradlew --no-daemon -PappVersion="${GITHUB_REF_NAME#v}" assembleDebug
+        run: |
+          ver="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF" == refs/tags/* ]] || ver="0.0.0-ci"
+          ./gradlew --no-daemon -PappVersion="$ver" assembleDebug
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk PetScan-android-debug.apk
       - uses: actions/upload-artifact@v4
         with: { name: PetScan-android, path: PetScan-android-debug.apk }
