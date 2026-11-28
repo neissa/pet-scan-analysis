@@ -24,7 +24,7 @@ from scipy import ndimage
 
 import methods
 import store
-from compare import estimate_shift, refine_shift, resample, same_grid, shift_volume
+from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
 from export_pdf import build_pdf
 from organs import ORGANS, segment_organs
 from patient import read_patient_info, read_sul
@@ -322,14 +322,24 @@ def local_shift(ct_ref, ctv, shift, vox, spacing):
     return tuple(a + b for a, b in zip(d, e)) if sc >= 0.5 else d
 
 
+def rigid_shift(rigid, shift, vox):
+    """Décalage entier au point vox (repère de référence) : celui de la transformation rigide (M, off) de `refine_rigid`
+    appliquée à ce point (p -> M p + off) si elle est retenue, sinon le décalage global `shift`."""
+    if rigid is None:
+        return tuple(int(s) for s in shift)
+    v = np.asarray(vox, float)
+    return tuple(int(round(d)) for d in rigid[0] @ v + rigid[1] - v)
+
+
 def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
-          ref_spacing=None, liver=None):
+          ref_spacing=None, liver=None, rigid=None):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
     par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
     cache : {id: décalage raffiné}, réutilisé d'un appel à l'autre. ref_spacing : espacement de la grille de la référence s'il
     diffère (positions converties en mm sur l'espacement de cette séance, ct_ref déjà `resample`-é ; SUV mesurées sur la
     grille native, jamais interpolées). liver : SUL moyen de la référence foie (indice de pertinence des nouvelles).
+    rigid : (M, off) de `refine_rigid` si retenue, appliquée aux positions mémorisées (`rigid_shift`) : TEP jamais rééchantillonné.
     Retourne ({id: mesure ou None hors champ}, [nouvelles, par pertinence décroissante], nombre de nouvelles détectées) ;
     seules les NEW_SCAN plus intenses (SUVmax) sont mesurées et triées."""
     ure = ureter_paths(labels, spacing) if labels is not None else []
@@ -339,7 +349,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     for les in m["lesions"]:
         vox = [v * s for v, s in zip(les["vox"], k)]
         if les["id"] not in cache:
-            cache[les["id"]] = local_shift(ct_ref, ctv, shift, vox, spacing)
+            cache[les["id"]] = local_shift(ct_ref, ctv, rigid_shift(rigid, shift, vox), vox, spacing)
         r = _with_ct(measure_at(suv, spacing, [v + d for v, d in zip(vox, cache[les["id"]])], factor, labels, ure), ctv, spacing)
         if r:
             r["shift"] = [int(v) for v in cache[les["id"]]]
@@ -859,7 +869,7 @@ def make_handler(state):
             sp_ref = tuple(m.get("spacing") or spacing)
             regrid = not same_grid(sp_ref, spacing)
             if not (f and f["key"] == key and f["vol"] is suv):  # recalage global une seule fois par séance et par référence
-                ct_ref = None
+                ct_ref = rig = rinfo = None
                 if date == m["ref_date"]:
                     shift, score, method = (0, 0, 0), None, "séance de référence"
                 else:
@@ -869,22 +879,26 @@ def make_handler(state):
                     if ct_ref is not None:
                         shift, score = estimate_shift(ct_ref, ctv)
                         method = "squelette (CT)"
+                        rig, rinfo = refine_rigid(ct_ref, ctv, shift, spacing)  # retenue seulement si nettement meilleure
+                        rig = rig if rinfo["use"] else None
                     else:  # dossier de référence absent ou sans CT : coordonnées DICOM seules
                         o_ref, o_cur = m.get("origin") or (0, 0, 0), state.origin or (0, 0, 0)
                         shift, score = tuple(round((a - b) / s) for a, b, s in zip(o_ref, o_cur, spacing)), None
                         method = "coordonnées DICOM (CT de référence indisponible)"
                 f = state.follow = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
-                                    "ct_ref": ct_ref, "cache": {}}
+                                    "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
             rows, new, total = track(m, suv, spacing, state.sul["factor"], labels, f["shift"], f["ct_ref"], ctv, thr, vmin, f["cache"],
-                                     sp_ref if regrid else None, self._liver_mean(vol, labels))
+                                     sp_ref if regrid else None, self._liver_mean(vol, labels), f["rigid"])
             f["rows"], f["date"] = rows, date
-            mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
+            mm, ri = (lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)), f["rigid_info"]
             warn = (f"Grille différente de la référence ({mm(sp_ref)} → {mm(spacing)} mm) : CT de référence rééchantillonné "
                     "(linéaire) pour le recalage et positions converties en mm ; SUV mesurées sur la grille native de cette séance "
                     "(non interpolées), mais SUVmax et volume dépendent de la taille du voxel (volume partiel)") if regrid else None
             return {"warning": warn, "date": date, "ref_date": m["ref_date"], "shift_mm": [round(s * v, 1) for s, v in zip(f["shift"], spacing)],
                     "score": f["score"], "method": f["method"], "unit": state.sul["unit"], "new": new[:NEW_MAX], "new_total": total,
-                    "rows": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"]} for k, r in rows.items()}}
+                    "rows": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"]} for k, r in rows.items()},
+                    "rigid": ri and {"before": round(ri["before"], 3), "after": round(ri["after"], 3), "applied": f["rigid"] is not None,
+                                     "angles": [round(a, 1) for a in ri["angles"]], "shift_mm": [round(v, 1) for v in ri["shift_mm"]]}}
 
         def _liver_mean(self, vol, labels):
             """SUL moyen de la référence foie (indice de pertinence) ; None sans organes ou sans foie exploitable."""
@@ -993,7 +1007,8 @@ def make_handler(state):
                     les["vox"] = r["peak"]
                     m["dates"][date]["values"][lid] = _vals(r)
                 elif followed:  # ramené dans le repère de la référence (décalage raffiné autour du point, puis grille de la référence)
-                    d = local_shift(f["ct_ref"], ctv, f["shift"], [c - s for c, s in zip(cur, f["shift"])], spacing)
+                    p = [c - s for c, s in zip(cur, f["shift"])]
+                    d = local_shift(f["ct_ref"], ctv, rigid_shift(f.get("rigid"), f["shift"], p), p, spacing)
                     les["vox"] = [int(round((c - s) * b / a)) for c, s, a, b in zip(cur, d, m.get("spacing") or spacing, spacing)]
                 else:
                     return {"error": "Appliquez d'abord le suivi à cette séance"}

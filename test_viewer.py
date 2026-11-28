@@ -462,6 +462,7 @@ def test_follow_across_grid_spacings_resamples_reference_ct():
         assert max(abs(p - w) for p, w in zip(r["peak"], want)) <= 1, (r["peak"], want, f)
         assert abs(r["suv_max"] - ref) / ref < 0.05 and f["score"] > 0.5 and f["method"].startswith("squelette"), f
         assert "2,00 × 2,00 × 2,00 → 2,50 × 2,50 × 2,50" in f["warning"]
+        assert f["rigid"]["applied"] is False and f["rigid"]["after"] >= f["rigid"]["before"] - 0.01, f["rigid"]  # translation pure : inchangé
         assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}
         assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": r["peak"]})["ok"]   # ramené sur la grille de la référence
         les = json.loads(_get(srv, f"/ref?key={key}")[1])["lesions"]
@@ -509,3 +510,13 @@ def test_load_compare_resamples_b_on_a_grid(monkeypatch, sp_b):
         assert "B rééchantillonnée de 2,50 × 2,50 × 2,50 à 2,00 × 2,00 × 2,00 mm" in cs["warning"]
         assert cmp["suv"].max() < 9.4                                      # le TEP interpolé lisse le pic...
     assert les[0]["suv_b"] == pytest.approx(9.5)                           # ...mais le tableau lit la grille native
+
+
+def test_rigid_shift_moves_points_not_volume():
+    from compare import rigid_matrix
+    from viewer import rigid_shift
+    assert rigid_shift(None, (1, -2, 3), (10, 10, 10)) == (1, -2, 3)          # pas de rotation retenue : décalage global
+    rig = rigid_matrix((90, 0, 0), (0, 0, 0), (1, 1, 1), (0, 0, 0))            # 90° autour de z : (y, x) = (10, 0) -> (0, 10)
+    assert rigid_shift(rig, (0, 0, 0), (5, 10, 0)) == (0, -10, 10)
+    rig = rigid_matrix((0, 0, 0), (2.0, 0, 0), (2, 1, 1), (0, 0, 0))           # translation en mm -> voxels
+    assert rigid_shift(rig, (0, 0, 0), (3, 3, 3)) == (1, 0, 0)

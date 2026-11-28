@@ -1,10 +1,11 @@
 """Recalage de deux séances d'un même patient (positions sur la table différentes).
-Translation entière estimée par corrélation croisée (FFT) du squelette vu au CT ; pas de rotation ni de déformation.
+Translation entière estimée par corrélation croisée (FFT) du squelette vu au CT, puis en option (`refine_rigid`) petite rotation
+rigide et translation sous-voxel ; pas de déformation.
 Grilles d'espacements différents : `resample` ramène un volume sur l'espacement de l'autre avant le recalage."""
 import warnings
 
 import numpy as np
-from scipy import ndimage
+from scipy import ndimage, optimize
 from scipy.signal import fftconvolve
 
 from organs import _body
@@ -90,3 +91,76 @@ def refine_shift(ct_a, ct_b, da=(0, 0, 0), db=(0, 0, 0), center=None, half=None,
     ncc[energy < 0.05 * energy.max()] = 0  # positions où B est presque vide : pas de verdict
     k = np.unravel_index(int(np.argmax(ncc)), ncc.shape)
     return tuple(int(i - margin) * step for i in k), float(ncc[k])
+
+
+def _soft_bone(ct, step):
+    """Comme `_bone`, mais rampe 150 -> 350 HU au lieu d'un seuil : garde le volume partiel des bords, donc l'information
+    sous-voxel (un masque binaire ne bouge que par voxels entiers). Spline cubique préfiltrée, pour `map_coordinates`."""
+    c = ct[::step, ::step, ::step]
+    f = ndimage.gaussian_filter(_body(c) * np.clip((c.astype(np.float32) - 150) / 200, 0, 1), 1.0)
+    return f, ndimage.spline_filter(f, order=3)
+
+
+def _rot(angles):
+    """Rotation (repère mm, axes z, y, x) composée de rotations de angles = (az, ay, ax) degrés autour des axes z (plan axial),
+    y (plan coronal) et x (plan sagittal)."""
+    cz, cy, cx = np.cos(np.radians(angles))
+    sz, sy, sx = np.sin(np.radians(angles))
+    rz = np.array([[1, 0, 0], [0, cz, -sz], [0, sz, cz]])
+    ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    rx = np.array([[cx, -sx, 0], [sx, cx, 0], [0, 0, 1]])
+    return rz @ ry @ rx
+
+
+def rigid_matrix(angles, t_mm, spacing, center):
+    """(M, off) en voxels tels que le point p de A (indices z, y, x) correspond au point M p + off de B : rotation `angles`
+    (degrés, `_rot`) autour de `center` (voxels de A) suivie de la translation t_mm (mm). Sans rotation : M = I,
+    off = t_mm / spacing (convention de `shift_volume` : b[p + d] ≈ a[p])."""
+    s = np.asarray(spacing, float)
+    m = _rot(angles) * (s[None, :] / s[:, None])  # S⁻¹ R S : la rotation est physique (mm), pas en indices
+    c = np.asarray(center, float)
+    return m, c + np.asarray(t_mm, float) / s - m @ c
+
+
+def refine_rigid(ct_a, ct_b, shift, spacing, max_deg=10.0, max_mm=15.0, levels_mm=(8.0, 4.0), max_points=60000, gain=0.03):
+    """Raffinement du recalage entier `shift` (voxels, `estimate_shift`) par une petite rotation rigide (|angle| <= max_deg
+    autour de chaque axe) et une translation sous-voxel (à ±max_mm du décalage entier), en maximisant la corrélation du
+    squelette (Powell borné, grille grossière puis fine : pas de levels_mm, au plus max_points voxels d'os de A échantillonnés).
+    Les deux CT ont le même espacement `spacing`. Retourne ((M, off), info) : M, off comme `rigid_matrix` ; info = {before,
+    after (corrélations sur la grille fine, décalage entier puis transformation trouvée), angles (degrés), shift_mm (translation
+    au centre de l'os de A), use (gain >= `gain` et solution à l'intérieur des bornes)}."""
+    s = np.asarray(spacing, float)
+    t0 = np.asarray(shift, float) * s
+    levels = []
+    for mm in levels_mm:
+        k = max(1, int(round(mm / s.min())))
+        (fa, _), (fb, cb) = _soft_bone(ct_a, k), _soft_bone(ct_b, k)
+        pts = np.argwhere(fa > 0.05)
+        if len(pts) > max_points:  # sous-échantillonnage régulier des voxels d'os : coût borné
+            pts = pts[:: -(-len(pts) // max_points)]
+        w = fa[tuple(pts.T)]
+        norm = np.sqrt(float((fa ** 2).sum()) * float((fb ** 2).sum())) or 1.0
+        levels.append((k, cb, pts * k, w, norm))
+    _, _, pts_full, w, _ = levels[-1]
+    center = (pts_full * w[:, None]).sum(0) / w.sum() if w.size else (np.array(ct_a.shape) - 1) / 2
+
+    def score(x, lev):
+        k, fb, pts, w, norm = lev
+        m, off = rigid_matrix(x[:3], x[3:], s, center)
+        vals = ndimage.map_coordinates(fb, ((pts @ m.T + off) / k).T, order=3, mode="constant", cval=0.0, prefilter=False)
+        return float(w @ vals) / norm
+
+    x = np.concatenate([np.zeros(3), t0])
+    before = score(x, levels[-1])
+    info = {"before": before, "after": before, "angles": [0.0] * 3, "shift_mm": [float(v) for v in t0], "use": False}
+    if not w.size:  # pas d'os : décalage entier inchangé
+        return rigid_matrix(x[:3], x[3:], s, center), info
+    bounds = [(-max_deg, max_deg)] * 3 + [(v - max_mm, v + max_mm) for v in t0]
+    for lev in levels:
+        x = optimize.minimize(lambda p: -score(p, lev), x, method="Powell", bounds=bounds,
+                              options={"xtol": 0.05, "ftol": 1e-4}).x
+    after = score(x, levels[-1])
+    inside = all(lo + 0.02 * (hi - lo) < v < hi - 0.02 * (hi - lo) for v, (lo, hi) in zip(x, bounds))  # pas collée à une borne
+    info.update(after=after, angles=[float(v) for v in x[:3]], shift_mm=[float(v) for v in x[3:]],
+                use=bool(after - before >= gain and inside))
+    return rigid_matrix(x[:3], x[3:], s, center), info
