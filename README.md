@@ -87,6 +87,10 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 - **Local uniquement** : serveur sur 127.0.0.1, contrôle de l'hôte, pas de journal des requêtes.
 - **Seule exception au « rien sur disque »** : un dossier unique (`~/.netscan`, à côté de `PETSCAN_CONFIG` sur Android) avec les cartes de référence pseudonymisées (empreinte salée de l'identifiant + naissance, jamais le nom, l'identifiant ni la naissance) et les réglages ; dossiers récents désactivés par défaut ; tout est listé et supprimable (aperçu, confirmation) dans le panneau « Données enregistrées », favoris du navigateur compris.
 
+## Publier une version
+
+Les fichiers des releases ne sont plus construits à la main : poser un tag suffit (`git tag v0.3.0 && git push origin v0.3.0`). Le workflow [`release.yml`](.github/workflows/release.yml) construit Windows, Linux et l'APK sur GitHub et crée la release avec les trois fichiers ; les notes viennent de `release-notes/<tag>.md` si ce fichier existe, sinon elles sont générées. « Run workflow » (onglet Actions) construit sans publier, pour tester.
+
 ## Construire soi-même
 
 `build/`, `dist/` et `*.spec` sont ignorés par git.

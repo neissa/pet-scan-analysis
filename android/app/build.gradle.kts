@@ -33,8 +33,10 @@ android {
         applicationId = "fr.petscan"
         minSdk = 26  // Chaquopy : 24 ; 26 pour le dossier de départ du sélecteur (EXTRA_INITIAL_URI)
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // version passée par la CI (-PappVersion=0.3.0) ; hors CI : build de développement
+        val v = (findProperty("appVersion") as String?) ?: "0.0.0-dev"
+        versionName = v
+        versionCode = v.split(".", "-").take(3).map { it.toIntOrNull() ?: 0 }.let { (a, b, c) -> a * 10000 + b * 100 + c }.coerceAtLeast(1)
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }  // tablettes + émulateur
     }
     sourceSets["main"].assets.srcDir(copyPage)
