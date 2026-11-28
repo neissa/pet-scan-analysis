@@ -268,6 +268,16 @@
   kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
         background: var(--surface-2); font: 600 12px/1.6 var(--font); text-align: center; }
   #keyhelp form { margin-top: 16px; text-align: right; }
+  /* ===== ux2 : modales (Séances, Exporter en PDF) et boutons-icônes de la barre du haut ===== */
+  .ux2-dlg { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px;
+             background: var(--surface); color: var(--label); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  .ux2-dlg::backdrop { background: rgba(0,0,0,.5); }
+  .ux2-dlg h2 { margin: 0 0 16px; font-size: 17px; }
+  .ux2-dlg .tb-lead { flex-wrap: wrap; margin: 0 0 12px; }
+  .ux2-dlg .tb-lead > b { flex: 0 0 5.5em; }
+  .ux2-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 16px 0 0; }
+  .ux2-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 4px 6px; }
+  @media (pointer: coarse) { .ux2-icon { min-width: 44px; min-height: 44px; } }
   #fnew .navcur { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-text); padding-left: 8px; border-radius: 4px; }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
   #patientgrid dt { color: var(--label-3); } #patientgrid dd { margin: 0; overflow-wrap: anywhere; }
@@ -340,19 +350,13 @@
 </style>
 
 <header class="toolbar">
-  <div class="tb-lead">
-    <b>Séance A</b>
-    <input id="folder" type="text" placeholder="Cliquer pour choisir le dossier DICOM (TEP + CT)" aria-label="Dossier DICOM de la séance A">
-    <datalist id="recent"></datalist>
-    <button id="open" class="primary">Charger</button>
-  </div>
-  <!-- secondaire : séance B (comparaison) et export -->
-  <div class="tb-lead tb-sec">
-    <b>Séance B</b>
-    <input id="cfolder" type="text" placeholder="Dossier de la séance B (autre date, même patient)" aria-label="Dossier de la séance B">
-    <button id="cload">Comparer</button>
-  </div>
   <div class="tb-trail tb-sec">
+    <!-- ===== ux2 : bouton-icône « Séances » (dossiers A et B, dans la modale #ux2-sessions) ===== -->
+    <button id="ux2-sessbtn" class="ux2-icon" type="button" aria-label="Séances" title="Séances : dossiers A et B" aria-haspopup="dialog" aria-controls="ux2-sessions">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+      </svg>
+    </button>
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
     <button id="pdf">Exporter PDF</button>
     <label class="check" title="Coché : le PDF ne contient pas le cadre patient (nom, identifiant, naissance…)"><input type="checkbox" id="pdfanon" checked> <span>Sans identité</span></label>
@@ -373,6 +377,24 @@
     </div>
   </div>
 </header>
+
+<!-- ===== ux2 : modale « Séances » (dialog natif : focus piégé, Échap ferme, focus rendu) ; champs A et B déplacés tels quels (mêmes ids) ===== -->
+<dialog id="ux2-sessions" class="ux2-dlg" aria-labelledby="ux2-sessh">
+  <h2 id="ux2-sessh">Séances</h2>
+  <div class="tb-lead">
+    <b>Séance A</b>
+    <input id="folder" type="text" placeholder="Cliquer pour choisir le dossier DICOM (TEP + CT)" aria-label="Dossier DICOM de la séance A">
+    <datalist id="recent"></datalist>
+    <button id="open" class="primary">Charger</button>
+  </div>
+  <!-- secondaire : séance B (comparaison) -->
+  <div class="tb-lead tb-sec">
+    <b>Séance B</b>
+    <input id="cfolder" type="text" placeholder="Dossier de la séance B (autre date, même patient)" aria-label="Dossier de la séance B">
+    <button id="cload">Comparer</button>
+  </div>
+  <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
+</dialog>
 
 <nav class="toolbar tools" aria-label="Outils">
   <label class="row" title="Naviguer : un clic positionne les autres coupes. Règle : un clic, le trait suit la souris, un 2e clic le fige (Échap annule). Mesure auto : un clic sur une structure donne sa plus grande dimension et la dimension perpendiculaire."><span>Outil</span>
@@ -498,7 +520,7 @@
 
     <details class="sec" id="cmpsec" open>
       <summary>Comparaison de séances</summary>
-      <p class="hint" id="cmphint">Indiquez le dossier de la séance B en haut de page, puis « Comparer ».</p>
+      <p class="hint" id="cmphint">Ouvrez « Séances » (icône dossier en haut), indiquez le dossier de la séance B, puis « Comparer ».</p>
       <div id="cmpui" hidden>
         <div id="cinfo" class="hint"></div>
         <details id="offsec" class="subsec">
@@ -1280,11 +1302,22 @@ function showEmpty(recent) {
     li.append(b); return li;
   }));
 }
-// sélecteur natif (PC ou Android) comme un clic dans le champ A ; sans sélecteur, on saisit le chemin dans ce champ
-$("eopen").onclick = () => window.PetScanAndroid || browseOk ? $("folder").onclick() : $("folder").focus();
+// ===== ux2 : modales natives (showModal : focus piégé, Échap ferme) ; le focus revient à l'élément qui l'avait à l'ouverture =====
+function ux2Open(id) {
+  const d = $(id);
+  if (d.open) return;
+  const from = document.activeElement;
+  // le toast (progression, erreurs) passe dans la modale pour rester au premier plan, au-dessus du voile
+  d.addEventListener("close", () => { document.body.append($("toast")); if (from && from.isConnected) from.focus(); }, { once: true });
+  d.append($("toast"));
+  d.showModal();
+}
+// Séances : bouton-icône du haut et « Ouvrir un dossier DICOM » de l'écran d'accueil ; refermée par build() après le chargement de A
+$("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions");
 
 async function build(info) {
   document.body.classList.remove("noimg"); $("empty").hidden = true;
+  if ($("ux2-sessions").open) $("ux2-sessions").close();  // ux2 : séance A chargée, la modale « Séances » se referme
   $("glob").textContent = "SUVmax global : " + info.suv_max.toFixed(2);
   shape = info.shape; spacing = info.spacing;
   ms.length = 0; pending = null; lastMove = null; marker = null; showRes(); zeroOffsets();
