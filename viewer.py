@@ -27,6 +27,8 @@ import methods
 import store
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
 from export_pdf import THUMB_MAX, build_followup_pdf, build_pdf
+from method_recist import mark_node
+from nodes import detect_nodes, node_at
 from organs import ORGANS, segment_organs
 from patient import read_patient_info, read_sul
 from petscan import (_scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
@@ -440,6 +442,7 @@ class State:
         self.cmp_status, self.cmp_message = "idle", ""
         self._ctcache = {}  # {uid: CT rééchantillonné} : un changement de série déjà chargée est instantané
         self._orgcache = {} # {uid: (labels, infos)} : idem pour les organes
+        self._nodecache, self._nodelock = {}, threading.Lock()  # {id(labels): (labels, ganglions candidats)}
         self.status, self.message = "idle", ""
         self.progress = self.cmp_progress = None  # avancement 0..1 du chargement en cours (None = inconnu)
         self._lock = threading.Lock()
@@ -452,7 +455,7 @@ class State:
         self._ref = (None, None)  # (clé, référence foie PERCIST) calculée à la demande
         self.organs = self.mips = self.cts = self.cmp = None
         self.cmp_status, self.cmp_message = "idle", ""
-        self._ctcache, self._orgcache = {}, {}
+        self._ctcache, self._orgcache, self._nodecache = {}, {}, {}
         self.vol = (suv, spacing, ctv, patient or {}, folder)
         self.status, self.message = "ready", ""
         threading.Thread(target=self._mips, args=(self.vol,), daemon=True).start()
@@ -483,6 +486,27 @@ class State:
         cache[uid] = res
         if self.vol is vol:  # le volume n'a pas changé pendant le calcul
             self.organs = res
+        try:
+            self.nodes_of(vol, res[0])  # ganglions candidats, gardés avec ces organes (la page n'attend pas)
+        except Exception:
+            pass
+
+    def nodes_of(self, vol, labels, compute=True):
+        """Ganglions candidats (`nodes.detect_nodes`, approximatif) de la séance vol avec les organes `labels`, calculés une
+        fois ; None sans CT, ou s'ils ne sont pas encore calculés et compute=False."""
+        if vol[2] is None:
+            return None
+        hit = self._nodecache.get(id(labels))
+        if hit is None or hit[0] is not labels:
+            if not compute:
+                return None
+            with self._nodelock:  # un seul calcul à la fois (le fil des organes et une requête /nodes)
+                hit = self._nodecache.get(id(labels))
+                if hit is None or hit[0] is not labels:
+                    ref = liver_reference(vol[0], labels, vol[1])
+                    hit = (labels, detect_nodes(vol[2], vol[0], vol[1], labels, ref["mean"] if ref else None))
+                    self._nodecache[id(labels)] = hit
+        return hit[1]
 
     def _mips(self, vol):
         """MIP de face tourné autour de l'axe vertical, tous les 10° (grille xy réduite ×2 : environ 1 s par image)."""
@@ -830,11 +854,13 @@ def make_handler(state):
                     # indice de pertinence : foie, CT au pic, trajet urétéral (< 20 mm, comme `measure_at`), lésion suivie à ≤ 15 mm
                     foie, sp = self._liver_mean(vol, org[0] if org is not None else None), np.array(spacing)
                     ure, sui = ureter_paths(org[0], spacing) if org is not None else [], self._suivi(vol, sp)
+                    nd = state.nodes_of(vol, org[0], compute=False) if org is not None else None  # sans attendre leur calcul
                     for lesion in les:
                         pmm = np.array(lesion["peak"]) * sp
                         relevance.annotate(lesion, {"foie": foie, "hu": _hu_at(ctv, lesion["peak"]),
                                                     "excretion": any(_seg_dist(pmm, a, b) < 20 for a, b in ure),
-                                                    "suivi": next((c for p, c in sui if np.linalg.norm(p - pmm) <= 15), None)})
+                                                    "suivi": next((c for p, c in sui if np.linalg.norm(p - pmm) <= 15), None),
+                                                    **({} if nd is None else {"ganglion": node_at(nd, lesion["peak"], spacing) is not None})})
                     rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
                     return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
                 if u.path == "/percist":  # unité (SUL ou repli SUV) et référence hépatique ; les lésions restent dans /lesions
@@ -881,6 +907,14 @@ def make_handler(state):
                     org = state.organs
                     return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing",
                                        "organes": [dict(id=k, **v) for k, v in (org[1] if org else {}).items()]})
+                if u.path == "/nodes":  # ganglions candidats : détection approximative (règles CT + TEP), à vérifier sur les images
+                    org = state.organs
+                    if ctv is None or org is None:
+                        return self._json({"status": "unavailable" if ctv is None else "computing", "nodes": []})
+                    try:
+                        return self._json({"status": "ready", "nodes": state.nodes_of(vol, org[0])})
+                    except Exception as e:
+                        return self._json({"error": f"Détection des ganglions impossible : {type(e).__name__}"})
                 if u.path == "/organ_at":
                     org = state.organs
                     if not org:
@@ -1079,6 +1113,9 @@ def make_handler(state):
             meas = lambda vox: _with_ct(measure_at(suv, spacing, vox, state.sul["factor"], labels, ure), ctv, spacing)
             organ = lambda p: _organ_at_peak(labels, spacing, p) if labels is not None else None
             text = lambda v: str(v or "")[:200]
+            # drapeau ganglion automatique : ganglion candidat déjà calculé à ≤ 10 mm (le choix manuel prime, `mark_node`)
+            nd = state.nodes_of(vol, labels, compute=False) if labels is not None else None
+            node = lambda les, p: mark_node(les, node_at(nd, p, spacing))
             if path == "/ref/define":
                 key = store.patient_key(patient, create=True)
                 if not key:
@@ -1093,6 +1130,7 @@ def make_handler(state):
                     lid = f"L{len(lesions) + 1}"
                     lesions.append({"id": lid, "name": text(v.get("name")) or lid, "note": "", "status": "valide", "vox": r["peak"],
                                     "mm": to_mm(r["peak"], state.origin, spacing), "organe": organ(r["peak"]), "since": date})
+                    node(lesions[-1], r["peak"])
                     values[lid] = _vals(r)
                 store.save_map(key, {"version": 1, "ref_date": date, "folder": folder, "origin": list(state.origin or (0, 0, 0)),
                                      "spacing": list(spacing), "unit": state.sul["unit"], "lesions": lesions,
@@ -1112,10 +1150,14 @@ def make_handler(state):
                     return {"error": "Appliquez d'abord le suivi à cette séance"}
                 m["dates"][date] = {"shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing), "values": {k: _vals(r) for k, r in f["rows"].items()},
                                  **self._cond(vol, labels)}
+                for l in m["lesions"]:
+                    if f["rows"].get(l["id"]):
+                        node(l, f["rows"][l["id"]]["peak"])
             elif req["op"] == "add":  # point courant de la séance affichée (clic, ou nouvelle fixation validée)
                 cur = [int(v) for v in req["vox"]]
                 lid = f"L{1 + max([int(l['id'][1:]) for l in m['lesions']] or [0])}"
                 les = {"id": lid, "name": text(req.get("name")) or lid, "note": "", "status": "valide", "organe": organ(cur), "since": date}
+                node(les, cur)
                 if date == m["ref_date"]:
                     r = meas(cur)
                     if r is None:
@@ -1141,7 +1183,8 @@ def make_handler(state):
                 elif req["op"] == "status" and req["status"] in ("valide", "exclu"):
                     les["status"] = req["status"]
                 elif req["op"] == "ganglion":  # RECIST : ganglion mesuré au petit axe (aucun organe « ganglion » segmenté)
-                    les["ganglion"] = bool(req["value"])
+                    les["ganglion"], les["ganglion_manuel"] = bool(req["value"]), True  # choix manuel : prime sur la détection
+                    les.pop("ganglion_auto", None)
                 elif req["op"] in ("name", "note"):
                     les[req["op"]] = text(req["value"])
                 else:

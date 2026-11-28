@@ -144,6 +144,7 @@
   td:first-child, th:first-child, td.loc, th.loc { text-align: left; }
   td.ok { text-align: center; } td.ok input { margin: 0; }
   details.subsec { margin-top: 8px; } details.subsec > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; color: var(--label-2); }
+  #nodetbl button { padding: 0 5px; min-width: 0; min-height: 0; font-size: 11px; }   /* ganglions candidats : tient dans la colonne */
   #ftbl td.ok { white-space: nowrap; } #ftbl button { padding: 0 5px; min-width: 0; min-height: 0; }   /* actions d'une lésion suivie */
   #dlist { overflow-wrap: anywhere; }
   #secu input { font: inherit; color: var(--label); min-height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); padding: 3px 10px; }
@@ -307,6 +308,14 @@
         <input id="favonly" type="checkbox"></label>
       <table id="tbl"></table>
       <p class="note">Pertinence : indice heuristique 0–100 (réglé à la main, pas une probabilité calibrée ni un avis médical) ; cliquer sur l'indice pour le détail des critères.</p>
+    </details>
+
+    <details class="sec" id="nodesec">
+      <summary>Ganglions candidats</summary>
+      <p class="warn">Candidats, détection approximative : règles CT + TEP (tissu mou de taille ganglionnaire entouré de graisse), sans apprentissage ; à vérifier sur les images.</p>
+      <p id="nodemsg" class="hint" role="status"></p>
+      <table id="nodetbl"></table>
+      <p class="note">Petit et grand axe (mm) dans le plan axial (CT de la TEP-CT) ; Conf. : confiance 0–1, heuristique. Fixant : SUVmax ≥ foie ou ≥ 1,5 × le fond autour. « Ajouter au suivi » : lésion ajoutée à la carte, marquée ganglion (RECIST : petit axe) tant que vous ne changez pas le bouton G.</p>
     </details>
 
     <details class="sec" id="followsec">
@@ -776,6 +785,47 @@ function gotoLesion(l) {
   renderLesions();  // la colonne Dist. repart de ce point
 }
 
+// Ganglions candidats (/nodes, calculés après les organes) : chargés à l'ouverture de la section ; clic = aller au centre ;
+// « Ajouter au suivi » = ajout de lésion existant (le serveur pose le drapeau ganglion, le bouton G du suivi prime).
+let nodeList = [], nodeSort = { key: "confiance", dir: -1 }, nodeTok = 0;
+const NODE_COLS = [["chaine", "Chaîne"], ["petit_axe_mm", "Petit ax."], ["grand_axe_mm", "Grand ax."], ["suv_max", "SUVmax"], ["fixant", "Fixant"], ["confiance", "Conf."]];
+async function loadNodes() {
+  const my = ++nodeTok;
+  if (!$("nodesec").open) return;
+  for (let k = 0; k < 400 && my === nodeTok; k++) {
+    const r = await fetch("/nodes").then(x => x.json()).catch(() => ({ error: "Ganglions indisponibles" }));
+    if (my !== nodeTok) return;
+    if (r.error || r.status === "unavailable") { nodeList = []; renderNodes(); $("nodemsg").textContent = r.error || "Indisponible : pas de CT."; return; }
+    if (r.status === "ready") {
+      nodeList = r.nodes; renderNodes();
+      $("nodemsg").textContent = `${r.nodes.length} candidat${r.nodes.length > 1 ? "s" : ""}, dont ${r.nodes.filter(n => n.fixant).length} fixant(s) ; ` +
+        `petit axe ≥ 15 mm : ${r.nodes.filter(n => n.petit_axe_mm >= 15).length}, 10–15 mm : ${r.nodes.filter(n => n.petit_axe_mm >= 10 && n.petit_axe_mm < 15).length}.`;
+      return;
+    }
+    $("nodemsg").textContent = "Calcul en cours (après les organes)…";
+    await new Promise(res => setTimeout(res, 1500));
+  }
+}
+function renderNodes() {
+  const { key, dir } = nodeSort;
+  const rows = [...nodeList].sort((a, b) => (typeof a[key] === "string" ? a[key].localeCompare(b[key], "fr") : a[key] - b[key]) * dir);
+  $("nodetbl").innerHTML = !rows.length ? "" : "<tr>" + NODE_COLS.map(([k, t]) => `<th data-k="${k}" tabindex="0" role="button" title="Trier par cette colonne" ` +
+      `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}">${t}${k === key ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "<th></th></tr>" +
+    rows.map((n, i) => `<tr class="les" data-i="${i}" tabindex="0" title="Aller à ce ganglion candidat (${esc(n.volume_ml)} ml, ${esc(n.hu_median)} HU)">` +
+      `<td class="loc">${esc(n.chaine)}</td><td>${n1(n.petit_axe_mm)}</td><td>${n1(n.grand_axe_mm)}</td><td>${n2(n.suv_max)}</td>` +
+      `<td>${n.fixant ? "oui" : "non"}</td><td>${n2(n.confiance)}</td><td><button data-add title="Ajoute ce point à la carte de suivi, marqué ganglion">Ajouter au suivi</button></td></tr>`).join("");
+  for (const th of $("nodetbl").querySelectorAll("th[data-k]")) {
+    th.onclick = () => { const k = th.dataset.k; nodeSort = nodeSort.key === k ? { key: k, dir: -nodeSort.dir } : { key: k, dir: k === "chaine" ? 1 : -1 }; renderNodes(); };
+    th.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); th.onclick(); } };
+  }
+  for (const tr of $("nodetbl").querySelectorAll("tr.les")) {
+    const vox = rows[tr.dataset.i].centre.map(Math.round);
+    tr.onclick = e => e.target.closest("button[data-add]") ? addLesion(vox) : gotoLesion({ peak: vox });
+    tr.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === tr) { e.preventDefault(); gotoLesion({ peak: vox }); } };
+  }
+}
+$("nodesec").ontoggle = loadNodes;
+
 // Position du repère (fractions de l'image entière) sur une vue, ou null s'il est hors de la coupe affichée.
 // Avec any (survol), le point est projeté même hors de la coupe affichée ; le 3e élément dit s'il est dans la coupe.
 function markerPos(v, r, m = marker, any = false) {
@@ -1181,6 +1231,7 @@ let orgToken = 0;
 async function watchOrgans(keep = false) {  // keep : remettre la surcouche si elle était active (changement de CT)
   const my = ++orgToken, box = $("orgs"), was = keep && box.checked;
   box.checked = false; box.disabled = true; $("organs").hidden = true; $("tip").hidden = true;
+  nodeList = []; renderNodes(); loadNodes();  // ganglions de la nouvelle séance (ou du nouveau CT) : calculés après les organes
   for (let k = 0; k < 180 && my === orgToken; k++) {
     const r = await (await fetch("/organs")).json();
     if (r.status === "unavailable") { $("orgbox").hidden = true; return; }
@@ -1429,7 +1480,7 @@ function renderFollow() {
     fmap.lesions.map((l, i) => {
       const vs = cols.map(c => c.vals[l.id]), k = vs.map((v, j) => v ? j : -1).filter(j => j >= 0), last = vs[k[k.length - 1]];
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
-        `<td>${esc(l.name)}<br><small>${esc(l.organe || "")}${l.ganglion ? " · ganglion" : ""}${l.since !== fmap.ref_date ? " · depuis " + esc(l.since) : ""}</small></td>` +
+        `<td>${esc(l.name)}<br><small>${esc(l.organe || "")}${l.ganglion ? (l.ganglion_auto ? " · ganglion (auto, à confirmer)" : " · ganglion") : ""}${l.since !== fmap.ref_date ? " · depuis " + esc(l.since) : ""}</small></td>` +
         vs.map(cell).join("") + dl(k.length > 1 ? pct(last, vs[0]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
         `<td class="ok"><button data-op="name" title="Renommer">✎</button><button data-op="note" title="Note libre">N</button>` +
         `<button data-op="ganglion" aria-pressed="${!!l.ganglion}" title="${l.ganglion ? "Ganglion (RECIST : petit axe) : retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">G</button>` +

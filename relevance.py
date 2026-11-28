@@ -24,6 +24,7 @@ EXCRETION = -30
 HU_TISSU, HU_TISSU_PTS = (-200, 300), 5
 HU_AIR, HU_AIR_PTS = -500, -15          # air : fixation hors tissu (recalage, artefact)
 HU_OS, HU_OS_PTS = 700, -5              # os cortical dense
+GANGLION_PTS = 5                        # fixation sur un ganglion candidat au CT (`nodes.py`, détection approximative)
 SUIVI_VALIDE, SUIVI_PAR_DATE, SUIVI_DATES_MAX, SUIVI_REF = 25, 5, 10, 5
 EXCLU_MAX = 20
 CLASSES = ((65, "haute"), (40, "moyenne"), (0, "faible"))
@@ -53,7 +54,8 @@ def _loc(lesion):
 def score(lesion, ctx=None):
     """lesion : champs de `petscan.analyze` (suv_max, suv_mean, mtv_ml, sul_max, sul_peak, physio) et de `viewer` (organe) ou de
     `petscan.measure_at` (vol_ml, flags, contact). ctx (tout facultatif) : foie = SUL moyen de la référence foie (même unité
-    que sul_max) ; hu = densité CT au pic (clé absente ou None : pas de CT) ; excretion = bool ; suivi = {status
+    que sul_max) ; hu = densité CT au pic (clé absente ou None : pas de CT) ; excretion = bool ; ganglion = bool (ganglion candidat à ≤ 10 mm,
+    `nodes.node_at` ; absent : non évalué) ; suivi = {status
     ("valide"/"exclu"/None), dates (nb de dates mesurées), ref (présente à la référence)}.
     Retourne {score, brut, classe, criteres: [{nom, valeur, points}]} ; brut = somme des points (BASE comprise)."""
     ctx = ctx or {}
@@ -104,6 +106,9 @@ def score(lesion, ctx=None):
     else:
         add("densité CT au pic", f"{hu:.0f} HU", HU_AIR_PTS if hu < HU_AIR else HU_OS_PTS if hu > HU_OS
             else HU_TISSU_PTS if HU_TISSU[0] <= hu <= HU_TISSU[1] else 0)
+
+    if ctx.get("ganglion") is not None:  # clé absente : ganglions candidats pas encore calculés (ou pas de CT)
+        add("ganglion candidat au CT (≤ 10 mm)", "oui" if ctx["ganglion"] else "non", GANGLION_PTS if ctx["ganglion"] else 0)
 
     s = ctx.get("suivi")
     if s:

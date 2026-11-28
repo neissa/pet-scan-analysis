@@ -25,6 +25,14 @@ def _size(v, node):
     return (ct["short_mm"] if node else ct["long_mm"]), ""
 
 
+def mark_node(l, node):
+    """Pose le drapeau ganglion de la lésion suivie l (ganglion_auto) si un ganglion candidat (`nodes.node_at` : centre à
+    ≤ 10 mm, détection approximative) la recouvre ; jamais après un choix manuel (bouton « G », ganglion_manuel), qui prime.
+    Ne retire jamais le drapeau (un candidat manqué à une date ne défait pas les autres)."""
+    if node is not None and not l.get("ganglion_manuel"):
+        l["ganglion"] = l["ganglion_auto"] = True
+
+
 def _organ(l):
     return "Ganglions" if l.get("ganglion") else (l.get("organe") or "organe non déterminé")
 
@@ -80,6 +88,10 @@ def compare(ref, dates, ctx):
                  if th else "Épaisseur de coupe inconnue")
     cib, nonc, excl, nm = select(ref, dates, lim)
     warns += [f"Lésion non mesurable à la référence : {x}" for x in nm]
+    auto = [l["name"] for l in ref["lesions"] if l.get("ganglion_auto") and not l.get("ganglion_manuel")]
+    if auto:
+        warns.append("Ganglion (petit axe) posé automatiquement, ganglion candidat au CT (détection approximative), "
+                     "à confirmer avec le bouton G : " + ", ".join(auto))
     if nonc:
         warns.append("Non-cibles (progression « sans équivoque » à signaler par le lecteur) : " + ", ".join(nonc))
     order = list(dates)
