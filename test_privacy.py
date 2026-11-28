@@ -157,3 +157,63 @@ def test_interrupted_migration_clear_file_still_readable():
     assert store.load_map(k) == MAP
     store.save_map(k, MAP)
     assert store._pfile(k).read_bytes().startswith(b"gAAAAA")
+
+
+IDENT = ("Alice", "TEST", "ID-123456", "1961", "02/03", "C:/Patients/DUPONT", "DUPONT", "Siemens", "secret-note")
+
+
+def test_export_map_pseudonymised_no_identifying_string():
+    k = store.patient_key(PAT, create=True)
+    store.save_map(k, {
+        "version": 1, "ref_date": "01/04/2026", "folder": "C:/Patients/DUPONT Alice ID-123456/TEP 2026", "origin": [1.5, -2, 3],
+        "spacing": [2, 2, 2], "unit": "SUL", "analyse": {"cancer": "general", "methode": "percist"}, "nom": "Alice TEST",
+        "lesions": [{"id": "L1", "name": "Alice TEST", "note": "secret-note 02/03/1961", "status": "valide", "vox": [1, 2, 3],
+                     "mm": [4.0, 5.0, 6.0], "organe": "Foie", "since": "01/04/2026", "Identifiant": "ID-123456"}],
+        "dates": {"01/04/2026": {"values": {"L1": {"suv_max": 7.5, "flags": ["excrétion possible"], "contact": []}},
+                                 "acq": {"Poids": "70 kg", "Machine": "Siemens ID-123456", "Activité injectée": "02/03/1961"},
+                                 "liver": {"mean": 1.2, "sd": 0.2}, "unit": "SUL"}}})
+    out = store.export_map(k)
+    blob = json.dumps(out, ensure_ascii=False)
+    for s in IDENT + (k,):
+        assert s not in blob, s
+    les = out["lesions"][0]
+    assert les == {"id": "L1", "status": "valide", "vox": [1, 2, 3], "mm": [4.0, 5.0, 6.0], "organe": "Foie", "since": "01/04/2026"}
+    assert out["dates"]["01/04/2026"]["values"]["L1"]["suv_max"] == 7.5 and out["dates"]["01/04/2026"]["acq"] == {"Poids": "70 kg"}
+    assert out["origin"] == [1.5, -2, 3] and out["analyse"]["methode"] == "percist" and "dossier" not in out
+    assert store.export_map(k, dossier=True)["dossier"] == "TEP 2026"     # dernier segment seulement, sur demande
+    assert store.export_map("0" * 64) is None
+
+
+def test_export_route_and_pdf_without_identity(monkeypatch):
+    from test_viewer import _server
+    from viewer import State, demo
+    import export_pdf
+    k = _seed()
+    srv = _server(State())
+    try:
+        st, body = Client(srv).get(f"/data/export?key={k}")
+        assert st == 200 and body["ref_date"] == "01/04/2026" and "/dossier/secret" not in json.dumps(body)
+        assert Client(srv).get("/data/export?key=../x")[0] == 400
+    finally:
+        srv.shutdown()
+    texts = []
+
+    class Fig(export_pdf.Figure):   # relève tous les textes posés sur la page
+        def text(self, x, y, s, *a, **kw):
+            texts.append(str(s))
+            return super().text(x, y, s, *a, **kw)
+
+    monkeypatch.setattr(export_pdf, "Figure", Fig)
+    suv, sp, ct = demo()
+    from viewer import render
+    rend = lambda view, i, vmax, cmap, mode, alpha, box: render(suv, view, i, vmax, cmap, sp, ct, mode, alpha, box)
+    state = {"views": [{"view": v, "i": 10, "z": 1, "x0": 0, "y0": 0} for v in ("axial", "coronal", "sagittal")],
+             "vmax": 10, "cmap": "jet", "mode": "fusion", "alpha": 0.6, "measures": []}
+    pat = {"Nom": "Alice TEST", "Identifiant": "ID-123456", "Naissance": "02/03/1961"}
+    for st_extra in ({}, {"sans_identite": True}):                       # par défaut : sans identité
+        texts.clear()
+        assert export_pdf.build_pdf(rend, suv.shape, {**state, **st_extra}, pat).startswith(b"%PDF")
+        assert not any(s in t for t in texts for s in IDENT) and "Patient" not in texts
+    texts.clear()
+    export_pdf.build_pdf(rend, suv.shape, {**state, "sans_identite": False}, pat)
+    assert "Alice TEST" in texts and "Patient" in texts                  # décoché : cadre patient présent

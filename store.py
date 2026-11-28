@@ -168,6 +168,36 @@ def save_map(key, m):
     _write(_pfile(key), m)
 
 
+# Export pseudonymisé : un texte n'est gardé que sous un champ connu et s'il a la forme attendue (date, numéro de lésion,
+# nombre avec unité), ou s'il s'agit d'un libellé produit par l'appli, jamais saisi (statut, organe segmenté, unité, drapeaux).
+_DATE, _NUM = re.compile(r"^\d{2}/\d{2}/\d{4}$"), re.compile(r"^-?\d+(?:[.,]\d+)? (?:kg|MBq|min)$")
+_TXT = {"ref_date": _DATE, "since": _DATE, "id": re.compile(r"^L\d+$"), "Activité injectée": _NUM, "Poids": _NUM, "Incorporation": _NUM}
+_VOCAB = {"status", "organe", "unit", "flags", "contact", "cancer", "methode"}
+_DROP = object()
+
+
+def _pseudo(v, k=None):
+    if isinstance(v, dict):
+        return {kk: x for kk, x in ((kk, _pseudo(x, kk)) for kk, x in v.items()) if x is not _DROP}
+    if isinstance(v, list):
+        return [x for x in (_pseudo(x, k) for x in v) if x is not _DROP]
+    if isinstance(v, str):
+        return v if (k in _TXT and _TXT[k].match(v)) or (k in _VOCAB and len(v) <= 40) else _DROP
+    return v if v is None or isinstance(v, (bool, int, float)) else _DROP
+
+
+def export_map(key, dossier=False):
+    """Carte de suivi pseudonymisée (nombres, dates, positions) : ni nom, identifiant, naissance, texte libre (nom ou note
+    des lésions), machine ni chemin ; dossier=True ajoute le seul dernier segment du dossier de référence."""
+    m = load_map(key)
+    if not m:
+        return None
+    out = {"format": "netscan-suivi-pseudonymise", **_pseudo({k: v for k, v in m.items() if k != "folder"})}
+    if dossier:
+        out["dossier"] = re.split(r"[\\/]", str(m.get("folder") or "").rstrip("\\/"))[-1]
+    return out
+
+
 def date_key(d):
     """« JJ/MM/AAAA » -> tri chronologique."""
     p = str(d).split("/")

@@ -654,6 +654,12 @@ def make_handler(state):
                     if q.get("confirm") != "1":
                         return self._json({"error": "Confirmation requise"}, 400)
                     return self._json({"deleted": store.delete(q["what"], q.get("key"))})
+                if u.path == "/data/export":  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
+                    m = store.export_map(q["key"], q.get("dossier") == "1")
+                    if not m:
+                        return self._json({"error": "Référence introuvable"}, 404)
+                    return self._send(json.dumps(m, ensure_ascii=False, indent=1).encode(), "application/json",
+                                      extra={"Content-Disposition": 'attachment; filename="suivi-pseudonymise.json"'})
                 if u.path == "/settings":
                     store.set_config(recent_on=q["recent_on"] == "1")
                     return self._json(store.config()["recent_on"])

@@ -186,6 +186,7 @@
     <button id="cload">Comparer</button>
   </div>
   <div class="tb-trail">
+    <label class="check" title="Coché : le PDF ne contient pas le cadre patient (nom, identifiant, naissance…)"><input type="checkbox" id="pdfanon" checked> <span>Sans identité</span></label>
     <button id="pdf" class="primary">Exporter PDF</button>
     <button id="gear" aria-label="Réglages" title="Afficher / masquer le panneau de réglages" aria-controls="inspector" aria-expanded="true">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -359,6 +360,14 @@
         </div>
         <div id="sopenbox" class="btns" hidden><button id="slock">Verrouiller maintenant</button><button id="soff">Retirer la protection…</button></div>
         <p id="smsg" class="warn" role="alert"></p>
+      </fieldset>
+      <!-- Export pseudonymisé d'une carte de suivi : nombres, dates, positions (store.export_map) -->
+      <fieldset class="layers" id="xport">
+        <legend>Export pseudonymisé</legend>
+        <p class="hint">Carte de suivi en JSON : nombres, dates et positions seulement ; ni nom, identifiant, naissance, noms ou notes des lésions, machine, ni chemin.</p>
+        <select id="xkey" aria-label="Carte de suivi à exporter"></select>
+        <label class="check"><input type="checkbox" id="xdir"> <span>Inclure le nom du dossier de référence (dernier segment seulement)</span></label>
+        <div class="btns"><button id="xgo">Exporter en JSON</button></div>
       </fieldset>
     </details>
 
@@ -1324,12 +1333,12 @@ $("pdf").onclick = async () => {
   const state = {
     views: SLICES.map(v => ({ view: v, i: cur(v), z: zoom[v].z, x0: zoom[v].x0, y0: zoom[v].y0 })),
     vmax: +$("vmax").value, cmap: $("cmap").value, mode: $("mode").value, alpha: +$("alpha").value, organs: $("orgs").checked, cmp: cmpMode, split, oa: off.A.map(v => -v), ob: off.B.map(v => -v),
-    measures: ms.map(m => ({ v: m.v, i: m.i, text: m.text, items: m.items })),
+    measures: ms.map(m => ({ v: m.v, i: m.i, text: m.text, items: m.items })), sans_identite: $("pdfanon").checked,
   };
   $("pdf").disabled = true;
   try {
     const r = await fetch("/export.pdf", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify({ state, patient: window.patientInfo || {} }) });
+                                           body: JSON.stringify({ state, patient: state.sans_identite ? {} : window.patientInfo || {} }) });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const a = document.createElement("a"), d = new Date(), p = n => String(n).padStart(2, "0");
     a.href = URL.createObjectURL(await r.blob());
@@ -1645,9 +1654,14 @@ const lsKeys = () => { const k = []; try { for (let i = 0; i < localStorage.leng
 const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // favoris et choix ✓, par dossier
 async function loadData() {
   const s = await loadSecu();
-  for (const id of ["dprev", "ddel", "drecent", "dwhat"]) $(id).disabled = !s.ouvert;
-  if (!s.ouvert) { $("dinv").textContent = "Données verrouillées : saisissez la phrase secrète pour les voir."; $("dwhat").replaceChildren(); return; }
+  for (const id of ["dprev", "ddel", "drecent", "dwhat", "xkey", "xdir", "xgo"]) $(id).disabled = !s.ouvert;
+  if (!s.ouvert) {
+    $("dinv").textContent = "Données verrouillées : saisissez la phrase secrète pour les voir.";
+    $("dwhat").replaceChildren(); $("xkey").replaceChildren(); return;
+  }
   const [d, refs] = await Promise.all([fetch("/data").then(x => x.json()), fetch("/refs").then(x => x.json())]);
+  $("xkey").innerHTML = refs.refs.map(r => `<option value="${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("");
+  $("xgo").disabled = !refs.refs.length;
   const favs = lsFav().length, prefs = lsKeys().length - favs;
   $("dinv").textContent = `Appli : ${d.patients} patient(s) pseudonymisé(s), ${d.lesions} lésion(s), ${d.dates} date(s) ; ${d.fichiers.length} fichier(s), ${ko(d.octets)}. ` +
     `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème, panneau).`;
@@ -1708,6 +1722,12 @@ $("son").onclick = async () => {
 $("sopen").onclick = () => { const p = $("sphrase").value; $("sphrase").value = ""; return secuPost("/secu/unlock", { phrase: p }); };
 $("sphrase").onkeydown = e => { if (e.key === "Enter") $("sopen").click(); };
 $("slock").onclick = () => secuPost("/secu/lock");
+$("xgo").onclick = async () => {
+  const r = await fetch(`/data/export?key=${encodeURIComponent($("xkey").value)}${$("xdir").checked ? "&dossier=1" : ""}`);
+  if (!r.ok) { $("smsg").textContent = (await r.json()).error || "Export impossible"; return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await r.blob()); a.download = "suivi-pseudonymise.json"; a.click(); URL.revokeObjectURL(a.href);
+};
 $("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrète, et les fichiers chiffrés seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
 
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur

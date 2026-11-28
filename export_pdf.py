@@ -61,9 +61,9 @@ def _draw_items(ax, items, box, size):
 def build_pdf(render, shape, state, patient=None):
     """render(view, i, vmax, cmap, mode, alpha, box) -> PNG (octets) du rendu à l'écran ; shape = (nz, ny, nx).
     state : {views: [{view, i, z, x0, y0} x3], vmax, cmap, mode, alpha, measures: [{v, i, text, items}]}.
-    patient : {libellé: valeur} (omis s'il est vide). Retourne les octets du PDF."""
+    patient : {libellé: valeur} (omis s'il est vide, ou si state["sans_identite"], vrai par défaut). Retourne les octets du PDF."""
     _check(state)
-    patient = {str(k)[:60]: str(v)[:120] for k, v in (patient or {}).items()}
+    patient = {} if state.get("sans_identite", True) else {str(k)[:60]: str(v)[:120] for k, v in (patient or {}).items()}
     fig = Figure(figsize=(W, H))
     fig.text(M / W, 1 - 0.7 / H, "Compte rendu TEP/CT", fontsize=16, fontweight="bold", va="center")
     fig.text(1 - M / W, 1 - 0.7 / H, datetime.now().strftime("Exporté le %d/%m/%Y à %H:%M"), fontsize=8, ha="right", va="center", color="#555")
