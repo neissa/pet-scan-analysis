@@ -7,7 +7,7 @@ import relevance
 from relevance import EXCLU_MAX, score
 
 # lésion tissulaire isolée et contrastée (champs de petscan.analyze + organe de viewer)
-TISSU = {"suv_max": 8.0, "suv_mean": 4.0, "sul_max": 6.0, "mtv_ml": 4.0, "physio": None, "organe": None}
+TISSU = {"suv_max": 8.0, "suv_mean": 4.0, "sul_max": 6.0, "sul_peak": 4.5, "mtv_ml": 4.0, "physio": None, "organe": None}
 CTX = {"foie": 1.5, "hu": 40.0}
 
 
@@ -36,9 +36,36 @@ def test_contrast_bonus_dropped_near_physiological_organ():
     assert score({**hot, "physio": "Vessie"}, CTX)["brut"] == score({**warm, "physio": "Vessie"}, CTX)["brut"]
 
 
-def test_small_volume_penalized():
-    sc = [score({**TISSU, "mtv_ml": v}, CTX)["score"] for v in (0.1, 0.5, 4.0)]
+def _vol_pts(r):
+    return next(c["points"] for c in r["criteres"] if c["nom"] == "volume")
+
+
+def test_small_volume_penalized_when_poorly_contrasted():
+    weak = {**TISSU, "sul_max": 2.0}                                    # SULmax / foie = 1,3 : proche du fond
+    sc = [score({**weak, "mtv_ml": v}, CTX)["score"] for v in (0.1, 0.5, 4.0)]
     assert sc[0] < sc[1] < sc[2]
+    assert _vol_pts(score({**TISSU, "mtv_ml": 0.1}, {"hu": 40.0})) == relevance.VOL_BRUIT  # sans foie : pénalité gardée
+
+
+def test_small_contrasted_lesion_not_penalized():
+    r = _check(score({**TISSU, "mtv_ml": 0.1}, CTX))                    # SULmax / foie = 4, SULpeak / SULmax = 0,75
+    assert _vol_pts(r) == 0 and r["classe"] == "haute"
+    spike = {**TISSU, "mtv_ml": 0.1, "sul_peak": 2.0}                    # pic de bruit : la boule de 1 cm³ retombe au fond
+    assert _vol_pts(score(spike, CTX)) == relevance.VOL_BRUIT
+
+
+def test_volume_criterion_independent_of_threshold():
+    from petscan import analyze
+    sp = (2.0, 2.0, 2.0)
+    g = np.mgrid[:40, :40, :40]
+    suv = (1.0 + 4.0 * np.exp(-sum((a - 20) ** 2 for a in g) / (2 * 2.5 ** 2))).astype(np.float32)  # max 5, fond 1
+    rs = []
+    for thr in (2.5, 4.5):                                   # seuil fixe ; seuil « PERCIST » (1,5 × foie + 2 σ) : petit volume
+        les = analyze(suv, 0.008, thr, sp)
+        assert len(les) == 1
+        rs.append(_check(score(les[0], {"foie": 1.5, "hu": 40.0})))
+    assert analyze(suv, 0.008, 4.5, sp)[0]["mtv_ml"] < relevance.VOL_BRUIT_ML < analyze(suv, 0.008, 2.5, sp)[0]["mtv_ml"]
+    assert _vol_pts(rs[1]) == 0 and rs[0]["classe"] == rs[1]["classe"] == "haute"
 
 
 def test_missing_criteria_are_neutral_and_listed():
