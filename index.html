@@ -440,11 +440,18 @@
   <h2 id="ux2-pdfh">Exporter en PDF</h2>
   <label class="check"><input type="checkbox" id="pdfanon" checked aria-describedby="ux2-pdfh1"> <span>Sans identité</span></label>
   <p class="hint ux2-help" id="ux2-pdfh1">Le PDF ne contient pas le cadre patient (nom, identifiant, naissance…). Décoché, il contient l'identité : à partager avec précaution.</p>
-  <label class="check"><input type="checkbox" id="ux2-alles" aria-describedby="ux2-pdfh2"> <span>Toutes les lésions</span></label>
-  <p class="hint ux2-help" id="ux2-pdfh2">Ajoute tous les points de fixation retenus, pas seulement les coupes affichées.</p>
-  <label class="check"><input type="checkbox" id="ux2-allsess" aria-describedby="ux2-pdfh3"> <span>Toutes les séances</span></label>
-  <p class="hint ux2-help" id="ux2-pdfh3">Inclut chaque séance chargée (A et B), pas seulement celle de la dernière ligne cliquée.</p>
-  <form method="dialog" class="ux2-actions"><button>Annuler</button><button id="pdf" type="button" class="primary">Exporter</button></form>
+  <!-- séances : A affichée, B si chargée, dates enregistrées de la carte de suivi (ux2PdfFill) ; une au moins -->
+  <fieldset class="layers">
+    <legend>Séances à exporter</legend>
+    <div id="ux2-pdfsess"></div>
+    <div class="btns"><button type="button" id="ux2-pdfall">Tout cocher</button><button type="button" id="ux2-pdfnone">Tout décocher</button></div>
+  </fieldset>
+  <!-- lésions : choix exclusif, compteur par choix ; un choix sans lésion est désactivé avec sa raison -->
+  <fieldset class="layers" id="ux2-pdfles">
+    <legend>Lésions à inclure</legend>
+  </fieldset>
+  <p id="ux2-pdfwhy" class="warn" role="status"></p>
+  <form method="dialog" class="ux2-actions"><button>Annuler</button><button id="pdf" type="button" class="primary" aria-describedby="ux2-pdfwhy">Exporter</button></form>
 </dialog>
 
 
@@ -1862,15 +1869,16 @@ $("pdf").onclick = async () => {
     views: SLICES.map(v => ({ view: v, i: cur(v), z: zoom[v].z, x0: zoom[v].x0, y0: zoom[v].y0 })),
     vmax: +$("vmax").value, cmap: $("cmap").value, mode: $("mode").value, alpha: +$("alpha").value, organs: $("orgs").checked, cmp: cmpMode, split, oa: off.A.map(v => -v), ob: off.B.map(v => -v),
     measures: ms.map(m => ({ v: m.v, i: m.i, text: m.text, items: m.items })), sans_identite: $("pdfanon").checked,
-    toutes_lesions: $("ux2-alles").checked, toutes_seances: $("ux2-allsess").checked,  // ux2 : options de la modale (ignorées par un serveur qui ne les connaît pas)
   };
+  const opts = ux2PdfOpts();  // ux2 : séances et lésions choisies dans la modale (ignorées par un serveur qui ne les connaît pas)
+  if (!opts.seances.length) return;
   $("ux2-pdfdlg").close();  // ux2 : la modale se ferme, la progression s'affiche dans le toast
   $("pdf").disabled = true; $("pdf").textContent = "Préparation du PDF…";
   toast("Préparation du PDF (rendu des trois coupes)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
   try {
     const r = await fetch("/export.pdf", { method: "POST", headers: { "Content-Type": "application/json" },
                                            body: JSON.stringify({ state, patient: state.sans_identite ? {} : window.patientInfo || {},
-                                                                  sans_identite: state.sans_identite, toutes_lesions: state.toutes_lesions, toutes_seances: state.toutes_seances }) });
+                                                                  sans_identite: state.sans_identite, ...opts }) });
     if (!r.ok) throw new Error(await errOf(r, "Export PDF impossible : réessayez ; si l'erreur persiste, rechargez la page."));
     const d = new Date(), p = n => String(n).padStart(2, "0");
     toast("");
@@ -1878,7 +1886,47 @@ $("pdf").onclick = async () => {
   } catch (e) { toast(e instanceof TypeError ? OFFLINE : e.message); }
   $("pdf").disabled = false; $("pdf").textContent = "Exporter";
 };
-$("ux2-pdfbtn").onclick = () => ux2Open("ux2-pdfdlg");
+// ===== ux2 : modale « Exporter en PDF » : séances (« a », « b », « d:AAAA-MM-JJ » des dates enregistrées du suivi) et lésions choisies =====
+// Lésions : la page résout « cochées » (✓) et « favorites » (★, mémorisées dans le navigateur) en liste de pics [z, y, x] (champ « peak » de /lesions,
+// identifiant des favoris) ; mêmes points que le tableau (au-dessus du volume minimum).
+const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["favoris", "Favorites (★)", "aucune favorite"], ["toutes", "Toutes", "aucune lésion détectée"]];
+const ux2Iso = d => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+function ux2PdfLesions() {
+  const vmin = parseFloat($("volmin").value) || 0, favs = favSet(), vals = valMap(), shown = lesionList.filter(l => l.mtv_ml >= vmin);
+  return { aucune: [], cochees: shown.filter(l => isValid(l, vals)), favoris: shown.filter(l => favs.has(favId(l))), toutes: shown };
+}
+function ux2PdfFill() {
+  const exam = (window.patientInfo || {})["Date de l'examen"] || "", sess = [["a", "A · " + (exam || sessDate.a || "séance affichée")]];
+  if (cmpReady) sess.push(["b", "B · " + (sessDate.b || "séance comparée")]);
+  for (const d of fmap?.dates_sorted || []) if (ux2Iso(d) && d !== exam && !(cmpReady && fmtDate(d) === sessDate.b)) sess.push(["d:" + ux2Iso(d), "Suivi · " + d]);
+  const shownSess = cmpReady && cmpMode === "b" ? "b" : "a";  // la séance affichée est cochée par défaut
+  $("ux2-pdfsess").replaceChildren(...sess.map(([v, t]) => {
+    const lab = document.createElement("label"), inp = document.createElement("input"), txt = document.createElement("span");
+    lab.className = "check"; inp.type = "checkbox"; inp.value = v; inp.checked = v === shownSess; txt.textContent = t;
+    lab.append(inp, " ", txt); return lab;
+  }));
+  const L = ux2PdfLesions(), def = L.cochees.length ? "cochees" : "aucune";
+  $("ux2-pdfles").innerHTML = "<legend>Lésions à inclure</legend>" + UX2_LES.map(([k, t, why]) => {
+    const n = L[k].length, off = k !== "aucune" && !n;
+    return `<label class="check"><input type="radio" name="ux2les" value="${k}"${k === def ? " checked" : ""}${off ? " disabled" : ""}> ` +
+      `<span>${t}${k === "aucune" ? "" : ` : ${n}`}${off ? ` <small class="hint">(${why})</small>` : ""}</span></label>`;
+  }).join("");
+  ux2PdfSync();
+}
+function ux2PdfSync() {
+  const none = !$("ux2-pdfsess").querySelector("input:checked");
+  $("pdf").disabled = none || $("pdf").textContent !== "Exporter";  // aussi pendant la préparation d'un PDF
+  $("ux2-pdfwhy").textContent = none ? "Cochez au moins une séance à exporter." : "";
+}
+function ux2PdfOpts() {
+  const mode = document.querySelector("input[name=ux2les]:checked")?.value || "aucune";
+  return { seances: [...$("ux2-pdfsess").querySelectorAll("input:checked")].map(i => i.value),
+           lesions: { mode, ids: ux2PdfLesions()[mode].map(l => l.peak) } };
+}
+$("ux2-pdfsess").onchange = ux2PdfSync;
+for (const [id, on] of [["ux2-pdfall", true], ["ux2-pdfnone", false]])
+  $(id).onclick = () => { for (const i of $("ux2-pdfsess").querySelectorAll("input")) i.checked = on; ux2PdfSync(); };
+$("ux2-pdfbtn").onclick = () => { ux2PdfFill(); ux2Open("ux2-pdfdlg"); };
 // ===== ux2 : autocentrage sur la lésion courante (repère posé par gotoLesion) : trois coupes sur elle, fenêtre ≈ 80 mm autour =====
 // Un seul zoom pour les trois coupes (curseur commun) : le plus petit côté physique des trois vues montre 80 mm, borné à [1, 16].
 const UX2_WIN_MM = 80;

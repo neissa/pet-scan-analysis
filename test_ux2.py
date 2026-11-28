@@ -22,6 +22,24 @@ def test_top_bar_one_line_without_visible_tool_word():
     assert 'id="folder"' not in h and 'id="pdfanon"' not in h and 'class="ux2-icon"' in h
 
 
+def test_modals_keep_ids_and_pdf_contract():
+    """Modales natives « Séances » (mêmes ids A et B) et « Exporter en PDF » ; contrat seances / lesions, anciens champs retirés."""
+    s = PAGE[PAGE.index('<dialog id="ux2-sessions"'):]
+    s = s[:s.index("</dialog>")]
+    for i in ("folder", "recent", "open", "cfolder", "cload"):
+        assert f'id="{i}"' in s, i
+    d = PAGE[PAGE.index('<dialog id="ux2-pdfdlg"'):]
+    d = d[:d.index("</dialog>")]
+    assert 'id="pdfanon" checked' in d and 'id="pdf"' in d and "Annuler" in d and 'id="ux2-pdfsess"' in d and 'id="ux2-pdfles"' in d
+    assert "toutes_lesions" not in PAGE and "toutes_seances" not in PAGE
+    assert '"d:" + ux2Iso(d)' in PAGE and "lesions: { mode, ids: ux2PdfLesions()[mode].map(l => l.peak) }" in PAGE
+    for k in ("aucune", "cochees", "favoris", "toutes"):
+        assert f'["{k}", ' in PAGE, k
+    assert "sans_identite: state.sans_identite, ...opts" in PAGE
+    assert '$("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions")' in PAGE
+    assert "showModal()" in PAGE and 'if ($("ux2-sessions").open) $("ux2-sessions").close()' in PAGE
+
+
 def test_shortcuts_tab_replaces_help_dialog():
     """Onglet « Raccourcis » dans la même rangée que les autres ; ancien dialogue et son bouton supprimés ; texte d'usage déplacé."""
     tabs = PAGE[PAGE.index('role="tablist" aria-label="Panneau"'):PAGE.index('id="vgrip"')]
