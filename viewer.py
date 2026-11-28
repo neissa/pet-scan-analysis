@@ -961,7 +961,8 @@ def make_handler(state):
             f = getattr(state, "follow", None)  # absent tant qu'aucune séance n'est chargée
             if vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f and f["date"] not in dates:
                 labels = state.organs[0] if state.organs else None
-                dates[f["date"]] = {"values": {k: _vals(r) for k, r in f["rows"].items()}, **self._cond(vol, labels), "provisoire": True}
+                dates[f["date"]] = {"values": {k: _vals(r) for k, r in f["rows"].items()}, **self._cond(vol, labels), "provisoire": True,
+                                    "spacing": list(vol[1])}  # contrôle de grille de methods.avis appliqué aussi à cette séance
             return m, {d: dates[d] for d in sorted(dates, key=store.date_key)}
 
         def _avis(self, vol, key):

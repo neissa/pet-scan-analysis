@@ -462,6 +462,8 @@ def test_follow_across_grid_spacings_resamples_reference_ct():
         assert max(abs(p - w) for p, w in zip(r["peak"], want)) <= 1, (r["peak"], want, f)
         assert abs(r["suv_max"] - ref) / ref < 0.05 and f["score"] > 0.5 and f["method"].startswith("squelette"), f
         assert "2,00 × 2,00 × 2,00 → 2,50 × 2,50 × 2,50" in f["warning"]
+        a = json.loads(_get(srv, f"/avis?key={key}")[1])   # séance affichée non enregistrée : contrôle de grille appliqué
+        assert a["details"][-1]["provisoire"] and any(w.startswith("01/07/2026 : grille différente") for w in a["avertissements"]), a
         assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}
         assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": r["peak"]})["ok"]   # ramené sur la grille de la référence
         les = json.loads(_get(srv, f"/ref?key={key}")[1])["lesions"]
