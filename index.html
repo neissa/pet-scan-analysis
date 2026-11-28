@@ -73,7 +73,7 @@
 
   /* écran vide : carte centrée, l'action d'ouverture en premier */
   /* sans séance : ni outils, ni séance B, ni export ; panneau latéral masqué sauf si l'on demande « Données enregistrées » (menu Réglages) */
-  .noimg .tools, .noimg .tb-lead.tb-sec, .noimg #pdf, .noimg #pdf + .check { display: none; }
+  .noimg .tools, .noimg .tb-lead.tb-sec, .noimg #ux2-pdfbtn { display: none; }
   .noimg:not(.dataopen) .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .noimg:not(.dataopen) .inspector, .noimg:not(.dataopen) #grip { display: none; }
   .empty { display: grid; place-items: center; min-height: 100%; padding: 24px 0; }
@@ -275,6 +275,7 @@
   .ux2-dlg h2 { margin: 0 0 16px; font-size: 17px; }
   .ux2-dlg .tb-lead { flex-wrap: wrap; margin: 0 0 12px; }
   .ux2-dlg .tb-lead > b { flex: 0 0 5.5em; }
+  .ux2-help { margin: 0 0 12px 28px; }   /* aide sous chaque case, alignée sur son libellé */
   .ux2-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 16px 0 0; }
   .ux2-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 4px 6px; }
   @media (pointer: coarse) { .ux2-icon { min-width: 44px; min-height: 44px; } }
@@ -358,8 +359,13 @@
       </svg>
     </button>
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
-    <button id="pdf">Exporter PDF</button>
-    <label class="check" title="Coché : le PDF ne contient pas le cadre patient (nom, identifiant, naissance…)"><input type="checkbox" id="pdfanon" checked> <span>Sans identité</span></label>
+    <!-- ===== ux2 : bouton-icône « Exporter en PDF » (feuille pliée, mot PDF) : ouvre la modale #ux2-pdfdlg ===== -->
+    <button id="ux2-pdfbtn" class="ux2-icon" type="button" aria-label="Exporter en PDF" title="Exporter en PDF" aria-haspopup="dialog" aria-controls="ux2-pdfdlg">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5"/>
+        <text x="13" y="18.5" text-anchor="middle" font-size="6.5" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">PDF</text>
+      </svg>
+    </button>
     <!-- réglages : menu déroulant (thème, panneau latéral, données enregistrées) -->
     <div class="menuwrap">
     <button id="gear" aria-label="Réglages" title="Réglages" aria-controls="settings" aria-expanded="false" aria-haspopup="true">
@@ -394,6 +400,18 @@
     <button id="cload">Comparer</button>
   </div>
   <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
+</dialog>
+
+<!-- ===== ux2 : modale « Exporter en PDF » : options envoyées au serveur avec l'état de l'écran (sans_identite, toutes_lesions, toutes_seances) ===== -->
+<dialog id="ux2-pdfdlg" class="ux2-dlg" aria-labelledby="ux2-pdfh">
+  <h2 id="ux2-pdfh">Exporter en PDF</h2>
+  <label class="check"><input type="checkbox" id="pdfanon" checked aria-describedby="ux2-pdfh1"> <span>Sans identité</span></label>
+  <p class="hint ux2-help" id="ux2-pdfh1">Le PDF ne contient pas le cadre patient (nom, identifiant, naissance…). Décoché, il contient l'identité : à partager avec précaution.</p>
+  <label class="check"><input type="checkbox" id="ux2-alles" aria-describedby="ux2-pdfh2"> <span>Toutes les lésions</span></label>
+  <p class="hint ux2-help" id="ux2-pdfh2">Ajoute tous les points de fixation retenus, pas seulement les coupes affichées.</p>
+  <label class="check"><input type="checkbox" id="ux2-allsess" aria-describedby="ux2-pdfh3"> <span>Toutes les séances</span></label>
+  <p class="hint ux2-help" id="ux2-pdfh3">Inclut chaque séance chargée (A et B), pas seulement celle de la dernière ligne cliquée.</p>
+  <form method="dialog" class="ux2-actions"><button>Annuler</button><button id="pdf" type="button" class="primary">Exporter</button></form>
 </dialog>
 
 <nav class="toolbar tools" aria-label="Outils">
@@ -1796,19 +1814,23 @@ $("pdf").onclick = async () => {
     views: SLICES.map(v => ({ view: v, i: cur(v), z: zoom[v].z, x0: zoom[v].x0, y0: zoom[v].y0 })),
     vmax: +$("vmax").value, cmap: $("cmap").value, mode: $("mode").value, alpha: +$("alpha").value, organs: $("orgs").checked, cmp: cmpMode, split, oa: off.A.map(v => -v), ob: off.B.map(v => -v),
     measures: ms.map(m => ({ v: m.v, i: m.i, text: m.text, items: m.items })), sans_identite: $("pdfanon").checked,
+    toutes_lesions: $("ux2-alles").checked, toutes_seances: $("ux2-allsess").checked,  // ux2 : options de la modale (ignorées par un serveur qui ne les connaît pas)
   };
+  $("ux2-pdfdlg").close();  // ux2 : la modale se ferme, la progression s'affiche dans le toast
   $("pdf").disabled = true; $("pdf").textContent = "Préparation du PDF…";
   toast("Préparation du PDF (rendu des trois coupes)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
   try {
     const r = await fetch("/export.pdf", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify({ state, patient: state.sans_identite ? {} : window.patientInfo || {} }) });
+                                           body: JSON.stringify({ state, patient: state.sans_identite ? {} : window.patientInfo || {},
+                                                                  sans_identite: state.sans_identite, toutes_lesions: state.toutes_lesions, toutes_seances: state.toutes_seances }) });
     if (!r.ok) throw new Error(await errOf(r, "Export PDF impossible : réessayez ; si l'erreur persiste, rechargez la page."));
     const d = new Date(), p = n => String(n).padStart(2, "0");
     toast("");
     await saveBlob(await r.blob(), `tep-ct-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.pdf`);
   } catch (e) { toast(e instanceof TypeError ? OFFLINE : e.message); }
-  $("pdf").disabled = false; $("pdf").textContent = "Exporter PDF";
+  $("pdf").disabled = false; $("pdf").textContent = "Exporter";
 };
+$("ux2-pdfbtn").onclick = () => ux2Open("ux2-pdfdlg");
 $("autocenter").onclick = () => {
   autoCenter = !autoCenter;
   $("autocenter").setAttribute("aria-pressed", autoCenter);
