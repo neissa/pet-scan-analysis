@@ -65,10 +65,22 @@ def _watermark(fig):
                      color="#808080", alpha=0.18, zorder=-1)
 
 
-def build_pdf(render, shape, state, patient=None):
+def build_pdf(render, shape, state, patient=None, sections=None):
     """render(view, i, vmax, cmap, mode, alpha, box) -> PNG (octets) du rendu à l'écran ; shape = (nz, ny, nx).
     state : {views: [{view, i, z, x0, y0} x3], vmax, cmap, mode, alpha, measures: [{v, i, text, items}]}.
-    patient : {libellé: valeur} (omis s'il est vide, ou si state["sans_identite"], vrai par défaut). Retourne les octets du PDF."""
+    patient : {libellé: valeur} (omis s'il est vide, ou si state["sans_identite"], vrai par défaut).
+    sections : {sections: [section par séance, voir `_section`], total} ; pages en plus, sans identité.
+    Retourne les octets du PDF."""
+    from matplotlib.backends.backend_pdf import PdfPages
+    buf = io.BytesIO()
+    with PdfPages(buf, metadata={"Title": "Compte rendu TEP/CT", "Author": "", "Creator": "NETScan"}) as pdf:
+        for f in pdf_figures(render, shape, state, patient, sections):
+            pdf.savefig(f)
+    return buf.getvalue()
+
+
+def pdf_figures(render, shape, state, patient=None, sections=None):
+    """Pages (Figures matplotlib) de `build_pdf` : la page des coupes, puis les sections demandées."""
     _check(state)
     patient = {} if state.get("sans_identite", True) else {str(k)[:60]: str(v)[:120] for k, v in (patient or {}).items()}
     fig = Figure(figsize=(W, H))
@@ -127,9 +139,98 @@ def build_pdf(render, shape, state, patient=None):
         fig.text(M / W, 1 - y / H, f"… {len(lines) - 28} autres mesures non listées", fontsize=7.5, va="top", color="#555")
 
     fig.text(0.5, 0.5 * M / H, "Recherche — ne constitue pas un dispositif médical.", fontsize=7, ha="center", color="#777")
-    buf = io.BytesIO()
-    fig.savefig(buf, format="pdf")
-    return buf.getvalue()
+    if not sections:
+        return [fig]
+    pg = _Pages(n=1)
+    secs, total = sections["sections"][:PDF_SESSIONS_MAX], sections["total"]
+    if total > len(secs):
+        pg.text(f"{len(secs)} premières séances sur {total} demandées (plafond de {PDF_SESSIONS_MAX}) : les suivantes ne sont pas exportées.",
+                color="#b00", gap=0.1)
+    for k, sec in enumerate(secs):
+        if k:
+            pg.new()
+        _section(pg, sec)
+    return [fig] + pg.figs
+
+
+# --- Sections par séance de l'export (corps `seances` / `lesions` de POST /export.pdf). Les lignes viennent du serveur
+# (`viewer`) sans identité : rang ou numéro L… de la carte, organe segmenté, nombres, drapeaux, dates d'examen ; vignettes PNG. ---
+PDF_LESIONS_MAX, PDF_SESSIONS_MAX = 60, 12  # plafonds, signalés dans le PDF quand ils coupent
+THUMB_COLS = 4                              # vignettes : 4 par ligne, à la suite tant que la page a de la place
+
+
+def _grid(pg, items, title):
+    """Planche de vignettes (lignes de 4, page neuve quand une ligne ne tient plus) ; items = [(légende, PNG ou None)]."""
+    c, row = 1.55, 1.55 + 0.36
+    gap = (W - 2 * M - THUMB_COLS * c) / (THUMB_COLS - 1)
+    for k, (cap, png) in enumerate(items):
+        if k == 0:
+            pg.need(0.3 + row)  # titre et première ligne sur la même page
+            pg.text(title, size=10, fontweight="bold", gap=0.08)
+        elif k % THUMB_COLS == 0:
+            pg.y += row
+            if pg.y + row > H - M:
+                pg.new()
+                pg.text(title + " (suite)", size=10, fontweight="bold", gap=0.08)
+        x = M + (k % THUMB_COLS) * (c + gap)
+        ax = pg.fig.add_axes([x / W, 1 - (pg.y + c) / H, c / W, c / H])
+        ax.set_xticks([]); ax.set_yticks([])
+        if png:
+            ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
+        else:
+            ax.text(0.5, 0.5, "—", ha="center", va="center", fontsize=9, color="#777", transform=ax.transAxes)
+        pg.fig.text((x + c / 2) / W, 1 - (pg.y + c + 0.05) / H, cap, fontsize=6.5, ha="center", va="top")
+    if items:
+        pg.y += row + 0.1
+
+
+def _cells(pg, cols, cells, widths, per=25):
+    """Tableau par blocs de `per` lignes (une ligne ≈ 0,22 pouce), sur autant de pages que nécessaire."""
+    for k in range(0, len(cells), per):
+        part = cells[k:k + per]
+        ax = pg.axes(0.22 * (len(part) + 1))
+        ax.axis("off")
+        t = ax.table(cellText=part, colLabels=cols, colWidths=widths, loc="upper center", cellLoc="center", bbox=[0, 0, 1, 1])
+        t.auto_set_font_size(False)
+        t.set_fontsize(6.5)
+        pg.y += 0.12
+
+
+def _section(pg, sec):
+    """sec = {titre, resume, note?, rows (None : pas de lésions demandées), total, thumbs (None : vignettes indisponibles,
+    avec thumbs_note)} ; ligne = {n, loc, suv_max, sul_peak, vol_ml, pertinence, classe, flags, delta?, png?, absente?}."""
+    pg.text(sec["titre"], size=11, fontweight="bold", gap=0.04)
+    pg.text(sec["resume"], size=8, gap=0.05)
+    if sec.get("note"):
+        pg.text(sec["note"], color="#b00", gap=0.05)
+    rows = sec.get("rows")
+    if rows is None:
+        return
+    rows, total = rows[:PDF_LESIONS_MAX], sec.get("total", len(rows))
+    if total > len(rows):
+        pg.text(f"{len(rows)} premières lésions sur {total} (plafond de {PDF_LESIONS_MAX}) : les suivantes sont à consulter à l'écran.",
+                color="#b00", gap=0.05)
+    if not rows:
+        return pg.text("Aucune lésion à exporter pour cette séance.", color="#555")
+    pg.text("Pertinence : indice heuristique (pas une probabilité calibrée ni un avis médical). physio : au contact d'un organe à fixation "
+            "physiologique ; excrétion possible : près du trajet urinaire.", size=6.5, color="#555", gap=0.05)
+    pct = lambda v: "—" if v is None else f"{v:+.0f} %"
+    delta = any("delta" in r for r in rows)
+    cols = ["n°", "Localisation", "SUVmax", "SULpeak", "Volume (ml)", "Pertinence", "Drapeaux"] + (["Δ % A → B"] if delta else [])
+    cells = []
+    for r in rows:
+        if r.get("absente"):
+            cells.append([str(r["n"]), "lésion non retrouvée à ce seuil"] + ["—"] * (len(cols) - 2))
+            continue
+        cells.append([str(r["n"]), str(r.get("loc") or "—")[:32], _f2(r.get("suv_max")), _f2(r.get("sul_peak")), _f2(r.get("vol_ml")),
+                      "—" if r.get("pertinence") is None else f"{r['pertinence']} ({r.get('classe')})",
+                      ", ".join(r.get("flags") or [])[:44] or "—"] + ([pct(r.get("delta"))] if delta else []))
+    _cells(pg, cols, cells, [0.06, 0.24, 0.1, 0.1, 0.11, 0.14, 0.25] if not delta else [0.05, 0.21, 0.09, 0.09, 0.1, 0.13, 0.22, 0.11])
+    if sec.get("thumbs") is None:
+        return pg.text(sec.get("thumbs_note") or "Vignette non disponible pour cette date.", color="#555", gap=0.05)
+    shown = [r for r in rows if not r.get("absente")]
+    _grid(pg, [(f"n° {r['n']} · SUVmax {_f2(r.get('suv_max'))}\n{str(r.get('loc') or '—')[:28]}", r.get("png")) for r in shown],
+          f"{sec['titre']} : vignettes TEP/CT ({sec['thumbs']})")
 
 
 # --- Rapport de suivi : avis de statut, courbes, tableau par date, vignettes. Sans identité : ni nom, ni identifiant, ni
@@ -143,8 +244,8 @@ _f2 = lambda v: "—" if v is None else f"{v:.2f}".replace(".", ",")
 class _Pages:
     """Pages A4 remplies de haut en bas (y en pouces depuis le haut) ; nouvelle page quand la place manque."""
 
-    def __init__(self):
-        self.fig, self.n, self.figs = None, 0, []
+    def __init__(self, n=0):
+        self.fig, self.n, self.figs = None, n, []  # n : pages déjà produites avant (numérotation)
         self.new()
 
     def new(self):
