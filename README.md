@@ -50,7 +50,7 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 - **Dates des séances** : JJ/mm, ou JJ/mm/aaaa si l'année diffère de l'année en cours.
 
 ### Points de fixation
-- **Détection par seuil SUV** : SUVmax, SUVmean, MTV, TLG et pic par lésion. Seuil, volume minimum et durée du verrou se règlent avec un bouton − à gauche et un bouton + à droite du champ (répétition en maintenant), ou au clavier.
+- **Détection par seuil SUV** : SUVmax, SUVmean, MTV, TLG et pic par lésion. Seuil, volume minimum et durée du verrou se règlent avec un bouton − à gauche et un bouton + à droite du champ, sur la même ligne que l'intitulé (répétition en maintenant), ou au clavier.
 - **Filtre de volume** : masque les petites lésions sous un volume minimal (mL), avec compteur.
 - **Tableau triable** : tri par n'importe quelle colonne, y compris la distance au dernier point cliqué.
 - **Favoris** : étoile pour garder des points et y revenir.

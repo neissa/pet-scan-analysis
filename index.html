@@ -94,6 +94,11 @@
   button[aria-pressed=true] { background: var(--accent); color: #fff; border-color: var(--accent); }
   .stepper { display: flex; align-items: center; gap: 4px; }  /* [−] champ [+] : − à gauche, + à droite */
   .stepper input { flex: 1; min-width: 0; min-height: 40px; text-align: center; }
+  /* intitulé, −, champ, + sur UNE ligne (l'intitulé prend la place restante et revient à la ligne si besoin) */
+  label.row:has(> .stepper) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  label.row:has(> .stepper) > span:first-child { flex: 1 1 auto; min-width: 0; }
+  label.row:has(> .stepper) > .stepper { flex: 0 0 auto; }
+  label.row:has(> .stepper) .stepper input { flex: 0 0 64px; width: 64px; }
   button.step { min-width: 40px; min-height: 40px; margin: 0; padding: 0; font-size: 20px; line-height: 1; touch-action: manipulation; }
   button:hover:not(:disabled) { background: var(--hover); }
   button:disabled { opacity: .5; cursor: default; }
