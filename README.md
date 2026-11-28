@@ -69,6 +69,7 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 - **Recalage automatique** : B recalée sur A par translation (corrélation du squelette au CT), avec score.
 - **Alignement fin** : curseurs z/y/x par séance, et bouton « Aligner B sur A (auto) » (zone locale ou corps entier).
 - **Mix et différence** : A | B avec poignée de séparation, ou différence A − B (bleu = baisse, rouge = hausse).
+- **Alterner A / B** (contrôle du recalage) : la ligne du bas montre la même coupe en A puis en B recalée ; bouton « Alterner A / B » ou touche B, curseur « Fondu A → B », clignotement facultatif (une image toutes les 0,5 s, jamais automatique quand le système demande de réduire les animations). La séance affichée est écrite en grand dans le coin de chaque image (« A 01/01 », « B 01/06 », « A → B 50 % ») ; une mesure auto ou un PDF depuis cette ligne portent sur la séance montrée. Aucune route serveur en plus : les deux images sont chargées, la bascule est instantanée.
 - **Évolution par lésion** : SUVmax B et Δ % dans le tableau.
 
 ### Suivi multi-dates (carte de référence)

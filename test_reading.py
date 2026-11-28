@@ -30,3 +30,12 @@ def test_lesion_navigation():
     assert 'id="navlive"' in PAGE and 'aria-live="polite"' in PAGE
     assert "j: () => navStep(1)" in PAGE and "k: () => navStep(-1)" in PAGE
     assert "tr.navcur td:first-child" in PAGE and 'setAttribute("aria-current", "true")' in PAGE
+
+
+def test_ab_flip():
+    """Alterner A / B : option de la ligne du bas, calque B (cmp=b), fondu, clignotement coupé si réduction des animations."""
+    assert '<option value="flip">Alterner A / B</option>' in PAGE
+    assert 'id="flipbtn"' in PAGE and 'aria-keyshortcuts="B"' in PAGE and 'id="flipfade"' in PAGE and 'id="flipblink"' in PAGE
+    assert 'r === "b" || r === "f" ? "b"' in PAGE  # le calque B passe par le rendu existant (/img, cmp=b), pas de nouvelle route
+    assert "prefers-reduced-motion: reduce" in PAGE and "!reduceMotion.matches" in PAGE
+    assert 'class="fliplab"' in PAGE  # libellé A / B en coin

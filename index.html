@@ -243,6 +243,10 @@
   .lnav button { min-width: 32px; padding: 0 8px; }
   .lnav .lpos { color: var(--label-2); font-variant-numeric: tabular-nums; }
   tr.navcur td { background: var(--surface-2); } tr.navcur td:first-child { box-shadow: inset 3px 0 0 var(--accent-text); }
+  /* --- Alterner A / B : B recalée posée sur A (opacité = fondu), libellé de la séance visible en coin --- */
+  .wrap img.flipb { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; }
+  .fliplab { position: absolute; right: 8px; bottom: 8px; z-index: 2; padding: 2px 10px; border-radius: 6px; line-height: 1.4; pointer-events: none;
+             font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f5f5f7; background: rgba(28,28,30,.8); }
   #fnew .navcur { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-text); padding-left: 8px; border-radius: 4px; }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
   #patientgrid dt { color: var(--label-3); } #patientgrid dd { margin: 0; overflow-wrap: anywhere; }
@@ -378,8 +382,18 @@
       <p class="hint" id="vphint"></p>
       <div class="cbar"><img id="bar" alt="Échelle de couleur SUV"><div><span id="barmin">SUV 0</span><span id="barmax">10</span></div></div>
       <label class="row cmponly" id="mixbox" hidden><span>Ligne du bas</span>
-        <select id="mixmode"><option value="swipe">Mix A | B</option><option value="diff">Différence A − B</option></select></label>
+        <select id="mixmode"><option value="swipe">Mix A | B</option><option value="diff">Différence A − B</option><option value="flip">Alterner A / B</option></select></label>
       <p class="hint" id="diffhint" hidden></p>
+      <!-- ===== Alterner A / B (contrôle du recalage) : la ligne du bas montre la même coupe en A ou en B recalée, fondu entre les deux ===== -->
+      <div id="flipbox" class="cmponly" hidden>
+        <div class="btns">
+          <button id="flipbtn" type="button" aria-keyshortcuts="B" title="Montre A ou B recalée sur la ligne du bas (touche B)">Alterner A / B</button>
+          <label class="check"><input type="checkbox" id="flipblink"> <span>Clignoter (2 images/s)</span></label>
+        </div>
+        <label class="row"><span>Fondu A → B <b id="flipv">A</b></span>
+          <input id="flipfade" type="range" min="0" max="1" step="0.05" value="0"></label>
+        <p class="hint" id="fliphint"></p>
+      </div>
       <span id="glob"></span>
     </details>
 
@@ -589,9 +603,10 @@ let cmpMode = "a", mipsReady = false, cmpReady = false, split = 0.5;  // split :
 // Lignes : « a » (séance A), « b » (séance B recalée), « m » (mix A | B ou différence A − B) ; id d'image : vue, vue-b, vue-m
 const ROWS = ["a", "b", "m"];
 const key = (v, r) => r === "a" ? v : `${v}-${r}`;
-const rows = () => cmpReady ? ROWS : ["a"];
+// « f » : calque B de la ligne du bas en mode « Alterner A / B » (la ligne du bas montre alors A, B par-dessus en fondu)
+const rows = () => cmpReady ? (mixMode() === "flip" ? [...ROWS, "f"] : ROWS) : ["a"];
 const mixMode = () => $("mixmode").value;
-const rowCmp = r => r === "a" ? "a" : r === "b" ? "b" : mixMode();
+const rowCmp = r => r === "a" ? "a" : r === "b" || r === "f" ? "b" : mixMode() === "flip" ? "a" : mixMode();
 // Décalage manuel de chaque séance (voxels, [z, y, x]) : valeur affichée = déplacement visuel de l'image vers les indices croissants
 // (+z vers la tête, +y vers l'arrière, +x vers la gauche du patient). Le serveur reçoit l'opposé : out[i] = vol[i + d].
 const off = { A: [0, 0, 0], B: [0, 0, 0] };
@@ -805,7 +820,7 @@ async function remeasure() {
 
 async function onClick(v, r, fx, fy) {
   const [X, Y] = toFull(v, fx, fy), t = tool(), i = curFor(v, r);
-  cmpMode = rowCmp(r);
+  cmpMode = r === "m" && mixMode() === "flip" ? (flipB() ? "b" : "a") : rowCmp(r);  // Alterner A / B : la séance montrée
   if (t === "nav") return pick(v, X, Y);
   if (t === "ruler") {
     if (!pending || pending.v !== v || pending.i !== i) { pending = { v, i, a: [X, Y], cur: [X, Y] }; showRes("Règle : cliquez le 2e point"); return draw(v); }
@@ -817,7 +832,7 @@ async function onClick(v, r, fx, fy) {
     return draw(v);
   }
   // ligne B : séance B ; ligne mix A | B : la séance qui est sous le point cliqué ; en différence, la séance A
-  const cmp = r === "b" ? "b" : r === "m" && mixMode() === "swipe" && fx >= split ? "b" : "a";
+  const cmp = r === "b" ? "b" : r === "m" && mixMode() === "swipe" && fx >= split ? "b" : r === "m" && mixMode() === "flip" && flipB() ? "b" : "a";
   const m = { v, i, kind: "auto", source: v === "mip" ? "pet" : $("src").value, cmp, X, Y, items: [], text: "" };
   await fetchAuto(m);
   ms.push(m);
@@ -1099,7 +1114,9 @@ const fig = (v, r) => `<figure class="${r === "m" ? "mix " : ""}${r === "a" ? ""
   (r === "m" ? SPLITBAR : "") +
   `<figcaption><span${r === "m" ? ' data-rn="m"' : ` data-rd="${r}"`}>${ROWNAME[r]}</span> · ${v} ` +
   (v === "mip" && r !== "a" ? "<b>de face</b>" : `<b data-n="${v}"${r === "a" ? ` id="n-${v}"` : ""}></b>`) + `</figcaption>` +
-  `<div class="wrap"><img id="img-${key(v, r)}" alt="${v} ${ROWNAME[r]}"><canvas id="cv-${key(v, r)}"></canvas></div>` +
+  `<div class="wrap"><img id="img-${key(v, r)}" alt="${v} ${ROWNAME[r]}">` +
+  (r === "m" ? `<img id="img-${v}-f" class="flipb" alt="" aria-hidden="true" hidden>` : "") +  // Alterner A / B : B recalée par-dessus
+  `<canvas id="cv-${key(v, r)}"></canvas>` + (r === "m" ? `<span class="fliplab" aria-hidden="true" hidden></span>` : "") + `</div>` +
   (v === "mip" && r === "a" ? `<input type="range" id="s-mip" aria-label="Angle du MIP">` : "") + `</figure>`;
 
 // Écran vide : carte « Ouvrir un dossier DICOM » et dossiers récents (liste vide si les récents sont désactivés dans les réglages)
@@ -1299,10 +1316,11 @@ function setupSplit() {
 // Ligne du bas : mix A | B (poignée visible) ou différence A − B.
 function syncMix() {
   const sw = mixMode() === "swipe";
-  document.querySelectorAll("[data-rn=m]").forEach(e => e.textContent = sw ? "A | B" : "A − B");
+  document.querySelectorAll("[data-rn=m]").forEach(e => e.textContent = sw ? "A | B" : mixMode() === "flip" ? "A ⇄ B" : "A − B");
   document.querySelectorAll(".splitbar").forEach(e => e.hidden = !sw);
-  $("diffhint").hidden = !cmpReady || sw;
-  if (cmpMode === "swipe" || cmpMode === "diff") cmpMode = mixMode();
+  $("diffhint").hidden = !cmpReady || mixMode() !== "diff";
+  if (cmpMode === "swipe" || cmpMode === "diff") cmpMode = mixMode() === "flip" ? "a" : mixMode();
+  syncFlip();
 }
 // Séance B prête ou non : affiche ou masque les lignes B et mix (et les MIP correspondants).
 function setCmpReady(on) {
@@ -2211,6 +2229,52 @@ for (const [name, n] of Object.entries(NAV)) {
   }, true);  // capture : avant le clic de la ligne, qui refait le tableau
 }
 
+// ===== Alterner A / B (contrôle du recalage) : la ligne du bas montre A, et B recalée (calque « f ») par-dessus avec l'opacité du fondu.
+// Les deux images restent chargées : la bascule est instantanée. Clignotement : une image toutes les 0,5 s (sous le seuil de 3 flashs/s),
+// jamais automatique si le système demande moins d'animations (prefers-reduced-motion).
+let flipFade = 0, flipTimer = 0;
+const flipB = () => flipFade >= 0.5;
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const flipText = () => flipFade === 0 ? "A" + (sessDate.a ? " " + sessDate.a : "") : flipFade === 1 ? "B" + (sessDate.b ? " " + sessDate.b : "")
+  : `A → B ${Math.round(flipFade * 100)} %`;
+function setFade(f) {
+  flipFade = clamp(Math.round(f * 20) / 20, 0, 1);
+  $("flipfade").value = flipFade;
+  $("flipv").textContent = flipText();
+  for (const e of document.querySelectorAll("img.flipb")) e.style.opacity = flipFade;
+  for (const e of document.querySelectorAll(".fliplab")) e.textContent = flipText();
+}
+function useFlip() { if (mixMode() !== "flip") { $("mixmode").value = "flip"; $("mixmode").onchange(); } }
+function flipToggle(say = true) {
+  if (!cmpReady) return say && announce("Alterner A / B : chargez d'abord une séance B (« Comparer »).");
+  useFlip(); setFade(flipB() ? 0 : 1);
+  if (say) announce(flipB() ? "Séance B recalée" : "Séance A");
+}
+function setBlink(on) {
+  clearInterval(flipTimer); flipTimer = 0;
+  on = on && cmpReady && !reduceMotion.matches;
+  $("flipblink").checked = on;
+  if (on) { useFlip(); flipTimer = setInterval(() => flipToggle(false), 500); }
+}
+// état des contrôles : mode du bas, séance B, réduction des animations
+function syncFlip() {
+  const on = cmpReady && mixMode() === "flip";
+  for (const e of document.querySelectorAll("img.flipb, .fliplab")) e.hidden = !on;
+  if (!on && flipTimer) setBlink(false);
+  $("flipblink").disabled = reduceMotion.matches;
+  $("fliphint").textContent = reduceMotion.matches ? "Clignotement désactivé : le système demande de réduire les animations ; alternez avec le bouton ou la touche B."
+    : "Même coupe, A puis B recalée : un contour qui saute signale un décalage à corriger (« Alignement fin »).";
+  setFade(flipFade);
+}
+$("flipbtn").onclick = () => flipToggle();
+$("flipblink").onchange = () => setBlink($("flipblink").checked);
+$("flipfade").oninput = () => { setBlink(false); useFlip(); setFade(+$("flipfade").value); };
+reduceMotion.addEventListener("change", () => { if (reduceMotion.matches) setBlink(false); syncFlip(); });
+// calque B : fin de chargement (une seule requête en vol par image, comme les autres images)
+for (const ev of ["load", "error"]) document.addEventListener(ev, e => {
+  if (e.target.classList?.contains("flipb")) settled(e.target.id.slice(4, -2), "f");
+}, true);
+
 // ===== Raccourcis clavier de lecture : jamais pendant la saisie (champ, liste), ni avec Ctrl / Alt / Cmd (navigateur, lecteur d'écran) =====
 const typing = t => t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT" ||
   t.tagName === "INPUT" && !/^(checkbox|radio|range|button|submit|reset)$/.test(t.type);
@@ -2218,7 +2282,7 @@ document.addEventListener("keydown", e => {
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
   if (!shape || document.body.classList.contains("noimg")) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const act = { j: () => navStep(1), k: () => navStep(-1) }[k];
+  const act = { j: () => navStep(1), k: () => navStep(-1), b: () => flipToggle() }[k];
   if (!act) return;
   e.preventDefault(); act();
 });
