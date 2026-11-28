@@ -637,6 +637,8 @@ def make_handler(state):
             if not self._allowed(u.path in ("/open", "/browse", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow")):
                 return self.send_error(403)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps
+            if u.path == "/secu":  # état du chiffrement (jamais de donnée)
+                return self._json(store.status())
             try:
                 # --- données enregistrées (dossier unique de store.py) : inventaire sans identité, aperçu, suppression ---
                 if u.path == "/data":
@@ -818,6 +820,8 @@ def make_handler(state):
                                               float(q.get("pct", 50)), ctv_m, q.get("source", "pet"), float(q.get("tol", 50)), frame,
                                               self._off(q, "ob" if cmpd else "oa")))
                 return self.send_error(404)
+            except store.Locked:  # /refs est lu à chaque séance : liste vide plutôt qu'une erreur
+                return self._json({"current": None, "refs": [], "locked": True}) if u.path == "/refs" else self._locked()
             except (KeyError, ValueError):
                 if u.path.startswith(("/data", "/ref", "/follow", "/settings", "/avis")):  # routes lues par la page en JSON
                     return self._json({"error": "Requête invalide"}, 400)
@@ -884,7 +888,10 @@ def make_handler(state):
         def _suivi(self, vol, spacing):
             """Lésions de la carte suivie appliquée à cette séance : [(pic, ctx suivi de l'indice de pertinence)]."""
             f = state.follow
-            m = f and f["vol"] is vol[0] and "rows" in f and store.load_map(f["key"])
+            try:
+                m = f and f["vol"] is vol[0] and "rows" in f and store.load_map(f["key"])
+            except store.Locked:  # données verrouillées entre-temps : pertinence sans contexte de suivi
+                m = None
             if not m:
                 return []
             out = []
@@ -1009,6 +1016,8 @@ def make_handler(state):
             if not self._allowed(True):
                 return self.send_error(403)
             path = urlparse(self.path).path
+            if path.startswith("/secu/"):  # chiffrement / verrou : sans volume chargé
+                return self._secu_post(path)
             if path not in ("/export.pdf", "/ref/define", "/ref/update", "/ref/record"):
                 return self.send_error(404)
             vol = state.vol
@@ -1022,6 +1031,8 @@ def make_handler(state):
                 req = json.loads(self.rfile.read(n))
                 if path != "/export.pdf":
                     return self._json(self._ref_post(path, req, vol))
+            except store.Locked:
+                return self._locked()
             except (KeyError, ValueError, TypeError, AttributeError, IndexError) as e:
                 if path != "/export.pdf":
                     return self._json({"error": f"Requête invalide : {type(e).__name__}"}, 400)
@@ -1043,6 +1054,30 @@ def make_handler(state):
             except (KeyError, ValueError, TypeError, AttributeError):
                 return self.send_error(400)
             self._send(pdf, "application/pdf", extra={"Content-Disposition": 'attachment; filename="tep-ct.pdf"'})
+
+        # --- Chiffrement du dossier de données (store.py) : phrase secrète en corps POST, jamais dans l'URL ni journalisée ---
+        def _locked(self):
+            return self._json({"error": "Données verrouillées : déverrouillez-les dans « Données enregistrées »", "locked": True}, 423)
+
+        def _secu_post(self, path):
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else {}
+                if path == "/secu/enable":
+                    store.enable(req["phrase"])
+                elif path == "/secu/unlock":
+                    store.unlock(req["phrase"])
+                elif path == "/secu/lock":
+                    store.lock()
+                elif path == "/secu/disable":
+                    store.disable()
+                else:
+                    return self._json({"error": "Route inconnue"}, 404)
+            except store.Locked:
+                return self._locked()
+            except (KeyError, ValueError, TypeError) as e:
+                return self._json({"error": str(e) if isinstance(e, ValueError) else "Requête invalide"}, 400)
+            return self._json(store.status())
 
         def log_message(self, fmt, *args):  # pas de journal des requêtes (les URL contiennent des chemins de dossiers)
             pass

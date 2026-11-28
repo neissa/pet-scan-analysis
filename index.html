@@ -146,6 +146,8 @@
   details.subsec { margin-top: 8px; } details.subsec > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; color: var(--label-2); }
   #ftbl td.ok { white-space: nowrap; } #ftbl button { padding: 0 5px; min-width: 0; min-height: 0; }   /* actions d'une lésion suivie */
   #dlist { overflow-wrap: anywhere; }
+  #secu input { font: inherit; color: var(--label); min-height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); padding: 3px 10px; }
+  #secu input[type=checkbox] { min-height: 0; } #smsg:empty { display: none; }
   td.up { color: var(--up); } td.down { color: var(--down); }   /* évolution d'un point de fixation : hausse / baisse */
   /* indice de pertinence : nombre + classe écrite (la couleur ne porte pas seule l'information) */
   td.rel { text-align: left; white-space: nowrap; } td.rel summary { cursor: pointer; list-style: none; } td.rel summary::-webkit-details-marker { display: none; }
@@ -338,6 +340,23 @@
         <button id="ddel">Supprimer…</button>
       </div>
       <div id="dlist" class="hint"></div>
+      <!-- Protection du dossier de données (store.py) : phrase secrète envoyée en POST, gardée en mémoire du serveur seulement -->
+      <fieldset class="layers" id="secu">
+        <legend>Protection des données</legend>
+        <p id="sstate" class="hint" role="status" aria-live="polite"></p>
+        <div id="sunlock" hidden>
+          <label class="row"><span>Phrase secrète</span><input type="password" id="sphrase" autocomplete="current-password"></label>
+          <div class="btns"><button id="sopen" class="primary">Déverrouiller</button></div>
+        </div>
+        <div id="senable" hidden>
+          <label class="row"><span>Nouvelle phrase secrète (8 caractères au moins)</span><input type="password" id="snew" autocomplete="new-password" minlength="8"></label>
+          <label class="row"><span>Confirmer la phrase</span><input type="password" id="snew2" autocomplete="new-password"></label>
+          <p class="warn">⚠ Phrase oubliée = données perdues : aucune récupération possible.</p>
+          <div class="btns"><button id="son">Chiffrer les données…</button></div>
+        </div>
+        <div id="sopenbox" class="btns" hidden><button id="slock">Verrouiller maintenant</button><button id="soff">Déchiffrer…</button></div>
+        <p id="smsg" class="warn" role="alert"></p>
+      </fieldset>
     </details>
 
     <p class="note">Recherche uniquement, pas un dispositif médical. Molette sur une image : coupe suivante / précédente (Maj = ×10 ;
@@ -1357,7 +1376,8 @@ async function loadRefs() {
   $("frefs").hidden = $("fapply").disabled = !r.refs.length;
   const c = r.refs.find(x => x.key === r.current);
   if (c) $("frefs").value = c.key;
-  $("fbanner").textContent = c ? `Patient reconnu : ${c.n} lésion(s) de référence (${c.ref_date}).`
+  $("fbanner").textContent = r.locked ? "Données verrouillées : déverrouillez-les dans « Données enregistrées » pour voir les références."
+    : c ? `Patient reconnu : ${c.n} lésion(s) de référence (${c.ref_date}).`
     : r.refs.length ? "Pas de référence reconnue pour ce patient : choisissez-en une dans la liste (même patient) ou définissez-en une."
     : "Aucune référence : cochez les lésions retenues (✓) puis « Définir comme référence ».";
   fkey = r.current;
@@ -1621,6 +1641,9 @@ $("fcurves").onchange = e => { if (e.target.id === "fcmet") { fcurveMet = e.targ
 const lsKeys = () => { const k = []; try { for (let i = 0; i < localStorage.length; i++) k.push(localStorage.key(i)); } catch {} return k; };
 const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // favoris et choix ✓, par dossier
 async function loadData() {
+  const s = await loadSecu();
+  for (const id of ["dprev", "ddel", "drecent", "dwhat"]) $(id).disabled = !s.ouvert;
+  if (!s.ouvert) { $("dinv").textContent = "Données verrouillées : saisissez la phrase secrète pour les voir."; $("dwhat").replaceChildren(); return; }
   const [d, refs] = await Promise.all([fetch("/data").then(x => x.json()), fetch("/refs").then(x => x.json())]);
   const favs = lsFav().length, prefs = lsKeys().length - favs;
   $("dinv").textContent = `Appli : ${d.patients} patient(s) pseudonymisé(s), ${d.lesions} lésion(s), ${d.dates} date(s) ; ${d.fichiers.length} fichier(s), ${ko(d.octets)}. ` +
@@ -1649,6 +1672,36 @@ $("ddel").onclick = async () => {
 };
 $("drecent").onchange = async () => { await fetch(`/settings?recent_on=${$("drecent").checked ? 1 : 0}`); loadData(); };
 $("datasec").ontoggle = () => { if ($("datasec").open) loadData(); };
+// --- Protection des données : chiffrement (store.py). La phrase n'est envoyée qu'en corps POST, puis le champ est vidé. ---
+async function loadSecu() {
+  const s = await fetch("/secu").then(x => x.json());
+  $("sunlock").hidden = s.ouvert;
+  $("senable").hidden = !s.ouvert || s.chiffre;
+  $("sopenbox").hidden = !s.ouvert || !s.chiffre;
+  $("son").disabled = !s.crypto;
+  $("sstate").textContent = s.chiffre ? (s.ouvert ? "Fichiers chiffrés, déverrouillés pour cette session." : "Fichiers chiffrés et verrouillés.")
+    : s.crypto ? "Fichiers en clair (chiffrement désactivé)."
+    : "Fichiers en clair. Chiffrement indisponible : bibliothèque « cryptography » absente (pip install -e .[chiffrement] ; absente aussi de l'appli Android).";
+  return s;
+}
+async function secuPost(path, body) {
+  const r = await post(path, body || {});
+  $("smsg").textContent = r.error || "";
+  await loadData(); if (shape) loadRefs();
+  return r;
+}
+$("son").onclick = async () => {
+  const a = $("snew").value;
+  if (a !== $("snew2").value) { $("smsg").textContent = "Les deux phrases diffèrent."; return; }
+  if (!confirm("Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
+               "définitivement perdues : aucune récupération n'est possible.")) return;
+  $("snew").value = $("snew2").value = "";
+  await secuPost("/secu/enable", { phrase: a });
+};
+$("sopen").onclick = () => { const p = $("sphrase").value; $("sphrase").value = ""; return secuPost("/secu/unlock", { phrase: p }); };
+$("sphrase").onkeydown = e => { if (e.key === "Enter") $("sopen").click(); };
+$("slock").onclick = () => secuPost("/secu/lock");
+$("soff").onclick = () => confirm("Déchiffrer : les fichiers seront réécrits en clair sur le disque.") && secuPost("/secu/disable");
 
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();
