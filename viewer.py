@@ -123,7 +123,7 @@ def measure(suv, spacing, view, i, fx, fy, pct, ctv=None, source="pet", tol=50, 
     if view == "mip":
         source = "pet"
     if source == "ct" and ctv is None:
-        return {"error": "pas de CT dans ce dossier"}
+        return {"error": "pas de CT dans cette séance : mesurez sur le TEP"}
     img = mip if (view == "mip" and mip is not None) else _slice_off(ctv if source == "ct" else suv, view, i, off,
                                                                       -1000 if source == "ct" else 0)
     nr, nc = img.shape
@@ -132,7 +132,7 @@ def measure(suv, spacing, view, i, fx, fy, pct, ctv=None, source="pet", tol=50, 
     res = (measure_tolerance(img, spacing[rr], spacing[cc], r, c, tol) if source == "ct"
            else measure_region(img, spacing[rr], spacing[cc], r, c, pct))
     if res is None:
-        return {"error": "aucune activité autour du point"}
+        return {"error": "aucune fixation autour du point : cliquez au centre de la structure"}
     frac = lambda pts: [[(c + 0.5) / nc, (r + 0.5) / nr] for r, c in pts]  # (ligne, col) -> [x, y]
     res["axes"], res["perp"], res["boundary"] = frac(res["axes"]), frac(res["perp"]), frac(res["boundary"])
     return res
@@ -315,6 +315,28 @@ def _hu_at(ctv, peak):
 NEW_SCAN, NEW_MAX = 100, 30  # nouvelles fixations : mesurées (par SUVmax décroissant), puis affichées (par pertinence)
 
 
+class Cancelled(Exception):
+    """Calcul long annulé par l'utilisateur (/cancel) : levé entre deux étapes, jamais au milieu d'une écriture."""
+
+
+def load_error(e):
+    """Message affiché quand la lecture d'un dossier échoue : ce qui ne va pas et que faire, sans trace technique ni chemin.
+    Les SystemExit de petscan sont déjà rédigés pour l'utilisateur ; toute autre erreur = fichiers illisibles."""
+    if isinstance(e, SystemExit):
+        return str(e)
+    return "Lecture du dossier impossible : des fichiers DICOM sont illisibles ou incomplets. Vérifiez le dossier (copie terminée ?), puis réessayez."
+
+
+# Messages d'erreur renvoyés à la page (_json({"error": …})) : une phrase, ce qui ne va pas puis que faire
+NO_VOLUME = "Aucune séance ouverte : ouvrez d'abord un dossier DICOM."
+NO_REF = "Référence introuvable : elle a peut-être été supprimée. Choisissez-en une autre dans la liste de l'onglet Suivi."
+BAD_REQUEST = "Requête invalide : rechargez la page, puis réessayez."
+NOT_FOLDER = "Dossier introuvable : vérifiez le chemin ou choisissez le dossier avec le sélecteur."
+HTTP_ERRORS = {403: "Requête refusée : ouvrez NETScan depuis son adresse locale (http://127.0.0.1), puis réessayez.",
+               404: "Adresse inconnue du serveur local : rechargez la page.",
+               413: "Envoi trop volumineux : effacez quelques mesures, puis réessayez."}
+
+
 def local_shift(ct_ref, ctv, shift, vox, spacing):
     """Décalage global raffiné autour du point vox (repère de référence) : squelette du CT dans ±40 mm, recherche à ±15 mm.
     Peu d'os autour (score < 0,5) ou pas de CT : décalage global inchangé."""
@@ -337,7 +359,7 @@ def rigid_shift(rigid, shift, vox):
 
 
 def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
-          ref_spacing=None, liver=None, rigid=None):
+          ref_spacing=None, liver=None, rigid=None, tick=None):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
     par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
@@ -346,12 +368,16 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     grille native, jamais interpolées). liver : SUL moyen de la référence foie (indice de pertinence des nouvelles).
     rigid : (M, off) de `refine_rigid` si retenue, appliquée aux positions mémorisées (`rigid_shift`) : TEP jamais rééchantillonné.
     Retourne ({id: mesure ou None hors champ}, [nouvelles, par pertinence décroissante], nombre de nouvelles détectées) ;
-    seules les NEW_SCAN plus intenses (SUVmax) sont mesurées et triées."""
+    seules les NEW_SCAN plus intenses (SUVmax) sont mesurées et triées.
+    tick(étape, fraction) : appelé entre deux lésions (progression ; peut lever Cancelled pour arrêter)."""
+    tick = tick or (lambda step, f: None)
     ure = ureter_paths(labels, spacing) if labels is not None else []
     cache = {} if cache is None else cache
     rows = {}
     k = [a / b for a, b in zip(ref_spacing or spacing, spacing)]
-    for les in m["lesions"]:
+    n = len(m["lesions"])
+    for j, les in enumerate(m["lesions"]):
+        tick(f"Mesure des lésions ({j + 1} sur {n})…", j / max(n, 1))
         vox = [v * s for v, s in zip(les["vox"], k)]
         if les["id"] not in cache:
             cache[les["id"]] = local_shift(ct_ref, ctv, rigid_shift(rigid, shift, vox), vox, spacing)
@@ -361,6 +387,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
         rows[les["id"]] = r
     new, total = [], 0
     if thr is not None:
+        tick("Recherche des nouvelles fixations…", None)
         sp = np.array(spacing)
         # une lésion suivie couvre au moins 20 mm autour de son pic (davantage si elle est grosse)
         found = [(np.array(r["peak"]), max(20.0, 10 * (3 * r["vol_ml"] / (4 * np.pi)) ** (1 / 3) + 10)) for r in rows.values() if r]
@@ -447,6 +474,15 @@ class State:
         self.progress = self.cmp_progress = None  # avancement 0..1 du chargement en cours (None = inconnu)
         self._lock = threading.Lock()
         self._refct = (None, None)  # (dossier, CT) de la séance de référence du suivi, relu une fois
+        # --- progression et annulation des calculs longs : drapeau coopératif vérifié entre deux étapes (lecture d'un lot de
+        # fichiers, lésion suivante) ; jamais pendant l'écriture du résultat, donc l'état reste celui d'avant l'annulation ---
+        self.cancel = {w: threading.Event() for w in ("load", "compare", "follow")}
+        self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
+
+    def check(self, what):
+        """Lève Cancelled si l'annulation de `what` a été demandée."""
+        if self.cancel[what].is_set():
+            raise Cancelled(what)
 
     def set(self, suv, spacing, ctv, patient=None, folder="", sul=None, origin=None):
         self.sul = sul or sul_info(None, None, None)  # facteur SUV -> SUL ; repli SUV poids sans taille ni sexe
@@ -467,12 +503,15 @@ class State:
             self._ref = (key, liver_reference(suv, labels, spacing, self.sul["factor"]))
         return self._ref[1]
 
-    def ref_ct(self, folder):
-        """CT de la séance de référence sur sa grille TEP, relu depuis son dossier puis gardé ; None si absent."""
+    def ref_ct(self, folder, progress=None):
+        """CT de la séance de référence sur sa grille TEP, relu depuis son dossier puis gardé ; None si absent.
+        progress(f) : avancement 0..1 (peut lever Cancelled : rien n'est alors gardé)."""
         if self._refct[0] != folder:
             try:
-                suv, sp, origin = load_suv(folder)
-                self._refct = (folder, load_ct(folder, suv.shape, sp, origin))
+                suv, sp, origin = load_suv(folder, _scaled(progress, 0, 0.5))
+                self._refct = (folder, load_ct(folder, suv.shape, sp, origin, progress=_scaled(progress, 0.5, 1)))
+            except Cancelled:
+                raise
             except (Exception, SystemExit):  # dossier déplacé ou sans TEP : suivi sans CT de référence
                 self._refct = (folder, None)
         return self._refct[1]
@@ -537,6 +576,9 @@ class State:
         ctv = self._ctcache.get(uid)
         if ctv is not None:  # série déjà en mémoire : bascule instantanée
             self._swap_ct(uid, ctv)
+            with self._lock:
+                if self.status != "loading":  # efface une erreur ou une annulation précédente : la page lit « ready »
+                    self.status, self.message = "ready", ""
             return True
         with self._lock:
             if self.status == "loading":
@@ -556,12 +598,15 @@ class State:
 
     def _reload_ct(self, uid):
         vol, cts, cache = self.vol, self.cts, self._ctcache
+        self.cancel["load"].clear()
         try:
             ctv = load_ct(vol[4], vol[0].shape, vol[1], cts["origin"], uid, cts["series"], progress=self._set_progress)
+        except Cancelled:
+            self.status, self.message = "cancelled", "Chargement du CT annulé : la couche CT affichée reste la même."
         except SystemExit as e:
-            self.status, self.message = "error", str(e)
+            self.status, self.message = "error", load_error(e)
         except Exception as e:
-            self.status, self.message = "error", f"{type(e).__name__} : {e}"
+            self.status, self.message = "error", load_error(e)
         else:
             cache[uid] = ctv
             self._swap_ct(uid, ctv)
@@ -589,12 +634,15 @@ class State:
                 return False
             self.cmp_status, self.cmp_message = "loading", "Chargement de la séance B…"
             self.cmp_progress = None
+            self.cancel["compare"].clear()
         threading.Thread(target=self._load_compare, args=(folder, self.vol), daemon=True).start()
         return True
 
     def _load_compare(self, folder, vol):
         try:
-            prog = lambda f: setattr(self, "cmp_progress", f)
+            def prog(f):
+                self.check("compare")
+                self.cmp_progress = f
             suv, spacing, origin = load_suv(folder, _scaled(prog, 0, 0.35))
             series = ct_series(folder, _scaled(prog, 0.35, 0.45))
             ctb = load_ct(folder, suv.shape, spacing, origin, default_ct_uid(series, origin) if series else None, series,
@@ -612,16 +660,19 @@ class State:
                 shift, score = (0, 0, 0), None  # pas de CT pour recaler : on garde l'alignement des grilles, sans recalage
             else:
                 self.cmp_message = "Recalage des deux séances…"
-                self.cmp_progress = 0.85
+                prog(0.85)
                 shift, score = estimate_shift(vol[2], ctb)
             shift = tuple(int(s) for s in shift)
             native = (native_suv, spacing, shift) if warning else None  # SUV de B lues sur sa grille native (`_add_b`)
             aligned = (shift_volume(suv, shift, vol[0].shape, 0.0),
                        shift_volume(ctb, shift, vol[0].shape, -1000) if ctb is not None else None)
+            self.check("compare")  # dernière chance avant de remplacer la séance B
+        except Cancelled:
+            self.cmp_status, self.cmp_message = "cancelled", "Comparaison annulée : la séance B n'a pas été chargée."
         except SystemExit as e:
-            self.cmp_status, self.cmp_message = "error", str(e)
+            self.cmp_status, self.cmp_message = "error", load_error(e)
         except Exception as e:
-            self.cmp_status, self.cmp_message = "error", f"{type(e).__name__} : {e}"
+            self.cmp_status, self.cmp_message = "error", load_error(e)
         else:
             if self.vol is vol:  # la séance A n'a pas changé pendant le calcul
                 self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score,
@@ -636,10 +687,12 @@ class State:
                 return False
             self.status, self.message = "loading", f"Chargement de {folder}…"
             self.progress = None  # sinon la barre repartirait de la valeur finale du chargement précédent (100 %)
+            self.cancel["load"].clear()
         threading.Thread(target=self._load, args=(folder,), daemon=True).start()
         return True
 
     def _set_progress(self, f):
+        self.check("load")  # appelé entre deux lots de fichiers lus : point d'annulation
         self.progress = f
 
     def _load(self, folder):
@@ -649,10 +702,14 @@ class State:
             uid = default_ct_uid(series, origin) if series else None
             ctv = load_ct(folder, suv.shape, spacing, origin, uid, series, _scaled(self._set_progress, 0.6, 1))
             patient, sul = read_patient_info(folder), read_sul(folder)
+            self.check("load")  # dernière chance avant de remplacer la séance affichée
+        except Cancelled:
+            self.status = "cancelled"
+            self.message = "Chargement annulé : la séance affichée reste inchangée." if self.vol else "Chargement annulé."
         except SystemExit as e:  # `load_suv` signale « aucune série PET » par SystemExit : ne pas tuer le serveur
-            self.status, self.message = "error", str(e)
+            self.status, self.message = "error", load_error(e)
         except Exception as e:
-            self.status, self.message = "error", f"{type(e).__name__} : {e}"
+            self.status, self.message = "error", load_error(e)
         else:
             self.set(suv, spacing, ctv, patient, folder, sul, (float(origin[0][0]), origin[1], origin[2]))
             if series:
@@ -710,6 +767,11 @@ def make_handler(state):
         def _json(self, obj, code=200):
             self._send(json.dumps(obj).encode(), "application/json", code)
 
+        def send_error(self, code, message=None, explain=None):
+            """Toute erreur HTTP en JSON (la page ne sait pas lire la page d'erreur HTML) : ce qui ne va pas, que faire."""
+            self.close_connection = True
+            self._json({"error": HTTP_ERRORS.get(code, BAD_REQUEST)}, code)
+
         def _allowed(self, mutating):
             # Hôte local uniquement (anti DNS-rebinding) ; les actions qui changent l'état refusent les requêtes inter-sites.
             if self.headers.get("Host", "").rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
@@ -719,7 +781,8 @@ def make_handler(state):
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            if not self._allowed(u.path in ("/open", "/browse", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow")):
+            if not self._allowed(u.path in ("/open", "/browse", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow",
+                                            "/cancel")):
                 return self.send_error(403)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps
             if u.path == "/secu":  # état du verrou et du chiffrement (jamais de donnée)
@@ -734,12 +797,12 @@ def make_handler(state):
                     return self._json(store.preview(q["what"], q.get("key")))
                 if u.path == "/data/delete":
                     if q.get("confirm") != "1":
-                        return self._json({"error": "Confirmation requise"}, 400)
+                        return self._json({"error": "Suppression non confirmée : relancez « Supprimer… » et confirmez."}, 400)
                     return self._json({"deleted": store.delete(q["what"], q.get("key"))})
                 if u.path == "/data/export":  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
                     m = store.export_map(q["key"], q.get("dossier") == "1")
                     if not m:
-                        return self._json({"error": "Référence introuvable"}, 404)
+                        return self._json({"error": NO_REF}, 404)
                     return self._send(json.dumps(m, ensure_ascii=False, indent=1).encode(), "application/json",
                                       extra={"Content-Disposition": 'attachment; filename="suivi-pseudonymise.json"'})
                 if u.path == "/settings":
@@ -758,21 +821,21 @@ def make_handler(state):
                     except (KeyError, ValueError):
                         raise
                     except Exception as e:
-                        return self._json({"error": f"Avis impossible : {type(e).__name__}"})
+                        return self._json({"error": "Avis impossible à calculer pour cette référence : réappliquez le suivi, puis réessayez."})
                 # --- vignettes par lésion (grille JSON, puis une image par lésion et par date) ---
                 if u.path == "/thumbs":
                     g = self._thumb_grid(vol, q["key"])
-                    return self._json({k: v for k, v in g.items() if k != "crops"} if g else {"error": "Référence introuvable"})
+                    return self._json({k: v for k, v in g.items() if k != "crops"} if g else {"error": NO_REF})
                 if u.path == "/thumb":
                     g = self._thumb_grid(vol, q["key"])
                     crop = g and g["crops"].get((q["date"], q["lesion"]))
                     if not crop or q.get("view", "axial") not in ("axial", "coronal") or q.get("cmap", "hot") not in CMAPS:
-                        return self._json({"error": "Vignette indisponible"}, 404)
+                        return self._json({"error": "Vignette indisponible : appliquez le suivi à cette séance pour la créer."}, 404)
                     return self._send(thumb_png(crop, q.get("view", "axial"), g["vmax"], q.get("cmap", "hot")), "image/png")
                 if u.path == "/ref":
                     m = store.load_map(q["key"])
                     if not m:
-                        return self._json({"error": "Référence introuvable"})
+                        return self._json({"error": NO_REF})
                     # le chemin du dossier de référence n'est montré que par son dernier segment
                     return self._json({**{k: v for k, v in m.items() if k != "folder"}, "folder_name": Path(m.get("folder") or "").name,
                                        "dates_sorted": sorted(m["dates"], key=store.date_key)})
@@ -781,20 +844,31 @@ def make_handler(state):
                     return self._send(Path(os.environ.get("PETSCAN_INDEX") or Path(__file__).with_name("index.html")).read_bytes(), "text/html; charset=utf-8")
                 if u.path == "/status":
                     return self._json({"status": state.status, "message": state.message, "loaded": vol is not None, "progress": state.progress})
+                if u.path == "/cancel":  # annulation coopérative : chargement de A (ou du CT), de la séance B, ou suivi
+                    what = q["what"]
+                    if what not in state.cancel:
+                        raise ValueError("annulation inconnue")
+                    running = {"load": state.status == "loading", "compare": state.cmp_status == "loading", "follow": state.ftask is not None}[what]
+                    if running:
+                        state.cancel[what].set()
+                    return self._json({"cancelling": running})
+                if u.path == "/fstatus":  # étape et avancement du suivi en cours (progress None : durée inconnue)
+                    t = state.ftask
+                    return self._json({"running": t is not None, **(t or {"step": "", "progress": None})})
                 if u.path == "/open":
                     folder = q["folder"]
                     if not Path(folder).is_dir():
-                        return self._json({"error": f"Dossier introuvable : {folder}"}, 400)
+                        return self._json({"error": NOT_FOLDER}, 400)
                     return self._json({"started": state.open(folder)})
                 if u.path == "/browse":
                     return self._json({"folder": browse() if BROWSE else None})
                 if u.path == "/ctseries":
                     started = state.open_ct(q["uid"])
-                    return self._json({"error": "Série CT inconnue"}, 400) if started is None else self._json({"started": started})
+                    return self._json({"error": "Série CT introuvable dans ce dossier : choisissez une autre couche CT."}, 400) if started is None else self._json({"started": started})
                 if u.path == "/compare":  # charge une 2e séance du même patient et la recale sur la séance courante
                     folder = q["folder"]
                     if not Path(folder).is_dir():
-                        return self._json({"error": f"Dossier introuvable : {folder}"}, 400)
+                        return self._json({"error": NOT_FOLDER}, 400)
                     return self._json({"started": state.open_compare(folder)})
                 if u.path == "/cstatus":
                     c, pa = state.cmp, (vol[3] if vol else {})
@@ -810,7 +884,7 @@ def make_handler(state):
                 if u.path == "/info" and vol is None:
                     return self._json({"loaded": False, "browse": BROWSE, "recent": recent()})
                 if vol is None:
-                    return self._json({"error": "Aucun volume chargé"}, 503)
+                    return self._json({"error": NO_VOLUME}, 503)
                 suv, spacing, ctv, patient, folder = vol
                 if u.path == "/info":
                     return self._json({"loaded": True, "shape": suv.shape, "spacing": spacing, "suv_max": float(suv.max()),
@@ -822,7 +896,7 @@ def make_handler(state):
                     # scope=global : volume entier, au pas de 3 voxels.
                     cb = state.cmp
                     if cb is None or ctv is None or cb["ctv"] is None:
-                        return self._json({"error": "L'alignement automatique demande le CT des deux séances."})
+                        return self._json({"error": "Alignement automatique impossible : il faut le CT des deux séances. Alignez à la main avec les curseurs."})
                     da, db = self._off(q, "oa"), self._off(q, "ob")
                     if q.get("scope") == "local":
                         c = tuple(min(max(v, 0), n - 1) for v, n in zip(self._off(q, "c", 100_000), suv.shape))  # indices de coupes, ramenés dans le volume
@@ -833,18 +907,27 @@ def make_handler(state):
                 if u.path == "/patient":
                     return self._json(patient)
                 if u.path == "/follow":
+                    with state._lock:  # un seul suivi à la fois (double clic, deux onglets)
+                        if state.ftask is not None:
+                            return self._json({"error": "Un suivi est déjà en cours : attendez la fin ou annulez-le."}, 409)
+                        state.ftask = {"step": "Préparation du suivi…", "progress": None}
+                        state.cancel["follow"].clear()
                     try:
                         return self._json(self._follow(vol, q["key"], float(q["thr"]) if q.get("thr") else None, float(q.get("vmin", 0.1))))
+                    except Cancelled:
+                        return self._json({"error": "Suivi annulé : les résultats précédents restent affichés.", "cancelled": True})
                     except (KeyError, ValueError):
                         raise
                     except Exception as e:  # pas de trace (ni chemin) dans la console : un message pour la page
-                        return self._json({"error": f"Suivi impossible : {type(e).__name__}"})
+                        return self._json({"error": "Suivi impossible sur cette séance : vérifiez que la référence est la bonne pour ce patient, puis réessayez."})
+                    finally:
+                        state.ftask = None
                 if u.path == "/lesions":
                     org = state.organs  # organes pas encore calculés : pas de champs « organe » ni « physio », l'interface relance /lesions
                     if q["thr"] == "percist":  # seuil de la référence hépatique (SUL) ramené en SUV
                         ref = org is not None and state.liver_ref(suv, org[0], spacing)
                         if not ref:
-                            return self._json({"error": "Seuil PERCIST indisponible : pas de référence foie"})
+                            return self._json({"error": "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."})
                         q["thr"] = ref["seuil_suv"]
                     les = analyze(suv, float(np.prod(spacing)) / 1000, float(q["thr"]), spacing, state.sul["factor"],
                                   org[0] if org is not None else None)
@@ -865,14 +948,14 @@ def make_handler(state):
                     return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
                 if u.path == "/percist":  # unité (SUL ou repli SUV) et référence hépatique ; les lésions restent dans /lesions
                     org, si = state.organs, state.sul
-                    ref, msg = None, ("Référence foie indisponible : pas de CT" if ctv is None
-                                      else "Référence foie : en attente des organes…" if org is None else "")
+                    ref, msg = None, ("Référence foie indisponible : pas de CT dans cette séance ; utilisez le seuil manuel." if ctv is None
+                                      else "Référence foie : segmentation des organes en cours…" if org is None else "")
                     if org is not None:
                         try:
                             ref = state.liver_ref(suv, org[0], spacing)
                         except Exception as e:
-                            return self._json({"error": f"Référence foie : {type(e).__name__} : {e}"})
-                        msg = ref["msg"] if ref else "Référence foie indisponible : foie introuvable ou trop petit"
+                            return self._json({"error": "Référence foie impossible à calculer : utilisez le seuil manuel."})
+                        msg = ref["msg"] if ref else "Référence foie indisponible : foie introuvable ou trop petit ; utilisez le seuil manuel."
                     pool = blood_pool_reference(suv, org[0], spacing, si["factor"]) if org is not None else None
                     return self._json({**si, "ref": ref, "ref_msg": msg, "pool": pool, "computing": ctv is not None and org is None})
                 if u.path == "/img":
@@ -892,7 +975,7 @@ def make_handler(state):
                     else:
                         frame, sp = self._mip_source(q, spacing)
                     if frame is False:
-                        return self._json({"error": "MIP en cours de calcul"}, 503)
+                        return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."}, 503)
                     split = round(min(max(float(q.get("split", 0.5)), 0), 1), 3)
                     b = (cmpd["suv"], cmpd["ctv"]) if cmpd else None
                     labels = org[0] if q.get("organs") == "1" and org else None
@@ -914,7 +997,7 @@ def make_handler(state):
                     try:
                         return self._json({"status": "ready", "nodes": state.nodes_of(vol, org[0])})
                     except Exception as e:
-                        return self._json({"error": f"Détection des ganglions impossible : {type(e).__name__}"})
+                        return self._json({"error": "Détection des ganglions impossible sur cette séance : le reste de l'analyse reste disponible."})
                 if u.path == "/organ_at":
                     org = state.organs
                     if not org:
@@ -928,7 +1011,7 @@ def make_handler(state):
                     suv_m, ctv_m = (cmpd["suv"], cmpd["ctv"]) if cmpd else (suv, ctv)
                     frame, sp = (None, spacing) if (cmpd and q["view"] == "mip") else self._mip_source(q, spacing)
                     if frame is False:
-                        return self._json({"error": "MIP en cours de calcul"})
+                        return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."})
                     return self._json(measure(suv_m, sp, q["view"], int(q["i"]), float(q["fx"]), float(q["fy"]),
                                               float(q.get("pct", 50)), ctv_m, q.get("source", "pet"), float(q.get("tol", 50)), frame,
                                               self._off(q, "ob" if cmpd else "oa")))
@@ -936,29 +1019,33 @@ def make_handler(state):
             except store.Locked:
                 return self._locked(u.path)
             except (KeyError, ValueError):
-                if u.path.startswith(("/data", "/ref", "/follow", "/settings", "/avis", "/thumb")):  # routes lues par la page en JSON
-                    return self._json({"error": "Requête invalide"}, 400)
                 return self.send_error(400)
+            except Exception:  # pas de trace (ni chemin) dans la console ni dans la page : une phrase lisible
+                return self._json({"error": "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."}, 500)
 
         def _session(self, vol):
             """(organes ou None, date de l'examen, message d'erreur) de la séance courante, pour mesurer aux positions mémorisées."""
             org = state.organs
             if vol[2] is not None and org is None:  # sans organes, l'urine de la vessie et des reins ne serait pas écartée
-                return None, None, "Organes en cours de calcul : réessayez dans quelques secondes"
+                return None, None, "Segmentation des organes en cours : réessayez dans quelques secondes."
             date = vol[3].get("Date de l'examen")
             if not date:
-                return None, None, "Date de l'examen absente des en-têtes"
+                return None, None, "Date de l'examen absente des fichiers DICOM : le suivi en a besoin. Ouvrez une séance qui la contient."
             return (org[0] if org else None), date, None
 
         def _follow(self, vol, key, thr, vmin):
             """Applique la carte de référence `key` à la séance courante (recalage puis mesure de chaque lésion mémorisée)."""
             m = store.load_map(key)
             if not m:
-                return {"error": "Référence introuvable"}
+                return {"error": NO_REF}
             suv, spacing, ctv, patient, folder = vol
             labels, date, err = self._session(vol)
             if err:
                 return {"error": err}
+            def tick(step, frac=None):  # étape affichée par /fstatus ; point d'annulation coopératif (/cancel?what=follow)
+                state.check("follow")
+                state.ftask = {"step": step, "progress": frac}
+
             f = state.follow
             sp_ref = tuple(m.get("spacing") or spacing)
             regrid = not same_grid(sp_ref, spacing)
@@ -967,11 +1054,15 @@ def make_handler(state):
                 if date == m["ref_date"]:
                     shift, score, method = (0, 0, 0), None, "séance de référence"
                 else:
-                    ct_ref = state.ref_ct(m["folder"]) if ctv is not None and m.get("folder") else None
+                    tick("Lecture du CT de la référence…")
+                    ct_ref = (state.ref_ct(m["folder"], lambda p: tick("Lecture du CT de la référence…", p))
+                              if ctv is not None and m.get("folder") else None)
                     if ct_ref is not None and regrid:  # CT de référence ramené à l'espacement de cette séance (même origine)
                         ct_ref = resample(ct_ref, sp_ref, spacing, order=1, fill=-1000)
                     if ct_ref is not None:
+                        tick("Recalage sur le squelette (CT)…")
                         shift, score = estimate_shift(ct_ref, ctv)
+                        tick("Recalage fin (rotation)…")
                         method = "squelette (CT)"
                         rig, rinfo = refine_rigid(ct_ref, ctv, shift, spacing)  # retenue seulement si nettement meilleure
                         rig = rig if rinfo["use"] else None
@@ -979,11 +1070,13 @@ def make_handler(state):
                         o_ref, o_cur = m.get("origin") or (0, 0, 0), state.origin or (0, 0, 0)
                         shift, score = tuple(round((a - b) / s) for a, b, s in zip(o_ref, o_cur, spacing)), None
                         method = "coordonnées DICOM (CT de référence indisponible)"
-                f = state.follow = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
-                                    "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
+                f = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
+                     "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
             rows, new, total = track(m, suv, spacing, state.sul["factor"], labels, f["shift"], f["ct_ref"], ctv, thr, vmin, f["cache"],
-                                     sp_ref if regrid else None, self._liver_mean(vol, labels), f["rigid"])
+                                     sp_ref if regrid else None, self._liver_mean(vol, labels), f["rigid"], tick)
+            state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
             f["rows"], f["date"] = rows, date
+            state.follow = f  # seulement une fois complet : une annulation laisse le suivi précédent intact
             mm, ri = (lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)), f["rigid_info"]
             warn = (f"Grille différente de la référence ({mm(sp_ref)} → {mm(spacing)} mm) : CT de référence rééchantillonné "
                     "(linéaire) pour le recalage et positions converties en mm ; SUV mesurées sur la grille native de cette séance "
@@ -1047,14 +1140,14 @@ def make_handler(state):
         def _avis(self, vol, key):
             """Avis de la méthode choisie pour la carte `key` (voir `_avis_dates`)."""
             m, dates = self._avis_dates(vol, key)
-            return methods.avis(m, dates) if m else {"error": "Référence introuvable"}
+            return methods.avis(m, dates) if m else {"error": NO_REF}
 
         # --- rapport PDF du suivi (POST /followup.pdf) : construit sans identité à partir de la carte et de l'avis ---
         def _followup_pdf(self, req, vol):
             """(octets du PDF, None) ou (None, message d'erreur)."""
             m, dates = self._avis_dates(vol, str(req["key"]))
             if not m:
-                return None, "Référence introuvable"
+                return None, NO_REF
             return build_followup_pdf(m, methods.avis(m, dates), dates, self._thumb_sheet(vol, str(req["key"]))), None
 
         # --- vignettes par lésion : grille (lésions retenues × dates) et planche du PDF ---
@@ -1102,7 +1195,7 @@ def make_handler(state):
             if path == "/ref/update" and req.get("op") == "method":  # type de cancer + méthode, mémorisés avec le patient
                 m = store.load_map(req["key"])
                 if not m:
-                    return {"error": "Référence introuvable"}
+                    return {"error": NO_REF}
                 m["analyse"] = methods.choose(req["cancer"], req["methode"])
                 store.save_map(req["key"], m)
                 return {"ok": True}
@@ -1119,7 +1212,7 @@ def make_handler(state):
             if path == "/ref/define":
                 key = store.patient_key(patient, create=True)
                 if not key:
-                    return {"error": "Identifiant du patient absent des en-têtes : référence impossible"}
+                    return {"error": "Identifiant du patient absent des fichiers DICOM : impossible de créer une référence pour cette séance."}
                 if store.load_map(key) and not req.get("replace"):
                     return {"exists": True}
                 lesions, values = [], {}
@@ -1140,14 +1233,14 @@ def make_handler(state):
             key = req["key"]
             m = store.load_map(key)
             if not m:
-                return {"error": "Référence introuvable"}
+                return {"error": NO_REF}
             f = state.follow
             followed = f and f["key"] == key and f["vol"] is suv and "rows" in f
             if path == "/ref/record":
                 if date == m["ref_date"]:
-                    return {"error": "Cette séance est la référence : ses valeurs sont déjà enregistrées"}
+                    return {"error": "Cette séance est la référence : ses valeurs sont déjà enregistrées, rien à ajouter."}
                 if not followed:
-                    return {"error": "Appliquez d'abord le suivi à cette séance"}
+                    return {"error": "Suivi pas encore appliqué à cette séance : cliquez d'abord sur « Appliquer le suivi »."}
                 m["dates"][date] = {"shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing), "values": {k: _vals(r) for k, r in f["rows"].items()},
                                  **self._cond(vol, labels)}
                 for l in m["lesions"]:
@@ -1161,7 +1254,7 @@ def make_handler(state):
                 if date == m["ref_date"]:
                     r = meas(cur)
                     if r is None:
-                        return {"error": "Point hors du volume"}
+                        return {"error": "Point hors de l'image : cliquez dans le volume, puis réessayez."}
                     les["vox"] = r["peak"]
                     m["dates"][date]["values"][lid] = _vals(r)
                 elif followed:  # ramené dans le repère de la référence (décalage raffiné autour du point, puis grille de la référence)
@@ -1169,7 +1262,7 @@ def make_handler(state):
                     d = local_shift(f["ct_ref"], ctv, rigid_shift(f.get("rigid"), f["shift"], p), p, spacing)
                     les["vox"] = [int(round((c - s) * b / a)) for c, s, a, b in zip(cur, d, m.get("spacing") or spacing, spacing)]
                 else:
-                    return {"error": "Appliquez d'abord le suivi à cette séance"}
+                    return {"error": "Suivi pas encore appliqué à cette séance : cliquez d'abord sur « Appliquer le suivi »."}
                 les["mm"] = to_mm(les["vox"], m.get("origin"), m.get("spacing") or spacing)
                 m["lesions"].append(les)
             elif req["op"] == "pe_non_cible":  # RECIST : progression sans équivoque des non-cibles, jugée par le lecteur
@@ -1206,12 +1299,12 @@ def make_handler(state):
                 try:
                     n = int(self.headers.get("Content-Length", 0))
                     if not 0 < n <= 10_000:
-                        return self._json({"error": "Requête invalide"}, 400)
+                        return self._json({"error": BAD_REQUEST}, 400)
                     pdf, err = self._followup_pdf(json.loads(self.rfile.read(n)), state.vol)
                 except (KeyError, ValueError, TypeError, AttributeError):
-                    return self._json({"error": "Requête invalide"}, 400)
+                    return self._json({"error": BAD_REQUEST}, 400)
                 except Exception as e:  # pas de trace (ni chemin) dans la console : un message pour la page
-                    return self._json({"error": f"Rapport impossible : {type(e).__name__}"}, 500)
+                    return self._json({"error": "Rapport impossible à construire : réappliquez le suivi, puis réessayez."}, 500)
                 if err:
                     return self._json({"error": err}, 404)
                 return self._send(pdf, "application/pdf", extra={"Content-Disposition": 'attachment; filename="suivi.pdf"'})
@@ -1219,7 +1312,7 @@ def make_handler(state):
                 return self.send_error(404)
             vol = state.vol
             if vol is None:
-                return self._json({"error": "Aucun volume chargé"}, 503)
+                return self._json({"error": NO_VOLUME}, 503)
             suv, spacing, ctv, patient, folder = vol
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -1232,7 +1325,7 @@ def make_handler(state):
                 return self._locked()
             except (KeyError, ValueError, TypeError, AttributeError, IndexError) as e:
                 if path != "/export.pdf":
-                    return self._json({"error": f"Requête invalide : {type(e).__name__}"}, 400)
+                    return self._json({"error": BAD_REQUEST}, 400)
                 return self.send_error(400)
             try:
                 st = req["state"]
@@ -1268,7 +1361,7 @@ def make_handler(state):
         def _locked(self, path=None):
             if path == "/refs":  # lu à chaque séance : liste vide plutôt qu'une erreur
                 return self._json({"current": None, "refs": [], "locked": True})
-            return self._json({"error": "Données verrouillées : déverrouillez-les dans « Données enregistrées »", "locked": True}, 423)
+            return self._json({"error": "Données verrouillées : saisissez la phrase secrète dans l'onglet Données, puis réessayez.", "locked": True}, 423)
 
         def _secu_post(self, path):
             token, tok = self._token(), None
@@ -1277,7 +1370,7 @@ def make_handler(state):
                 req = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else {}
                 if path == "/secu/enable":
                     if store.status()["verrou"]:
-                        raise ValueError("protection déjà active")
+                        raise ValueError("Protection déjà active : retirez-la d'abord pour en changer.")
                     tok = store.enable(req["phrase"], bool(req.get("chiffre", True)), req.get("idle_min", 15))
                 elif path == "/secu/unlock":
                     tok = store.unlock(req["phrase"])
@@ -1290,13 +1383,13 @@ def make_handler(state):
                     store.disable()
                     tok = ""
                 else:
-                    return self._json({"error": "Route inconnue"}, 404)
+                    return self._json({"error": BAD_REQUEST}, 404)
             except store.Retry as e:
-                return self._json({"error": f"Trop d'essais : réessayez dans {e.args[0]} s", "retry": e.args[0]}, 429)
+                return self._json({"error": f"Trop d'essais : patientez {e.args[0]} s, puis réessayez.", "retry": e.args[0]}, 429)
             except store.Locked:
                 return self._locked()
             except (KeyError, ValueError, TypeError) as e:
-                return self._json({"error": str(e) if isinstance(e, ValueError) else "Requête invalide"}, 400)
+                return self._json({"error": str(e) if isinstance(e, ValueError) else BAD_REQUEST}, 400)
             extra = {"Set-Cookie": f"{self._cookie()}={tok}; Path=/; HttpOnly; SameSite=Strict" + ("" if tok else "; Max-Age=0")}
             self._send(json.dumps(store.status(tok or token)).encode(), "application/json", extra=extra if tok is not None else None)
 

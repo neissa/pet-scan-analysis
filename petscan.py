@@ -130,13 +130,13 @@ def load_suv(folder, progress=None):
     # Dossier de plusieurs séries : on garde la plus grande série PET (modalité DICOM "PT").
     series = _scan(folder, "PT", _scaled(progress, 0, 0.4))
     if not series:
-        raise SystemExit(f"Aucune série PET dans {folder}")
+        raise SystemExit("Aucune série TEP (PET) dans ce dossier : choisissez le dossier qui contient la série TEP de l'examen.")
     paths = max(series.values(), key=len)
     read = _read_all([p for p, _ in paths], _scaled(progress, 0.4, 0.9))
     slices = sorted(read, key=lambda s: float(s.ImagePositionPatient[2]))
     s0 = slices[0]
     if s0.Units != "BQML":
-        raise SystemExit(f"Unités {s0.Units} non gérées (BQML attendu)")
+        raise SystemExit(f"Série TEP en unités « {s0.Units} », non prises en charge : exportez-la en Bq/ml (BQML) depuis la console.")
     rp = s0.RadiopharmaceuticalInformationSequence[0]
     start = min(_seconds(s.AcquisitionTime) for s in slices)  # début du scan
     delay = start - _seconds(rp.RadiopharmaceuticalStartTime)
@@ -149,7 +149,7 @@ def load_suv(folder, progress=None):
                     for s in slices])
     z = np.median(np.diff([float(s.ImagePositionPatient[2]) for s in slices]))
     if [round(v) for v in s0.ImageOrientationPatient] != [1, 0, 0, 0, 1, 0]:
-        raise SystemExit("Orientation non axiale non gérée")
+        raise SystemExit("Coupes TEP non axiales, non prises en charge : choisissez une série TEP reconstruite en axial.")
     zs = np.array([float(s.ImagePositionPatient[2]) for s in slices])
     origin = (zs, float(s0.ImagePositionPatient[1]), float(s0.ImagePositionPatient[0]))
     if progress:
@@ -193,7 +193,7 @@ def load_ct(folder, shape, spacing, origin, uid=None, series=None, progress=None
     read = _read_all([p for p, _ in series[uid]], _scaled(progress, 0, 0.6))
     cts = sorted(read, key=lambda s: float(s.ImagePositionPatient[2]))
     if [round(v) for v in cts[0].ImageOrientationPatient] != [1, 0, 0, 0, 1, 0]:
-        raise SystemExit("CT : orientation non axiale non gérée")
+        raise SystemExit("Coupes CT non axiales, non prises en charge : choisissez une autre série CT (couche « Aucun CT » sinon).")
     vol = np.stack([(s.pixel_array * float(s.RescaleSlope) + float(s.RescaleIntercept)).astype(np.int16)
                     for s in cts])
     ct_z = np.array([float(s.ImagePositionPatient[2]) for s in cts])

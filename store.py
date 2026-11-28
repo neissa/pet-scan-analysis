@@ -263,7 +263,7 @@ def crypto_ok():
 def _derive(phrase, s):
     """(clé Fernet, vérificateur hex) dérivés de la phrase par scrypt : 32 octets de clé, 32 de vérificateur."""
     if not isinstance(phrase, str) or not phrase:
-        raise ValueError("phrase secrète vide")
+        raise ValueError("Phrase secrète vide : saisissez-la, puis réessayez.")
     k = hashlib.scrypt(phrase.encode("utf-8"), salt=bytes.fromhex(s["salt"]), n=s["n"], r=s["r"], p=s["p"],
                        maxmem=256 * s["r"] * s["n"], dklen=64)
     return base64.urlsafe_b64encode(k[:32]), k[32:].hex()
@@ -284,15 +284,15 @@ def enable(phrase, chiffre=True, idle_min=15):
     """Pose le verrou (phrase secrète de 8 caractères au moins, session expirée après idle_min minutes d'inactivité) et,
     si chiffre, chiffre en place tout le dossier de données. Renvoie le jeton de la session ouverte."""
     if chiffre and not crypto_ok():
-        raise ValueError("chiffrement indisponible : installez la bibliothèque cryptography (pip install -e .[chiffrement])")
+        raise ValueError("Chiffrement indisponible sur cet appareil (bibliothèque cryptography absente) : décochez « Chiffrer aussi les fichiers » pour un verrou seul.")
     if not isinstance(phrase, str) or len(phrase) < 8:
-        raise ValueError("phrase secrète trop courte (8 caractères au moins)")
+        raise ValueError("Phrase secrète trop courte : choisissez-en une de 8 caractères au moins.")
     idle = int(idle_min)
     if not 1 <= idle <= 240:
-        raise ValueError("délai d'inactivité entre 1 et 240 minutes")
+        raise ValueError("Délai d'inactivité hors limites : choisissez entre 1 et 240 minutes.")
     with _LOCK:
         if _secu():
-            raise ValueError("protection déjà active")
+            raise ValueError("Protection déjà active : retirez-la d'abord pour en changer.")
         s = {"version": 1, "salt": secrets.token_hex(16), **SCRYPT, "chiffre": bool(chiffre), "idle_min": idle}
         key, s["verif"] = _derive(phrase, s)
         contents = [(p, _load(p, None)) for p in _data_files()]  # lus en clair avant la bascule
@@ -311,7 +311,7 @@ def unlock(phrase):
     with _LOCK:  # essais sérialisés : le délai ne se contourne pas par des requêtes parallèles
         s = _secu()
         if not s:
-            raise ValueError("aucune protection active")
+            raise ValueError("Aucune protection active : rien à retirer.")
         wait = _S["until"] - _now()
         if wait > 0:
             raise Retry(math.ceil(wait))
@@ -319,10 +319,10 @@ def unlock(phrase):
         if not hmac.compare_digest(verif, s["verif"]):
             _S["fails"] += 1
             _S["until"] = _now() + min(2 ** (_S["fails"] - 1), 300)
-            raise ValueError("phrase secrète incorrecte")
+            raise ValueError("Phrase secrète incorrecte : vérifiez la saisie (majuscules, accents), puis réessayez.")
         if s.get("chiffre"):
             if not crypto_ok():
-                raise ValueError("chiffrement indisponible : installez la bibliothèque cryptography")
+                raise ValueError("Données chiffrées, mais chiffrement indisponible sur cet appareil (bibliothèque cryptography absente) : installez-la (pip install -e .[chiffrement]), puis relancez NETScan.")
             _S["fernet"] = Fernet(key)
         _S["fails"] = 0
         return _open_session()

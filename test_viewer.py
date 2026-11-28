@@ -61,9 +61,9 @@ def _server(state):
     return srv
 
 
-def _get(srv, path, host=None):
+def _get(srv, path, host=None, site=None):
     c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
-    c.request("GET", path, headers={"Host": host or f"127.0.0.1:{srv.server_port}"})
+    c.request("GET", path, headers={"Host": host or f"127.0.0.1:{srv.server_port}", **({"Sec-Fetch-Site": site} if site else {})})
     r = c.getresponse()
     return r.status, r.read()
 
@@ -599,3 +599,146 @@ def test_index_android_save_bridge():
     assert "window.NetScanAndroid" in page and "NetScanAndroid.saveFile(" in page
     assert "readAsDataURL" in page
     assert page.count("await saveBlob(") == 3  # /export.pdf, /followup.pdf, /data/export
+
+
+def _wait(cond, n=200):
+    for _ in range(n):
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _slow_load_suv(folder, progress=None):
+    """Lecture factice et lente : appelle progress entre chaque « lot », comme petscan._read_all."""
+    for k in range(200):
+        if progress:
+            progress(k / 200)
+        time.sleep(0.01)
+    raise AssertionError("aurait dû être annulé")
+
+
+def test_cancel_load_and_compare_keep_current_volumes(tmp_path, monkeypatch):
+    import viewer
+    monkeypatch.setattr(viewer, "load_suv", _slow_load_suv)
+    state = State()
+    state.set(*demo())
+    before = state.vol
+    srv = _server(state)
+    try:
+        assert json.loads(_get(srv, "/cancel?what=load")[1]) == {"cancelling": False}     # rien en cours : rien à annuler
+        assert json.loads(_get(srv, f"/open?folder={tmp_path}")[1])["started"]
+        assert _wait(lambda: state.progress is not None)                                   # progression exposée par /status
+        assert _get(srv, "/cancel?what=load", site="cross-site")[0] == 403                  # route qui change l'état
+        assert json.loads(_get(srv, "/cancel?what=load")[1]) == {"cancelling": True}
+        assert _wait(lambda: state.status != "loading")
+        s = json.loads(_get(srv, "/status")[1])
+        assert s["status"] == "cancelled" and "annulé" in s["message"] and state.vol is before and s["progress"] is None
+        assert json.loads(_get(srv, f"/compare?folder={tmp_path}")[1])["started"]
+        assert _wait(lambda: state.cmp_progress is not None)
+        assert json.loads(_get(srv, "/cancel?what=compare")[1]) == {"cancelling": True}
+        assert _wait(lambda: state.cmp_status != "loading")
+        cs = json.loads(_get(srv, "/cstatus")[1])
+        assert cs["status"] == "cancelled" and cs["ready"] is False and state.cmp is None
+        st, body = _get(srv, "/cancel?what=nimporte")
+        assert st == 400 and "error" in json.loads(body)                                    # JSON, pas la page d'erreur HTML
+    finally:
+        srv.shutdown()
+
+
+def test_follow_progress_single_run_and_cooperative_cancel(monkeypatch):
+    import viewer
+    from viewer import Cancelled, track
+    state = State()
+    state.set(*demo(), patient={"Identifiant": "PH-0002", "Naissance": "01/01/1950", "Date de l'examen": "01/01/2026"})
+    state.organs = (None, {})
+    monkeypatch.setattr(viewer.store, "load_map", lambda key: {"ref_date": "01/01/2026", "lesions": [], "dates": {}, "folder": None})
+    srv = _server(state)
+    try:
+        state.ftask = {"step": "Mesure des lésions (1 sur 3)…", "progress": 0.0}        # un suivi tourne déjà
+        assert json.loads(_get(srv, "/fstatus")[1]) == {"running": True, "step": "Mesure des lésions (1 sur 3)…", "progress": 0.0}
+        st, body = _get(srv, "/follow?key=k")
+        assert st == 409 and "déjà en cours" in json.loads(body)["error"]                    # pas de double calcul
+        assert json.loads(_get(srv, "/cancel?what=follow")[1]) == {"cancelling": True}
+        state.ftask = None
+        seen = []
+
+        def slow_track(*a, **kw):  # annulation demandée pendant la mesure : levée à l'étape suivante
+            kw_tick = a[-1]
+            kw_tick("Mesure des lésions (1 sur 2)…", 0.0)
+            seen.append(json.loads(_get(srv, "/fstatus")[1]))
+            state.cancel["follow"].set()
+            kw_tick("Mesure des lésions (2 sur 2)…", 0.5)
+            raise AssertionError("aurait dû être annulé")
+        monkeypatch.setattr(viewer, "track", slow_track)
+        r = json.loads(_get(srv, "/follow?key=k")[1])
+        assert r["cancelled"] and "annulé" in r["error"] and state.follow is None and state.ftask is None
+        assert seen == [{"running": True, "step": "Mesure des lésions (1 sur 2)…", "progress": 0.0}]
+    finally:
+        srv.shutdown()
+    # track appelle tick avant chaque lésion : un tick qui lève arrête la boucle
+    m = {"lesions": [{"id": "L1", "vox": [30, 30, 30]}, {"id": "L2", "vox": [20, 50, 55]}]}
+    calls = []
+
+    def tick(step, f):
+        calls.append(step)
+        if len(calls) == 2:
+            raise Cancelled("follow")
+    suv, sp, _ = demo()
+    with pytest.raises(Cancelled):
+        track(m, suv, sp, tick=tick)
+    assert calls == ["Mesure des lésions (1 sur 2)…", "Mesure des lésions (2 sur 2)…"]
+
+
+def test_error_messages_are_json_sentences_without_paths_or_traces(tmp_path, monkeypatch):
+    """Toute erreur lue par la page est du JSON : une phrase (ce qui ne va pas : que faire), sans chemin ni nom d'exception."""
+    import viewer
+    state = State()
+    srv = _server(state)
+    secret = tmp_path / "Dupont Jean"
+    try:
+        from urllib.parse import quote
+        for path, code in (("/open?folder=" + quote(str(secret)), 400), ("/lesions?thr=2", 503)):
+            st, body = _get(srv, path)
+            msg = json.loads(body)["error"]
+            assert st == code and " : " in msg and msg.endswith(".") and "Dupont" not in msg, (path, msg)
+        st, body = _get(srv, "/info", host="evil.example")
+        assert st == 403 and "127.0.0.1" in json.loads(body)["error"]                   # refus anti DNS-rebinding, en JSON aussi
+        state.set(*demo())
+        st, body = _get(srv, "/nimporte")
+        assert st == 404 and "rechargez" in json.loads(body)["error"]
+        monkeypatch.setattr(viewer, "analyze", lambda *a, **k: 1 / 0)                  # erreur imprévue dans une route
+        st, body = _get(srv, "/lesions?thr=2")
+        assert st == 500 and "ZeroDivision" not in body.decode() and "relancez" in json.loads(body)["error"]
+    finally:
+        srv.shutdown()
+    msg = viewer.load_error(OSError(f"[Errno 13] Permission denied: '{secret}'"))
+    assert "Dupont" not in msg and "Errno" not in msg and "réessayez" in msg
+    assert "série TEP" in viewer.load_error(SystemExit("Aucune série TEP (PET) dans ce dossier : choisissez…"))
+
+
+def test_index_accessibility_guards():
+    """Garde-fous de la page : ordre de tabulation, en-têtes triables valides, annonces, préférences système, annulation."""
+    import re
+    from pathlib import Path
+    page = (Path(__file__).with_name("index.html")).read_text(encoding="utf-8")
+    assert not re.search(r'tabindex="[1-9]', page)                                    # aucun tabindex > 0
+    assert 'role="button" title="Trier' not in page and 'class="sortb"' in page       # aria-sort sur un vrai en-tête, tri = <button>
+    assert 'id="live-alert" class="vh" role="alert"' in page and 'aria-live="polite"' in page
+    assert 'role="progressbar"' in page and "/cancel?what=" in page and "/fstatus" in page
+    for q in ("prefers-reduced-motion", "prefers-reduced-transparency", "prefers-contrast", "pointer: coarse"):
+        assert q in page, q
+    assert 'class="rt-mention"' in page                                                # mention gardée sans filigrane
+    assert page.count('aria-label="Points de fixation"') == 1 and 'aria-label="Lésions suivies' in page
+
+
+def test_index_tablet_layout_guards():
+    """Tablette : poignée de hauteur accessible et mémorisée (clé documentée dans « Données »), colonnes prioritaires, gestes intacts."""
+    from pathlib import Path
+    page = (Path(__file__).with_name("index.html")).read_text(encoding="utf-8")
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page   # zoom du navigateur non bloqué
+    assert 'id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0"' in page
+    assert 'localStorage.setItem("insph"' in page and "« insph »" in page               # clé unique, listée dans le panneau Données
+    assert 'LES_PRIO = new Set(["fav", "ok", "n", "pertinence", "suv_max", "organe"])' in page and 'aria-expanded="${open}"' in page
+    for gesture in ('"touchstart"', "pinch", "hold = setTimeout", "updateLoupe"):              # pincement, appui long, loupe
+        assert gesture in page, gesture
