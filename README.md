@@ -41,6 +41,7 @@ pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (P
 - **Zoom et navigation** : molette = coupe, Ctrl + molette = zoom sous la souris, curseur de zoom, boutons −/+ à répétition, réinitialisation.
 - **Autocentrage** : recentre l'image sur le point courant à chaque changement.
 - **Thème** : clair, sombre ou identique au système (réglages).
+- **Panneau à onglets** : Image (affichage, mesures, organes, comparaison et alignement fin), Lésions (points de fixation, ganglions candidats), Suivi (carte de référence, avis, courbes, vignettes), Données (patient, données enregistrées). Flèches, Début et Fin au clavier ; badges de compteur (points affichés, avertissements du suivi) ; seul le contenu de l'onglet défile ; onglet actif mémorisé dans le navigateur (listé et supprimable dans « Données enregistrées »).
 - **Dates des séances** : JJ/mm, ou JJ/mm/aaaa si l'année diffère de l'année en cours.
 
 ### Points de fixation

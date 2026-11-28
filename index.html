@@ -87,7 +87,19 @@
   #grip { position: absolute; top: 0; bottom: 0; right: calc(var(--insp) - 3px); width: 7px; cursor: col-resize; z-index: 4; touch-action: none; }
   #grip:hover, #grip:active { background: var(--accent); opacity: .6; }
   main { overflow-x: auto; overflow-y: scroll; padding: 16px; --vh: 300px; }   /* --vh : calculée par layout() pour remplir la largeur */
-  .inspector { overflow: auto; border-left: 1px solid var(--line); background: var(--surface); padding: 4px 16px 24px; }
+  .inspector { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--surface); }
+
+  /* --- Onglets du panneau : barre fixe en haut, cadre de contenu qui défile dessous --- */
+  .tabs { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--line); flex: none; }
+  .tabs [role=tab] { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 4px 8px;
+                     border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: none; color: var(--label-2); font-weight: 500; }
+  .tabs [role=tab]:hover:not([aria-selected=true]) { background: var(--surface-2); color: var(--label); }
+  .tabs [role=tab][aria-selected=true] { color: var(--accent-text); border-bottom-color: var(--accent-text); font-weight: 600; }   /* état actif : couleur + trait + graisse */
+  .badge { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--surface-2); color: var(--label); font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
+  .badge.warnb { color: var(--warn); }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }   /* lu par les lecteurs d'écran seulement */
+  .panes { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 16px 24px; overscroll-behavior: contain; }
+  .pane:focus-visible { outline-offset: -2px; }
 
   /* Vues : une ligne par séance (A, B, mix), colonnes axial / coronal / sagittal, même hauteur affichée (--vh) */
   #views { display: grid; grid-template-columns: 28px repeat(3, max-content); gap: 12px; align-items: end; }
@@ -173,7 +185,9 @@
            border: 2px solid #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.6); }
 
   @media (prefers-contrast: more) { :root { --line: #8e8e93; --label-2: #d1d1d6; --label-3: #c7c7cc; } }
-  @media (max-width: 1000px) { .app, .app.noinsp { grid-template-columns: 1fr; } .inspector { border-left: 0; } #grip { display: none; } }
+  /* écran étroit : vues en haut, panneau dessous avec sa propre hauteur (son cadre défile, pas la page) */
+  @media (max-width: 1000px) { .app, .app.noinsp { grid-template-columns: 1fr; } .app { grid-template-rows: minmax(0, 1fr) minmax(260px, 45%); }
+    .app.noinsp { grid-template-rows: minmax(0, 1fr); } .inspector { border-left: 0; border-top: 1px solid var(--line); } #grip { display: none; } }
 </style>
 
 <header class="toolbar">
@@ -228,6 +242,17 @@
   </main>
 
   <aside class="inspector" id="inspector" aria-label="Réglages et résultats">
+    <!-- ===== Onglets du panneau (WAI-ARIA tablist : flèches, Début/Fin ; onglet mémorisé dans le navigateur) ===== -->
+    <div class="tabs" role="tablist" aria-label="Panneau">
+      <button type="button" role="tab" id="tab-image" data-tab="image" aria-controls="pane-image" aria-selected="true">Image</button>
+      <button type="button" role="tab" id="tab-lesions" data-tab="lesions" aria-controls="pane-lesions" aria-selected="false" tabindex="-1">Lésions<span class="badge" id="badge-lesions" hidden></span></button>
+      <button type="button" role="tab" id="tab-suivi" data-tab="suivi" aria-controls="pane-suivi" aria-selected="false" tabindex="-1">Suivi<span class="badge" id="badge-suivi" hidden></span></button>
+      <button type="button" role="tab" id="tab-donnees" data-tab="donnees" aria-controls="pane-donnees" aria-selected="false" tabindex="-1">Données</button>
+    </div>
+    <!-- cadre de contenu : c'est lui qui défile, pas la page -->
+    <div class="panes" id="panes">
+    <!-- ===== Onglet Image : affichage, mesures, organes, comparaison et alignement fin ===== -->
+    <section class="pane" role="tabpanel" id="pane-image" aria-labelledby="tab-image" tabindex="0">
     <details class="sec" open>
       <summary>Affichage</summary>
       <label class="row"><span>Thème</span>
@@ -254,6 +279,22 @@
       <span id="glob"></span>
     </details>
 
+    <details class="sec" open>
+      <summary>Mesures</summary>
+      <div class="btns"><button id="clear">Effacer les mesures</button></div>
+      <div id="res"></div>
+    </details>
+
+    <details class="sec">
+      <summary>Organes</summary>
+      <label class="check" id="orgbox" title="Identification approximative, calculée en arrière-plan après le chargement">
+        <input type="checkbox" id="orgs" disabled> <span>Superposer les organes</span> <span id="orgmsg" style="color: var(--label-3)"></span></label>
+      <div id="organs" hidden>
+        <table id="orgtbl"></table>
+        <p class="warn">Approximatif — recherche, pas un dispositif médical.</p>
+      </div>
+    </details>
+
     <details class="sec" id="cmpsec" open>
       <summary>Comparaison de séances</summary>
       <p class="hint" id="cmphint">Indiquez le dossier de la séance B en haut de page, puis « Comparer ».</p>
@@ -273,28 +314,15 @@
       </div>
     </details>
 
+    <p class="note">Recherche uniquement, pas un dispositif médical. Molette sur une image : coupe suivante / précédente (Maj = ×10 ;
+      sur le MIP : angle ±10°) ; Ctrl + molette : zoom centré sur la souris. Le curseur vertical à gauche de chaque ligne zoome les trois vues
+      autour du point courant. Molette sur un curseur : ajuste sa valeur (Maj = ×10). Une loupe ×4 suit la souris.
+      Un clic sur un point de fixation du tableau y amène les trois coupes.</p>
+    </section>
+
+    <!-- ===== Onglet Lésions : points de fixation, ganglions candidats ===== -->
+    <section class="pane" role="tabpanel" id="pane-lesions" aria-labelledby="tab-lesions" tabindex="0" hidden>
     <details class="sec" open>
-      <summary>Mesures</summary>
-      <div class="btns"><button id="clear">Effacer les mesures</button></div>
-      <div id="res"></div>
-    </details>
-
-    <details class="sec">
-      <summary>Organes</summary>
-      <label class="check" id="orgbox" title="Identification approximative, calculée en arrière-plan après le chargement">
-        <input type="checkbox" id="orgs" disabled> <span>Superposer les organes</span> <span id="orgmsg" style="color: var(--label-3)"></span></label>
-      <div id="organs" hidden>
-        <table id="orgtbl"></table>
-        <p class="warn">Approximatif — recherche, pas un dispositif médical.</p>
-      </div>
-    </details>
-
-    <details class="sec" id="patient" hidden>
-      <summary>Patient</summary>
-      <dl id="patientgrid"></dl>
-    </details>
-
-    <details class="sec">
       <summary>Points de fixation</summary>
       <label class="row" title="PERCIST : seuil de la référence foie (1,5 × moy. + 2 σ) ramené en SUV ; seuil manuel si la référence manque"><span>Seuil</span>
         <select id="thrmode"><option value="percist">PERCIST (foie)</option><option value="manuel">manuel</option></select></label>
@@ -317,8 +345,11 @@
       <table id="nodetbl"></table>
       <p class="note">Petit et grand axe (mm) dans le plan axial (CT de la TEP-CT) ; Conf. : confiance 0–1, heuristique. Fixant : SUVmax ≥ foie ou ≥ 1,5 × le fond autour. « Ajouter au suivi » : lésion ajoutée à la carte, marquée ganglion (RECIST : petit axe) tant que vous ne changez pas le bouton G.</p>
     </details>
+    </section>
 
-    <details class="sec" id="followsec">
+    <!-- ===== Onglet Suivi : carte de référence, avis, courbes, vignettes ===== -->
+    <section class="pane" role="tabpanel" id="pane-suivi" aria-labelledby="tab-suivi" tabindex="0" hidden>
+    <details class="sec" id="followsec" open>
       <summary>Suivi (carte de référence)</summary>
       <p id="fbanner" class="hint" role="status"></p>
       <div class="btns">
@@ -346,8 +377,16 @@
         SULpeak (1 cm³) et volume à 50 % du max local. MTV et TLG ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
         (vessie, rein, trajet urétéral) ; la lésion reste mesurée.</p>
     </details>
+    </section>
 
-    <details class="sec" id="datasec">
+    <!-- ===== Onglet Données : patient, données enregistrées ===== -->
+    <section class="pane" role="tabpanel" id="pane-donnees" aria-labelledby="tab-donnees" tabindex="0" hidden>
+    <details class="sec" id="patient" hidden>
+      <summary>Patient</summary>
+      <dl id="patientgrid"></dl>
+    </details>
+
+    <details class="sec" id="datasec" open>
       <summary>Données enregistrées</summary>
       <p id="dinv" class="hint" role="status"></p>
       <label class="check"><input type="checkbox" id="drecent"> <span>Mémoriser les dossiers récents</span></label>
@@ -386,11 +425,8 @@
         <div class="btns"><button id="xgo">Exporter en JSON</button></div>
       </fieldset>
     </details>
-
-    <p class="note">Recherche uniquement, pas un dispositif médical. Molette sur une image : coupe suivante / précédente (Maj = ×10 ;
-      sur le MIP : angle ±10°) ; Ctrl + molette : zoom centré sur la souris. Le curseur vertical à gauche de chaque ligne zoome les trois vues
-      autour du point courant. Molette sur un curseur : ajuste sa valeur (Maj = ×10). Une loupe ×4 suit la souris.
-      Un clic sur un point de fixation du tableau y amène les trois coupes.</p>
+    </section>
+    </div>
   </aside>
   <div id="grip" role="separator" aria-orientation="vertical" title="Glisser pour élargir ou réduire le panneau"></div>
 </div>
@@ -730,6 +766,7 @@ function renderLesions() {
   const vmin = parseFloat($("volmin").value) || 0;
   const shown = lesionList.filter(l => l.mtv_ml >= vmin);
   $("lescount").textContent = `${shown.length} point${shown.length > 1 ? "s" : ""} affiché${shown.length > 1 ? "s" : ""} sur ${lesionList.length}`;
+  setBadge("badge-lesions", shown.length, "points de fixation");
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
   const u = percist.unit || "SUL", ref = percist.ref, kept = shown.filter(l => l.ok), f2 = v => v.toFixed(2);
   $("percist").innerHTML = (percist.error ? `<p class="warn">${esc(percist.error)}</p>` : "") +
@@ -1433,6 +1470,38 @@ function setInspHidden(h) {
 }
 $("gear").onclick = () => setInspHidden(!$("app").classList.contains("noinsp"));
 try { setInspHidden(localStorage.getItem("inspHidden") === "1"); } catch {}
+
+// --- Onglets du panneau (WAI-ARIA tablist) : un seul onglet visible, focus mobile (flèches, Début, Fin), choix mémorisé ---
+const TABS = [...document.querySelectorAll("#inspector [role=tab]")];
+function selectTab(name, focus = false) {
+  const t = TABS.find(x => x.dataset.tab === name) || TABS[0];
+  for (const x of TABS) {
+    const on = x === t;
+    x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1;
+    $(x.getAttribute("aria-controls")).hidden = !on;
+  }
+  if (focus) t.focus();
+  $("panes").scrollTop = 0;
+  try { localStorage.setItem("insptab", t.dataset.tab); } catch {}
+  // sections chargées à l'ouverture : on les charge aussi quand leur onglet devient visible
+  if (t.dataset.tab === "donnees" && $("datasec").open) loadData();
+  if (t.dataset.tab === "lesions" && $("nodesec").open && !nodeList.length) loadNodes();
+}
+for (const t of TABS) {
+  t.onclick = () => selectTab(t.dataset.tab);
+  t.onkeydown = e => {
+    const i = TABS.indexOf(t), n = TABS.length;
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1 + n, Home: 0, End: n - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault(); selectTab(TABS[j % n].dataset.tab, true);
+  };
+}
+// Badge de compteur d'un onglet (texte vide = masqué) ; « what » : complément lu par les lecteurs d'écran
+function setBadge(id, n, what, warn = false) {
+  const b = $(id);
+  b.hidden = !n; b.classList.toggle("warnb", warn);
+  b.innerHTML = n ? `<span class="vh">, </span>${n}<span class="vh"> ${esc(what)}</span>` : "";
+}
 // --- Suivi multi-dates : carte de référence du patient (côté serveur, pseudonymisée), mesurée à chaque séance ---
 let fkey = null, fmap = null, fres = null;  // référence choisie, sa carte, dernier suivi appliqué à cette séance
 const n2 = v => v == null ? "—" : v.toFixed(2).replace(".", ",");
@@ -1575,13 +1644,14 @@ $("frefs").onchange = () => { fkey = $("frefs").value; fres = null; $("frecord")
 let mcat = null;
 async function renderAnalyse() {
   $("fanalyse").hidden = !fmap;
-  if (!fmap) return;
+  if (!fmap) return setBadge("badge-suivi", 0);
   mcat = mcat || await fetch("/methods").then(x => x.json());
   const a = await fetch("/avis?key=" + fkey).then(x => x.json()), ch = a.choix || fmap.analyse || {};
   lastAvis = a; renderCurves(a);
   $("fcancer").innerHTML = mcat.cancers.map(c => `<option value="${c.id}">${esc(c.nom)}</option>`).join("");
   if (ch.cancer) $("fcancer").value = ch.cancer;
   fillMethods(ch.methode);
+  setBadge("badge-suivi", (a.avertissements || []).length, "avertissements", true);
   if (a.error) return $("favis").innerHTML = `<p class="warn">${esc(a.error)}</p>`;
   $("favis").innerHTML = `<p><b>${esc(a.libelle)}</b> (${esc(a.statut)}) · ${esc(a.methode)}</p>` +
     a.details.map(d => `<p class="hint"><b>${esc(d.date)}${d.provisoire ? " (cette séance, non enregistrée)" : ""}</b> : ${esc(d.libelle)}. ${esc(d.texte)}` +
@@ -1759,7 +1829,7 @@ async function loadData() {
   $("xgo").disabled = !refs.refs.length;
   const favs = lsFav().length, prefs = lsKeys().length - favs;
   $("dinv").textContent = `Appli : ${d.patients} patient(s) pseudonymisé(s), ${d.lesions} lésion(s), ${d.dates} date(s) ; ${d.fichiers.length} fichier(s), ${ko(d.octets)}. ` +
-    `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème, panneau).`;
+    `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème, panneau, onglet actif).`;
   $("drecent").checked = d.recent_on;
   $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
     `<option value="recent">Dossiers récents</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout (appli et navigateur)</option>`;
@@ -1828,5 +1898,7 @@ $("soff").onclick = () => confirm("Retirer la protection : plus de phrase secrè
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();
 buildOffsets();
+let tab0 = "image"; try { tab0 = localStorage.getItem("insptab") || tab0; } catch {}
+selectTab(tab0);
 start();
 </script>
