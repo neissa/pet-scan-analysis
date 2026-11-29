@@ -64,6 +64,24 @@ def test_nouvelle_lesion_retenue_seulement():
     assert r["statut"] == "RMP" and "L9 (nouvelle, excrétion possible)" in r["details"][0]["exclues"]
 
 
+def test_avis_nuance_reserve_et_pertinence():
+    """Contrat de l'avis : libellé jamais affirmatif, réserve explicite, pertinence des lésions qui motivent l'avis."""
+    m = {"ref_date": R, "lesions": [les("L1"), les("L2"), les("L9", D)], "unit": "SUL"}
+    dates = {R: {"values": {"L1": v(10), "L2": v(3)}, "acq": ACQ, "liver": LIV, "unit": "SUL"},
+             D: {"values": {"L1": v(6), "L2": v(3), "L9": v(8, vol=0.2)}, "acq": ACQ, "liver": LIV, "unit": "SUL"}}
+    a = methods.avis(m, dates)
+    assert a["statut"] == "PMP" and a["libelle"] == "Progression métabolique possible"
+    assert a["reserve"] == "Analyse automatique non validée cliniquement : à confirmer par l'oncologue / le médecin nucléaire."
+    p = a["pertinence"]
+    assert [x["nom"] for x in p["lesions"]] == ["L1", "L9"]  # cible + nouvelle ; L2 ne motive pas l'avis
+    sc = [x["score"] for x in p["lesions"]]
+    assert p["max"] == max(sc) and p["moyenne"] == round(sum(sc) / 2) and sc[0] > sc[1]  # L1 : 2 dates et référence
+    assert all(not x.endswith(("complète", "partielle", "stable", "Progression métabolique")) for x in
+               __import__("method_percist").LIBELLES.values())
+    m["lesions"] = [les("L1")]
+    assert methods.avis(m, {R: dates[R]})["pertinence"] is None  # pas de date de suivi : rien ne motive l'avis
+
+
 def test_croissance_nette_et_fenetre():
     assert run([les("L1")], {"L1": v(10, vol=2)}, {"L1": v(10, vol=5)})["statut"] == "PMP"
     r = run([les("L1")], {"L1": v(10, vol=2)}, {"L1": v(10, vol=5, flags=["volume limité à la fenêtre"])})
