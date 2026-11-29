@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean_worktrees.ps1)",
+      "PowerShell(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean_worktrees.ps1 -WhatIf)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean_worktrees.ps1)",
+      "Bash(powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean_worktrees.ps1 -WhatIf)"
+    ]
+  }
+}
