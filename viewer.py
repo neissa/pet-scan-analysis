@@ -17,6 +17,7 @@ if __name__ == "__main__" and "--browse" in sys.argv:
     sys.exit()
 
 import argparse
+import base64
 import multiprocessing
 import importlib.util
 import io
@@ -445,7 +446,7 @@ def thumb_crop(suv, ctv, spacing, peak, suv_max):
         return np.pad(v[sl], pad, constant_values=fill)
 
     return {"axial": (cut(suv, 0, 0), cut(ctv, 0, -1000)), "coronal": (cut(suv, 1, 0), cut(ctv, 1, -1000)),
-            "spacing": tuple(spacing), "suv_max": float(suv_max)}
+            "spacing": tuple(spacing), "suv_max": float(suv_max), "pos": [int(v) for v in peak]}  # pos : centre, voxel de la séance
 
 
 def thumb_png(crop, view, vmax, cmap="hot"):
@@ -464,7 +465,8 @@ def series_crop(s, c, vmax):
     cut = tuple(slice(l, a + m + 1) for l, a, m in zip(lo, c, n))
     suv = s["suv"][cut].astype(np.float32) * SUV_STEP
     ct = None if s["ct"] is None else s["ct"][cut].astype(np.float32) * CT_STEP + CT_LO
-    return thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax)
+    # pos : centre du bloc réduit c en voxels pleine résolution de la séance (à k/2 voxels près)
+    return {**thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax), "pos": [int(a * s["k"] + s["k"] // 2) for a in c]}
 
 
 def series_thumb(s, c, vmax):
@@ -902,8 +904,19 @@ def make_handler(state):
                         return self._json({"error": "Avis impossible à calculer pour cette référence : réappliquez le suivi, puis réessayez."})
                 # --- vignettes par lésion (grille JSON, puis une image par lésion et par date) ---
                 if u.path == "/thumbs":
+                    # pos : centre de chaque vignette (voxel de la séance de cette date) ; srs : séance de la liste à cette date
+                    # (affichable) : un clic sur la vignette y amène les trois coupes
                     g = self._thumb_grid(vol, q["key"])
-                    return self._json({k: v for k, v in g.items() if k != "crops"} if g else {"error": NO_REF})
+                    if not g:
+                        return self._json({"error": NO_REF})
+                    pos = {}
+                    for (d, i), c in g["crops"].items():
+                        pos.setdefault(d, {})[i] = c["pos"]
+                    srs = {}
+                    for s in state.series.ready():
+                        if s["folder"] and s["date"]:
+                            srs.setdefault(s["date"], s["id"])
+                    return self._json({**{k: v for k, v in g.items() if k != "crops"}, "pos": pos, "srs": srs})
                 if u.path == "/thumb":
                     g = self._thumb_grid(vol, q["key"])
                     crop = g and g["crops"].get((q["date"], q["lesion"]))
@@ -988,6 +1001,10 @@ def make_handler(state):
                     return self._json({"ob": [d + x for d, x in zip(db, e)], "e": list(e), "score": score})
                 if u.path == "/patient":
                     return self._json(patient)
+                if u.path == "/srs/evo":  # évolution d'un point de la séance affichée (c = z,y,x) dans les séances de la liste
+                    if q.get("cmap", "hot") not in CMAPS:
+                        return self.send_error(400)
+                    return self._json(self._evo(vol, self._off(q, "c", 100_000), q.get("cmap", "hot")))
                 if u.path == "/follow":
                     with state._lock:  # un seul suivi à la fois (double clic, deux onglets)
                         if state.ftask is not None:
@@ -1320,6 +1337,28 @@ def make_handler(state):
                         vals[l["id"]] = {"suv_max": v, "retro": "relue (liste, version réduite)"}
                 out[d] = {**e, "values": vals}
             return out
+
+        def _evo(self, vol, p, cmap="hot"):
+            """Vignette axiale du point p (voxel de la séance affichée) dans chaque séance prête de la liste, au même point
+            anatomique (séance affichée -> référence -> séance, `Series.transform`), fenêtre SUV commune : {items [{id, date,
+            ref, displayed, can_show, pos (voxel de la séance), suv_max, png (base64) ou None hors champ}], vmax, exact}."""
+            se = state.series
+            r = se.ref()
+            if r is None or r["status"] != "ready":
+                return {"error": "Aucune séance prête dans la liste : ajoutez les dossiers du patient (icône dossier), puis réessayez."}
+            pr, exact = se.to_ref(p, vol[4])
+            disp, got = se.displayed(vol[4]), []
+            for s in se.ready():
+                A, b = se.transform(s)
+                q = A @ np.asarray(pr, float) + b
+                inside = all(-0.5 <= v <= n - 0.5 for v, n in zip(q, s["shape"]))
+                v, c = se.max_at(s, q) if inside else (None, None)
+                got.append((s, v, c and series_crop(s, c, v)))
+            vmax = max([v for _, v, _ in got if v is not None] + [1.0])
+            return {"exact": exact, "vmax": vmax, "items": [
+                {"id": s["id"], "date": s["date"], "ref": s is r, "displayed": s is disp, "can_show": bool(s["folder"]),
+                 "pos": crop and crop["pos"], "suv_max": v,
+                 "png": crop and base64.b64encode(thumb_png(crop, "axial", vmax, cmap)).decode()} for s, v, crop in got]}
 
         # --- vignettes par lésion : grille (lésions retenues × dates) et planche du PDF ---
         def _thumb_grid(self, vol, key):
@@ -1724,8 +1763,16 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     a = ap.parse_args()
     state = State()
-    if a.demo:  # patient fictif : permet d'essayer la carte de référence et le suivi
-        state.set(*demo(), patient={"Identifiant": "DEMO-0000", "Naissance": "01/01/1970", "Date de l'examen": "01/01/2026"})
+    if a.demo:  # patient fictif, deux séances dans la liste : carte de référence, suivi, comparaison A/B et évolution
+        suv, sp, ct = demo()
+        ct = ct.copy()
+        ct[:, 60:66, 37:43] = 700  # « rachis » : un peu d'os pour le recalage sur le squelette
+        pat = lambda d: {"Identifiant": "DEMO-0000", "Naissance": "01/01/1970", "Date de l'examen": d}
+        state.set(suv, sp, ct, pat("01/01/2026"), "demo-1")
+        state._refct = ("demo-1", ct)  # CT de la référence sans dossier à relire (suivi de la 2e séance)
+        suv2 = np.roll(np.where(suv > 6, suv * 0.6, suv), (2, -3, 4), axis=(0, 1, 2))  # 2e séance décalée, lésion en baisse
+        state.series.add("demo-1", (suv, sp, ct, pat("01/01/2026")))
+        state.series.add("demo-2", (suv2, sp, np.roll(ct, (2, -3, 4), axis=(0, 1, 2)), pat("01/04/2026")))
         threading.Thread(target=state._organs, args=(state.vol, None), daemon=True).start()  # le suivi attend les organes
     elif a.folder:
         state.open(a.folder)

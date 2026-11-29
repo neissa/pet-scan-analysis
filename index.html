@@ -233,6 +233,15 @@
   details.warnbox ul { margin: 4px 0 8px; padding-left: 20px; } details.warnbox li { margin: 4px 0; }
   #fcurves .curve { margin-top: 10px; } #fcurves svg { display: block; }
   #fcurves .lg { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .dinv { margin: 0 0 8px; padding-left: 18px; } #dlist p { margin: 4px 0; }
+  #fthumbgrid button.thb { padding: 0; border: 0; background: none; cursor: pointer; } #ftbl button.evob { padding: 0 4px; }
+  #evodlg { width: min(760px, calc(100vw - 32px)); }
+  .evogrid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; } .evogrid figure { margin: 0; width: 150px; text-align: center; }
+  .evogrid button { padding: 0; border: 0; background: none; cursor: pointer; display: block; }
+  .evogrid img, .evonone { display: block; width: 150px; height: auto; border-radius: 4px; background: #000; }
+  .evonone { height: 150px; line-height: 150px; color: #aaa; font-size: 13px; }
+  .evogrid figcaption { position: static; padding: 4px 0 0; background: none; backdrop-filter: none; color: var(--label-2); }
+  .evogrid figcaption b { color: var(--label); }
   #fthumbgrid > div { overflow-x: auto; } #fthumbgrid table { width: auto; } #fthumbgrid td { padding: 2px; }
   #fthumbgrid img { display: block; width: 96px; height: auto; border-radius: 4px; background: #000; }
   #fcurves .lg button { padding: 0 8px; font-size: 12px; } #fcurves .lg button.off { opacity: .5; text-decoration: line-through; }
@@ -413,9 +422,9 @@
       <label class="row" id="tolbox" title="Molette pour ajuster" hidden><span>Tolérance ± <b id="tolv">50</b> HU</span>
         <input id="tol" type="range" min="5" max="300" step="5" value="50"></label>
     </div>
-    <label class="row" id="alphabox" hidden title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
+    <label class="row" id="alphabox" title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
       <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-    <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite) ; avec une lésion choisie dans le tableau, les trois coupes se centrent et zooment sur elle (≈ 80 mm autour)">Autocentrage</button>
+    <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite) ; avec une lésion choisie dans le tableau, les trois coupes se centrent et zooment sur elle (≈ 80 mm autour) ; avec deux séances comparées (A/B), B est aussi alignée sur A autour du point (corrélation du squelette affichée)">Autocentrage</button>
     <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>  </nav>
   <div class="tb-trail tb-sec">
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
@@ -504,6 +513,14 @@
   <form method="dialog" class="ux2-actions"><button>Annuler</button><button id="pdf" type="button" class="primary" aria-describedby="ux2-pdfwhy">Exporter</button></form>
 </dialog>
 
+
+<!-- Évolution par lésion (evoShow) : une image par date, alignées sur le même point, fenêtre SUV commune ; clic = y aller -->
+<dialog id="evodlg" class="ux2-dlg" aria-labelledby="evoh">
+  <h2 id="evoh">Évolution</h2>
+  <p id="evohint" class="hint"></p>
+  <div id="evogrid" class="evogrid"></div>
+  <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
+</dialog>
 
 <div class="app" id="app">
   <main>
@@ -734,16 +751,20 @@
 
     <details class="sec" id="datasec" open>
       <summary>Données enregistrées</summary>
-      <p id="dinv" class="hint" role="status"></p>
+      <p class="hint">Ce que NETScan garde sur cet appareil, jamais envoyé ailleurs : dans l'appli, les cartes de suivi (patients pseudonymisés) et les réglages ;
+        dans le navigateur, vos favoris et préférences d'affichage. Aucune image n'est enregistrée.</p>
+      <ul id="dinv" class="hint dinv" role="status"></ul>
       <label class="check"><input type="checkbox" id="drecent"> <span>Mémoriser les dossiers récents</span></label>
-      <div class="btns">
-        <select id="dwhat" aria-label="Données à supprimer"></select>
-        <button id="dprev">Aperçu</button>
-        <button id="ddel">Supprimer…</button>
-      </div>
-      <div id="dlist" class="hint"></div>
-      <!-- Protection du dossier de données (store.py) : phrase secrète envoyée en POST, gardée en mémoire du serveur seulement -->
-      <fieldset class="layers" id="secu">
+      <fieldset class="layers">
+        <legend>Supprimer des données</legend>
+        <label class="row"><span>Quoi</span><select id="dwhat" aria-describedby="dlist"></select></label>
+        <!-- même présentation pour chaque choix (dataPreview) : ce que c'est, puis ce qui sera supprimé -->
+        <div id="dlist" class="hint" aria-live="polite"></div>
+        <div class="btns"><button id="ddel">Supprimer…</button></div>
+      </fieldset>
+      <!-- Protection du dossier de données (store.py) : interface retirée ; montrée seulement si une protection posée auparavant
+           est active (déverrouiller, verrouiller, retirer), pour ne jamais bloquer l'accès. Activation masquée (#senable). -->
+      <fieldset class="layers" id="secu" hidden>
         <legend>Protection des données</legend>
         <p id="sstate" class="hint" role="status" aria-live="polite"></p>
         <div id="sunlock" hidden>
@@ -1263,15 +1284,17 @@ function renderLesions() {
       (cc ? `<td>${l.suv_b.toFixed(2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("");
   // --- tablette (< 1000 px) : colonnes secondaires masquées (CSS .opt), leurs valeurs dans un détail repliable sous chaque ligne ---
   const head = $("tbl").rows[0];
-  head.insertAdjacentHTML("beforeend", '<th class="more"><span class="vh">Détail</span></th>');
+  head.insertAdjacentHTML("beforeend", '<th class="evoc"><span class="vh">Évolution</span></th><th class="more"><span class="vh">Détail</span></th>');
   cols.forEach(([k], j) => { if (!LES_PRIO.has(k)) head.cells[j].classList.add("opt"); });
   for (const tr of [...$("tbl").querySelectorAll("tr.les")]) {
     const l = rows[tr.dataset.i], id = "det-" + tr.dataset.i, open = lesOpen.has(favId(l));
     const opt = cols.map(([k, t], j) => [t, tr.cells[j], k]).filter(([, , k]) => !LES_PRIO.has(k));
     opt.forEach(([, c]) => c.classList.add("opt"));
-    tr.insertAdjacentHTML("beforeend", `<td class="more"><button type="button" data-fid="${favId(l)}" aria-expanded="${open}" aria-controls="${id}" ` +
+    tr.insertAdjacentHTML("beforeend", `<td class="evo"><button type="button" class="evob" aria-label="Évolution du point n° ${l.n} dans les séances de la liste" ` +
+      `title="Évolution : ce point à chaque date de la liste des séances, images alignées">Évol.</button></td>` +
+      `<td class="more"><button type="button" data-fid="${favId(l)}" aria-expanded="${open}" aria-controls="${id}" ` +
       `aria-label="Détail du point n° ${l.n}">${open ? "▾" : "▸"}</button></td>`);
-    tr.insertAdjacentHTML("afterend", `<tr class="det" id="${id}"${open ? "" : " hidden"}><td colspan="${cols.length + 1}"><dl>` +
+    tr.insertAdjacentHTML("afterend", `<tr class="det" id="${id}"${open ? "" : " hidden"}><td colspan="${cols.length + 2}"><dl>` +
       opt.map(([t, c]) => `<div><dt>${esc(t.replace("SUL", u))}</dt><dd>${esc(c.textContent.trim() || "—")}</dd></div>`).join("") + "</dl></td></tr>");
   }
   for (const th of $("tbl").querySelectorAll("th[data-k]")) th.querySelector("button").onclick = () => sortBy(th.dataset.k);
@@ -1279,6 +1302,7 @@ function renderLesions() {
     tr.onmouseenter = tr.onfocus = () => { hover = { z: rows[tr.dataset.i].peak[0], y: rows[tr.dataset.i].peak[1], x: rows[tr.dataset.i].peak[2] }; drawAll(); };
     tr.onmouseleave = tr.onblur = () => { hover = null; drawAll(); };
     tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.more") ? toggleDet(rows[tr.dataset.i])
+      : e.target.closest("td.evo") ? evoPoint(rows[tr.dataset.i].peak, `Point n° ${rows[tr.dataset.i].n}`)
       : e.target.closest("td.fav") ? toggleFav(rows[tr.dataset.i])
       : e.target.closest("td.ok") ? toggleValid(rows[tr.dataset.i]) : gotoLesion(rows[tr.dataset.i]);
     // la ligne elle-même seulement : bouton favori, case et détail ont déjà leur action clavier native
@@ -1700,22 +1724,24 @@ function zeroOffsets(s = null) {
 }
 // Alignement automatique de B sur A (A reste fixe) : le serveur renvoie le nouveau décalage de B, on règle les curseurs.
 // « Autour de l'affichage » : zone de ±70 mm autour des coupes affichées (précis au voxel) ; « Corps entier » : tout le volume.
-async function autoAlign() {
-  const btn = $("autoalign"), local = $("aascope").value === "local";
+// fromCenter : appelé par l'autocentrage (zone autour de l'affichage, résultat aussi en toast : section repliée possible)
+async function autoAlign(fromCenter = false) {
+  const btn = $("autoalign"), local = fromCenter || $("aascope").value === "local";
   btn.disabled = true; $("aamsg").textContent = "Alignement en cours…";
+  if (fromCenter) toast("Autocentrage : alignement de B sur A…", true);
   try {
     const r = await (await fetch(`/autoalign?scope=${local ? "local" : "global"}&c=${cur("axial")},${cur("coronal")},${cur("sagittal")}` +
                                  `&oa=${offParam("A")}&ob=${offParam("B")}`)).json();
-    if (r.error) { $("aamsg").textContent = r.error; say(r.error, true); return; }
+    if (r.error) { $("aamsg").textContent = r.error; fromCenter ? toast(r.error) : say(r.error, true); return; }
     const val = r.ob.map(v => -v), limited = val.some(v => Math.abs(v) > 40);
     for (let k = 0; k < 3; k++) { off.B[k] = clamp(val[k], -40, 40); $(`oB${k}`).value = off.B[k]; offLabel("B", k); }
     const sc = String(r.score.toFixed(2)).replace(".", ",");
     $("aamsg").textContent = `B ${r.e.every(v => v === 0) ? "déjà alignée" : "recalée de (z ; y ; x) = " + r.e.map(v => -v).join(" ; ") + " voxels"}` +
       ` — corrélation du squelette ${sc}` + (r.score < 0.3 ? " (faible : peu d'os dans la zone, essayez « Corps entier » ou une autre coupe)" : "") +
       (limited ? ". Décalage limité à ±40 voxels." : ".");
-    say($("aamsg").textContent);
+    if (fromCenter) toast("Autocentrage : " + $("aamsg").textContent, false, null, { ok: true }); else say($("aamsg").textContent);
     offChanged();
-  } catch (e) { $("aamsg").textContent = OFFLINE; say(OFFLINE, true); }
+  } catch (e) { $("aamsg").textContent = OFFLINE; fromCenter ? toast(OFFLINE) : say(OFFLINE, true); }
   finally { btn.disabled = false; }
 }
 
@@ -1746,7 +1772,7 @@ async function openCompare() {
 async function srsShowA(id) {
   const r = await srsPost("/srs/show", { id });
   if (r.started === false) srsSay("Un chargement est déjà en cours : attendez la fin ou annulez-le.", true);
-  else if (r.started) watch();  // build() referme la modale
+  else if (r.started) return watch();  // build() referme la modale ; -> état final du chargement ("ready"…)
 }
 async function watchCompare() {
   for (;;) {
@@ -1822,7 +1848,7 @@ function syncSrc() {
   $("pctbox").hidden = ct; $("tolbox").hidden = !ct;
   if (tool() === "auto") alphaForMeasure($("src").value);
 }
-const syncTool = () => { $("autoopts").hidden = tool() !== "auto"; $("alphabox").hidden = tool() === "nav"; syncSrc(); };
+const syncTool = () => { $("autoopts").hidden = tool() !== "auto"; syncSrc(); };  // opacité du TEP (#alphabox) : toujours visible
 
 // Opacité du TEP : un seul réglage, deux curseurs (panneau de droite et barre d'outils) gardés identiques.
 function setAlpha(a) {
@@ -1857,7 +1883,7 @@ $("orgs").onchange = refresh;
 $("mixmode").onchange = () => { syncMix(); refresh(); };
 $("cload").onclick = openCompare;
 $("open").onclick = () => $("srs-a").value && srsShowA($("srs-a").value);
-$("autoalign").onclick = autoAlign;
+$("autoalign").onclick = () => autoAlign();
 // Couches : TEP (case) et CT (une série ou aucune). Le mode d'affichage s'en déduit : TEP + CT = fusion, TEP seul, CT seul.
 let curCt = "";  // série CT actuellement chargée par le serveur
 const ctChosen = () => document.querySelector("input[name=ctl]:checked")?.value || "";
@@ -2030,6 +2056,7 @@ $("autocenter").onclick = () => {
   autoCenter = !autoCenter;
   $("autocenter").setAttribute("aria-pressed", autoCenter);
   if (autoCenter) { if (!ux2LesionZoom()) recenter(); refresh(); }  // sans lésion courante : recentrage sur le curseur croisé (inchangé)
+  if (autoCenter && cmpReady) autoAlign(true);  // A et B en comparaison : B alignée sur A autour du point centré (/autoalign local)
 };
 $("reset").onclick = () => { for (const [v] of views) zoom[v] = { z: 1, x0: 0, y0: 0 }; syncZoom(1); refresh(); };
 $("clear").onclick = () => { ms.length = 0; pending = null; marker = null; showRes(); drawAll(); };
@@ -2206,14 +2233,15 @@ function renderFollow() {
         `<td>${esc(l.name)}<br><small>${esc(l.organe || "")}${l.ganglion ? (l.ganglion_auto ? " · ganglion (auto, à confirmer)" : " · ganglion") : ""}${l.since !== fmap.ref_date ? " · depuis " + esc(l.since) : ""}</small></td>` +
         vs.map(cell).join("") + dl(k.length > 1 ? pct(last, vs[0]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
         // boutons icônes : nom accessible = action + lésion concernée (le title seul n'est pas lu partout)
-        `<td class="ok"><button data-op="name" title="Renommer" aria-label="Renommer ${esc(l.name)}">✎</button><button data-op="note" title="Note libre" aria-label="Note libre sur ${esc(l.name)}">N</button>` +
+        `<td class="ok"><button data-op="evo" class="evob" title="Évolution : cette lésion à chaque date, images alignées" aria-label="Évolution de ${esc(l.name)}">Évol.</button>` +
+        `<button data-op="name" title="Renommer" aria-label="Renommer ${esc(l.name)}">✎</button><button data-op="note" title="Note libre" aria-label="Note libre sur ${esc(l.name)}">N</button>` +
         `<button data-op="ganglion" aria-pressed="${!!l.ganglion}" aria-label="Ganglion (RECIST, petit axe) : ${esc(l.name)}" title="${l.ganglion ? "Ganglion (RECIST : petit axe) : retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">G</button>` +
         `<button data-op="status" title="${l.status === "exclu" ? "Valider" : "Exclure"}" aria-label="${l.status === "exclu" ? "Valider" : "Exclure"} ${esc(l.name)}">${l.status === "exclu" ? "✓" : "✗"}</button>` +
         `<button data-op="remove" title="Retirer de la carte" aria-label="Retirer ${esc(l.name)} de la carte">×</button></td></tr>`;
     }).join("");
   for (const tr of $("ftbl").querySelectorAll("tr.les")) {
     const l = fmap.lesions[tr.dataset.i];
-    tr.onclick = e => { const b = e.target.closest("button"); b ? editLesion(l, b.dataset.op) : goFollow(l); };
+    tr.onclick = e => { const b = e.target.closest("button"); !b ? goFollow(l) : b.dataset.op === "evo" ? evoLesion(l) : editLesion(l, b.dataset.op); };
     tr.onkeydown = e => { if (e.key === "Enter" && e.target === tr) goFollow(l); };
   }
   $("fnew").replaceChildren(...(fres ? fres.new : []).map(n => {
@@ -2223,7 +2251,7 @@ function renderFollow() {
     rel.className = `rel-${n.pertinence_classe}`; rel.textContent = `pertinence ${n.pertinence} (${n.pertinence_classe})`;
     rel.title = "Indice heuristique (pas une probabilité calibrée ni un avis médical)\n" + n.pertinence_detail.map(relPts).join("\n");
     row.append(`Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml.toFixed(1)} ml` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
-    for (const [t, f] of [["Voir", () => gotoLesion(n)], ["Valider", () => addLesion(n.peak)], ["Ignorer", () => { fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
+    for (const [t, f] of [["Voir", () => gotoLesion(n)], ["Évolution", () => evoPoint(n.peak, "Nouvelle fixation")], ["Valider", () => addLesion(n.peak)], ["Ignorer", () => { fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
       const b = document.createElement("button"); b.textContent = t; b.onclick = f; row.append(" ", b);
       b.setAttribute("aria-label", `${t} : nouvelle fixation SUVmax ${n2(n.suv_max)}`);
     }
@@ -2478,16 +2506,79 @@ async function renderThumbs() {
   if (!fmap || !$("fthumbs").open) return box.replaceChildren();
   box.setAttribute("aria-busy", "true");
   if (!box.firstChild) box.innerHTML = `<p class="hint" role="status">Préparation des vignettes…</p>`;
-  const t = await fetch("/thumbs?key=" + fkey).then(x => x.json()).finally(() => box.removeAttribute("aria-busy"));
+  const t = await thumbsGet().finally(() => box.removeAttribute("aria-busy"));
   if (t.error || !t.lesions.length) return box.innerHTML = `<p class="hint">${esc(t.error || "Aucune lésion retenue.")}</p>`;
   const view = $("fthumbco").checked ? "coronal" : "axial", vn = view === "axial" ? "axiale" : "coronale";
-  const img = (l, d) => `<img loading="lazy" decoding="async" src="/thumb?key=${fkey}&lesion=${encodeURIComponent(l.id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}" ` +
-    `alt="${esc(l.name)}, ${esc(d)} : coupe ${vn} TEP/CT centrée sur la lésion">`;
+  // vignette = bouton : un clic amène les trois coupes au point de la lésion à cette date (goDate)
+  const img = (l, d) => `<button type="button" class="thb" data-l="${esc(l.id)}" data-d="${esc(d)}" title="Aller à ${esc(l.name)} sur la séance du ${esc(d)} (trois coupes)">` +
+    `<img loading="lazy" decoding="async" src="${thumbSrc(l.id, d, view)}" alt="${esc(l.name)}, ${esc(d)} : coupe ${vn} TEP/CT centrée sur la lésion"></button>`;
   box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → ${fnum(t.vmax)}, ` +
-    `croix au centre. « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
+    `croix au centre ; un clic sur une vignette y amène les trois coupes (la séance de cette date est affichée si elle est dans la liste). « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     t.lesions.map(l => `<tr><th>${esc(l.name)}</th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
       : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
+}
+let thumbsT = null;  // dernière grille /thumbs (positions par date, séances de la liste) : clic sur une vignette, évolution d'une lésion
+const thumbsGet = () => fetch("/thumbs?key=" + fkey).then(x => x.json()).then(t => (thumbsT = t));
+const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}`;
+$("fthumbgrid").onclick = e => {
+  const b = e.target.closest("button.thb");
+  if (b && thumbsT) goDate(b.dataset.d, thumbsT.pos?.[b.dataset.d]?.[b.dataset.l], thumbsT.srs?.[b.dataset.d]);
+};
+// Amène les trois coupes au point pos (voxel de la séance de la date d) : sur la séance affichée tout de suite ; sinon la séance
+// de la liste à cette date devient la séance affichée (sans relecture si son volume est en mémoire), puis les coupes y vont.
+async function goDate(d, pos, sid) {
+  if (!pos) return;
+  if (d !== (window.patientInfo || {})["Date de l'examen"]) {
+    if (!sid) return toast(`Séance du ${d} absente de la liste des séances : ajoutez son dossier (icône dossier) pour y aller.`);
+    if (await srsShowA(sid) !== "ready") return;
+  }
+  gotoLesion({ peak: pos });
+}
+// ===== Évolution par lésion : la même lésion (ou le même point) à chaque date, images alignées sur le même point anatomique,
+// fenêtre SUV commune ; un clic sur une image affiche la séance de cette date avec les coupes sur le point (goDate) =====
+let evoItems = [];
+function evoShow(title, hint, items) {  // items : [{date, src ou null, sub, pos, sid}]
+  evoItems = items;
+  $("evoh").textContent = title; $("evohint").textContent = hint;
+  $("evogrid").innerHTML = items.length ? items.map((it, i) => `<figure>` + (it.src
+      ? `<button type="button" data-i="${i}" title="Afficher la séance du ${esc(it.date)} avec les trois coupes sur ce point"><img src="${it.src}" alt="${esc(title)}, ${esc(it.date)}"></button>`
+      : `<div class="evonone">${esc(it.none || "hors champ")}</div>`) + `<figcaption><b>${esc(it.date)}</b><br><small>${esc(it.sub)}</small></figcaption></figure>`).join("")
+    : `<p class="hint">Aucune date à montrer.</p>`;
+  ux2Open("evodlg");
+}
+$("evogrid").onclick = e => {
+  const b = e.target.closest("button[data-i]");
+  if (!b) return;
+  const it = evoItems[b.dataset.i];
+  $("evodlg").close();
+  goDate(it.date, it.pos, it.sid);
+};
+// point de la séance affichée (voxel de A) : relu dans chaque séance prête de la liste (/srs/evo, versions réduites)
+async function evoPoint(peak, name) {
+  toast("Évolution : préparation des images…", true);
+  const r = await fetch(`/srs/evo?c=${peak.join(",")}&cmap=${$("cmap").value}`).then(x => x.json()).catch(() => ({ error: OFFLINE }));
+  toast(r.error || "");
+  if (r.error) return;
+  const exam = (window.patientInfo || {})["Date de l'examen"];
+  evoShow(`Évolution · ${name}`, `Coupe axiale au même point anatomique dans chaque séance de la liste (alignée sur la référence), fusion TEP sur CT, ` +
+    `fenêtre SUV commune 0 → ${fnum(r.vmax)}, croix au centre ; versions réduites (affichage seulement, pas de mesure). Un clic sur une image y amène les trois coupes.` +
+    (r.exact ? "" : " ⚠ Séance affichée absente de la liste : point pris tel quel sur la grille de la référence, alignement non garanti."),
+    r.items.map(it => ({ date: it.date || "date inconnue", src: it.png && "data:image/png;base64," + it.png,
+      sub: [it.displayed && "affichée", it.ref && "référence", it.suv_max != null ? `SUVmax ≈ ${n2(it.suv_max)}` : null].filter(Boolean).join(" · "),
+      pos: it.displayed || it.date === exam ? peak : it.pos, sid: it.can_show ? it.id : null })));
+}
+// lésion de la carte : ses vignettes de suivi, une par date (positions recalées par le suivi ou lues dans la liste)
+async function evoLesion(l) {
+  const t = await thumbsGet().catch(() => ({ error: OFFLINE }));
+  if (t.error) return fsay(t.error, true);
+  if (!t.lesions.some(x => x.id === l.id)) return fsay(`${l.name} est exclue de la carte : validez-la (✓) pour suivre son évolution.`, true);
+  evoShow(`Évolution · ${l.name}`, `Coupe axiale centrée sur la lésion à chaque date (positions recalées par le suivi, ou lues dans la liste des séances), ` +
+    `fusion TEP sur CT, fenêtre SUV commune 0 → ${fnum(t.vmax)}, croix au centre. « pas d'image » : séance pas encore ouverte avec le suivi appliqué ni dans la liste. ` +
+    `Un clic sur une image y amène les trois coupes.`,
+    t.dates.map(d => { const v = (fmap.dates[d]?.values || {})[l.id], have = (t.have[d] || []).includes(l.id);
+      return { date: d, src: have ? thumbSrc(l.id, d) : null, none: "pas d'image", pos: t.pos?.[d]?.[l.id], sid: t.srs?.[d],
+               sub: [d === fmap.ref_date && "référence", v ? `SUVmax ${n2(v.suv_max)}` : null].filter(Boolean).join(" · ") }; }));
 }
 $("fthumbs").ontoggle = renderThumbs;
 $("fthumbco").onchange = renderThumbs;
@@ -2510,40 +2601,60 @@ $("freport").onclick = async () => {
 // --- Données enregistrées : inventaire sans identité (appli et navigateur), aperçu puis suppression confirmée ---
 const lsKeys = () => { const k = []; try { for (let i = 0; i < localStorage.length; i++) k.push(localStorage.key(i)); } catch {} return k; };
 const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // favoris et choix ✓, par dossier
+let dataSt = { d: null, refs: [] };  // dernier inventaire : description de chaque choix du menu de suppression
 async function loadData() {
   const s = await loadSecu();
-  for (const id of ["dprev", "ddel", "drecent", "dwhat", "xkey", "xdir", "xgo"]) $(id).disabled = !s.ouvert;
+  for (const id of ["ddel", "drecent", "dwhat", "xkey", "xdir", "xgo"]) $(id).disabled = !s.ouvert;
   if (!s.ouvert) {
-    $("dinv").textContent = "Données verrouillées : saisissez la phrase secrète pour les voir.";
-    $("dwhat").replaceChildren(); $("xkey").replaceChildren(); return;
+    $("dinv").innerHTML = "<li>Données verrouillées : saisissez la phrase secrète ci-dessous pour les voir.</li>";
+    $("dwhat").replaceChildren(); $("xkey").replaceChildren(); $("dlist").textContent = ""; return;
   }
   const [d, refs] = await Promise.all([fetch("/data").then(x => x.json()), fetch("/refs").then(x => x.json())]);
+  dataSt = { d, refs: refs.refs };
   $("xkey").innerHTML = refs.refs.map(r => `<option value="${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("");
   $("xgo").disabled = !refs.refs.length;
-  const favs = lsFav().length, prefs = lsKeys().length - favs;
-  $("dinv").textContent = `Appli : ${d.patients} patient(s) pseudonymisé(s), ${d.lesions} lésion(s), ${d.dates} date(s) ; ${d.fichiers.length} fichier(s), ${ko(d.octets)}. ` +
-    `Dossiers récents : ${d.recents} (${d.recent_on ? "activés" : "désactivés"}). Navigateur : ${favs} liste(s) de favoris ou de choix ✓, ${prefs} préférence(s) (thème « theme », largeur du panneau « insp », hauteur du panneau en tablette « insph », ` +
-    `panneau masqué « inspHidden », onglet actif « insptab », filtre des lésions « lesfilter »).`;
+  const favs = lsFav().length, prefs = lsKeys().length - favs, pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
+  $("dinv").innerHTML = [
+    `<b>Cartes de suivi</b> : ${pl(d.patients, "patient")} pseudonymisé${d.patients > 1 ? "s" : ""}, ${pl(d.lesions, "lésion")}, ${pl(d.dates, "date")}`,
+    `<b>Fichiers de l'appli</b> : ${pl(d.fichiers.length, "fichier")}, ${ko(d.octets)}`,
+    `<b>Dossiers récents</b> : ${d.recents} (mémorisation ${d.recent_on ? "activée" : "désactivée"})`,
+    `<b>Navigateur</b> : ${pl(favs, "liste")} de favoris ou de choix ✓, ${pl(prefs, "préférence")} d'affichage (thème, largeur et hauteur du panneau, panneau masqué, onglet actif, filtre des lésions)`]
+    .map(t => `<li>${t}</li>`).join("");
   $("drecent").checked = d.recent_on;
-  $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
-    `<option value="recent">Dossiers récents</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout (appli et navigateur)</option>`;
+  const keep = $("dwhat").value;
+  $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Carte de suivi · patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
+    `<option value="recent">Dossiers récents</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
+  if ([...$("dwhat").options].some(o => o.value === keep)) $("dwhat").value = keep;
+  dataPreview();
+}
+// Choix du menu : même présentation pour chacun, « ce que c'est », puis « sera supprimé » (fichiers de l'appli, entrées du navigateur)
+function dataDesc(what, key) {
+  const { d, refs } = dataSt, r = refs.find(x => x.key === key);
+  return what === "patient" ? (r ? `Carte de suivi du patient ${key.slice(0, 8)} : ${r.n} lésion(s), ${r.dates.length} date(s), référence du ${r.ref_date}.` : "Carte de suivi.")
+    : what === "recent" ? `Liste des dossiers ouverts récemment : ${d ? d.recents : 0} dossier(s) (mémorisation ${d && d.recent_on ? "activée" : "désactivée"}).`
+    : what === "fav" ? "Favoris (★) et choix ✓ des points de fixation, gardés par le navigateur pour chaque dossier."
+    : "Toutes les cartes de suivi, réglages et dossiers récents de l'appli, et tout ce que garde le navigateur (favoris, choix ✓, préférences d'affichage).";
 }
 async function dataPreview() {
   const [what, key] = $("dwhat").value.split(":");
+  if (!what) { $("dlist").textContent = ""; return { what, key, lines: [] }; }
   const files = what === "fav" ? [] : await fetch(`/data/preview?what=${what}${key ? "&key=" + key : ""}`).then(x => x.json());
   const local = what === "fav" ? lsFav().length : what === "all" ? lsKeys().length : 0;
   const lines = files.map(f => `${f.nom} (${ko(f.octets)})`).concat(local ? [`navigateur : ${local} entrée(s)`] : []);
-  $("dlist").textContent = lines.length ? "Sera supprimé : " + lines.join(" ; ") : "Rien à supprimer.";
+  const oct = files.reduce((a, f) => a + f.octets, 0);
+  $("dlist").innerHTML = `<p>${esc(dataDesc(what, key))}</p><p><b>Sera supprimé</b> : ` +
+    (lines.length ? `${files.length} fichier(s) de l'appli (${ko(oct)}), ${local} entrée(s) du navigateur.` : "rien (déjà vide).") + "</p>";
+  $("ddel").disabled = !lines.length;
   return { what, key, lines };
 }
-$("dprev").onclick = dataPreview;
+$("dwhat").onchange = dataPreview;
 $("ddel").onclick = async () => {
   const { what, key, lines } = await dataPreview();
   if (!lines.length || !await ux2dConfirm("Supprimer définitivement :\n" + lines.join("\n") + "\n\nCette suppression est irréversible.",
                                           { titre: "Supprimer les données", ok: "Supprimer", danger: true })) return;
   if (what !== "fav") await fetch(`/data/delete?what=${what}${key ? "&key=" + key : ""}&confirm=1`);
   try { if (what === "fav") lsFav().forEach(k => localStorage.removeItem(k)); if (what === "all") localStorage.clear(); } catch {}
-  $("dlist").textContent = "Supprimé.";
+  say("Données supprimées.");
   applyTheme(); if (lesionList.length) renderLesions();
   await loadData(); if (shape) loadRefs();
 };
@@ -2552,8 +2663,9 @@ $("datasec").ontoggle = () => { if ($("datasec").open) loadData(); };
 // --- Protection des données : chiffrement (store.py). La phrase n'est envoyée qu'en corps POST, puis le champ est vidé. ---
 async function loadSecu() {
   const s = await fetch("/secu").then(x => x.json());
+  $("secu").hidden = !s.verrou;  // interface de chiffrement retirée : seulement pour une protection déjà posée (jamais bloqué)
   $("sunlock").hidden = s.ouvert;
-  $("senable").hidden = s.verrou;
+  $("senable").hidden = true;
   $("sopenbox").hidden = !s.verrou || !s.ouvert;
   $("scrypt").disabled = !s.crypto; if (!s.crypto) $("scrypt").checked = false;
   $("scryptwhy").textContent = s.crypto ? "Clé dérivée de la phrase (scrypt), fichiers chiffrés et authentifiés (Fernet) ; sans cette case, verrou seul (fichiers en clair)."
