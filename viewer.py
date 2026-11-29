@@ -61,6 +61,23 @@ BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossie
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
 DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis")
 _STARTED = time.time()
+# build interne : lancé depuis le source (python viewer.py), ni application packagée ni Android ; seul build à offrir « Relancer le serveur »
+DEV = not getattr(sys, "frozen", False) and not (hasattr(sys, "getandroidapilevel") or "ANDROID_DATA" in os.environ)
+
+
+_SERVER = None  # ThreadingHTTPServer en cours (posé par main), pour libérer le port avant la relance
+
+
+def _restart():
+    """Relance ce processus avec les mêmes arguments (recharge tout le code Python). Le port est libéré d'abord ; sous Windows,
+    `os.execv` n'efface pas l'ancien processus (il garderait le port) : nouveau processus puis sortie de celui-ci."""
+    args = [sys.executable, *sys.orig_argv[1:]]
+    if _SERVER is not None:
+        _SERVER.server_close()
+    if os.name == "nt":
+        subprocess.Popen(args)
+        os._exit(0)
+    os.execv(args[0], args)
 
 
 def stale():
@@ -985,7 +1002,7 @@ def make_handler(state):
                 if u.path == "/bar" and q.get("cmap") in CMAPS:
                     return self._send(bar(q["cmap"]), "image/png")
                 if u.path == "/info" and vol is None:
-                    return self._json({"loaded": False, "browse": BROWSE, "recent": recent(), "stale": stale()})
+                    return self._json({"loaded": False, "browse": BROWSE, "recent": recent(), "stale": stale(), "dev": DEV})
                 if vol is None:
                     return self._json({"error": NO_VOLUME}, 503)
                 suv, spacing, ctv, patient, folder = vol
@@ -993,7 +1010,7 @@ def make_handler(state):
                     return self._json({"loaded": True, "shape": suv.shape, "spacing": spacing, "suv_max": float(suv.max()),
                                        "ct": ctv is not None, "folder": folder, "browse": BROWSE, "recent": recent(),
                                        "ct_series": (state.cts or {}).get("choices", []), "ct_uid": (state.cts or {}).get("uid"),
-                                       "stale": stale()})
+                                       "stale": stale(), "dev": DEV})
                 if u.path == "/autoalign":
                     # Aligne B sur A à partir des décalages manuels actuels : renvoie le nouveau décalage de B (convention du serveur)
                     # et le résidu e. scope=local : zone de ±70 mm autour des coupes affichées (c = z,y,x), au voxel près ;
@@ -1657,6 +1674,12 @@ def make_handler(state):
             if not self._allowed(True):
                 return self.send_error(403)
             path = urlparse(self.path).path
+            if path == "/restart":  # build interne seulement : le serveur se relance, la page se recharge quand il répond de nouveau
+                if not DEV:
+                    return self.send_error(404)
+                self._json({"ok": True})
+                threading.Timer(0.5, _restart).start()
+                return
             if path.startswith("/secu/"):  # chiffrement / verrou : sans volume chargé
                 return self._secu_post(path)
             if path.startswith("/srs/"):  # liste de N séances : sans volume chargé (la première ajoutée devient la séance affichée)
@@ -1803,7 +1826,9 @@ def main():
     print(f"http://127.0.0.1:{a.port}", flush=True)
     if getattr(sys, "frozen", False):  # application packagée (double-clic) : on ouvre la page
         webbrowser.open(f"http://127.0.0.1:{a.port}")
-    ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(state)).serve_forever()
+    global _SERVER
+    _SERVER = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(state))
+    _SERVER.serve_forever()
 
 
 if __name__ == "__main__":

@@ -777,3 +777,23 @@ def test_index_tablet_layout_guards():
     assert 'LES_PRIO = new Set(["fav", "ok", "n", "pertinence", "suv_max", "organe"])' in page and 'aria-expanded="${open}"' in page
     for gesture in ('"touchstart"', "pinch", "hold = setTimeout", "updateLoupe"):              # pincement, appui long, loupe
         assert gesture in page, gesture
+
+
+def test_restart_only_on_internal_build(monkeypatch):
+    import viewer
+    called = []
+    monkeypatch.setattr(viewer, "_restart", lambda: called.append(1))
+    srv = _server(State())
+
+    def post():
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("POST", "/restart", body="{}", headers={"Host": f"127.0.0.1:{srv.server_port}", "Sec-Fetch-Site": "same-origin"})
+        return c.getresponse().status
+
+    monkeypatch.setattr(viewer, "DEV", False)  # appli packagée ou Android : route absente
+    assert post() == 404 and not called
+    monkeypatch.setattr(viewer, "DEV", True)
+    assert post() == 200
+    time.sleep(0.8)
+    assert called == [1]
+    assert _get(srv, "/info")  # le serveur de test répond toujours (la relance est simulée)

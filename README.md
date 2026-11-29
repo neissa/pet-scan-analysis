@@ -25,7 +25,7 @@ python petscan.py <dossier> --thr 2.5 --mip mip.png   # ligne de commande
 pytest -q   # ~110 tests sur fantômes synthétiques, rejoués à chaque push (Python 3.10 avec les versions de l'APK, et 3.13)
 ```
 
-Depuis les sources, la page est relue à chaque chargement mais le code Python ne l'est qu'au lancement : après une mise à jour (`git pull`), **quittez puis relancez** `viewer.py`. Sinon la page, plus récente que le serveur, appelle des fonctions qu'il n'a pas (« Adresse inconnue du serveur local », par exemple sur le bouton Évolution) ; un bandeau en haut à droite le signale (`/info` : `stale`, un module `*.py` modifié depuis le lancement, ou un serveur trop ancien pour le dire).
+Depuis les sources, la page est relue à chaque chargement mais le code Python ne l'est qu'au lancement : après une mise à jour (`git pull`), **quittez puis relancez** `viewer.py`. Sinon la page, plus récente que le serveur, appelle des fonctions qu'il n'a pas (« Adresse inconnue du serveur local », par exemple sur le bouton Évolution) ; un bandeau en haut à droite le signale (`/info` : `stale`, un module `*.py` modifié depuis le lancement, ou un serveur trop ancien pour le dire). Lancé depuis les sources (build interne : ni l'application packagée ni Android), un bouton « Relancer le serveur Python » (icône ↻, en haut à droite) relance le processus avec les mêmes arguments (`POST /restart`, `/info` : `dev`) puis recharge la page ; la route n'existe pas dans l'application packagée. Sous Windows, le nouveau serveur prend la place dans la même fenêtre de terminal.
 
 ## Fonctions
 
