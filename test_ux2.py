@@ -26,7 +26,7 @@ def test_modals_keep_ids_and_pdf_contract():
     """Modales natives « Séances » (mêmes ids A et B) et « Exporter en PDF » ; contrat seances / lesions, anciens champs retirés."""
     s = PAGE[PAGE.index('<dialog id="ux2-sessions"'):]
     s = s[:s.index("</dialog>")]
-    for i in ("folder", "recent", "open", "cfolder", "cload"):
+    for i in ("folder", "open", "srs-a", "srs-b", "cload"):
         assert f'id="{i}"' in s, i
     d = PAGE[PAGE.index('<dialog id="ux2-pdfdlg"'):]
     d = d[:d.index("</dialog>")]
