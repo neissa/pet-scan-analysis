@@ -51,7 +51,7 @@ from nodes import detect_nodes, node_at
 from organs import ORGANS, segment_organs
 from patient import read_patient_info, read_sul
 from petscan import (_scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
-                     _seg_dist, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
+                     _seg_dist, HEAD_MM, excluder, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
 import relevance
 from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error  # pool de N séances (Cancelled, load_error : partagés)
 from store import recent, remember  # dossiers récents : désactivés par défaut, dans le dossier de données unique
@@ -378,7 +378,7 @@ def rigid_shift(rigid, shift, vox):
 
 
 def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
-          ref_spacing=None, liver=None, rigid=None, tick=None):
+          ref_spacing=None, liver=None, rigid=None, tick=None, why=None):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
     par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
@@ -388,8 +388,11 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     rigid : (M, off) de `refine_rigid` si retenue, appliquée aux positions mémorisées (`rigid_shift`) : TEP jamais rééchantillonné.
     Retourne ({id: mesure ou None hors champ}, [nouvelles, par pertinence décroissante], nombre de nouvelles détectées) ;
     seules les NEW_SCAN plus intenses (SUVmax) sont mesurées et triées.
-    tick(étape, fraction) : appelé entre deux lésions (progression ; peut lever Cancelled pour arrêter)."""
+    tick(étape, fraction) : appelé entre deux lésions (progression ; peut lever Cancelled pour arrêter).
+    why : `petscan.excluder` ; lésion suivie en zone exclue : raison ajoutée à ses drapeaux ; nouvelle fixation : champ
+    « exclu », placée après les autres (signalée, jamais supprimée)."""
     tick = tick or (lambda step, f: None)
+    why = why or (lambda p: None)
     ure = ureter_paths(labels, spacing) if labels is not None else []
     cache = {} if cache is None else cache
     rows = {}
@@ -403,6 +406,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
         r = _with_ct(measure_at(suv, spacing, [v + d for v, d in zip(vox, cache[les["id"]])], factor, labels, ure), ctv, spacing)
         if r:
             r["shift"] = [int(v) for v in cache[les["id"]]]
+            r["flags"] += [w for w in [why(r["peak"])] if w]
         rows[les["id"]] = r
     new, total = [], 0
     if thr is not None:
@@ -418,9 +422,9 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
             if len(new) >= NEW_SCAN:  # shortcut: au-delà, comptées sans être mesurées ni dédoublonnées entre elles
                 continue
             r = measure_at(suv, spacing, p, factor, labels, ure)
-            new.append(relevance.annotate({**_vals(r), "peak": r["peak"]}, {"foie": liver, "hu": _hu_at(ctv, r["peak"])}))
+            new.append(relevance.annotate({**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}, {"foie": liver, "hu": _hu_at(ctv, r["peak"])}))
             found.append((np.array(r["peak"]), 20.0))
-    return rows, sorted(new, key=lambda n: -n["pertinence"]), total
+    return rows, sorted(new, key=lambda n: (bool(n["exclu"]), -n["pertinence"])), total
 
 
 # --- vignettes par lésion : coupes TEP/CT recadrées autour de chaque lésion suivie, une par date ---
@@ -1025,7 +1029,7 @@ def make_handler(state):
                         state.ftask = {"step": "Préparation du suivi…", "progress": None}
                         state.cancel["follow"].clear()
                     try:
-                        return self._json(self._follow(vol, q["key"], float(q["thr"]) if q.get("thr") else None, float(q.get("vmin", 0.1))))
+                        return self._json(self._follow(vol, q["key"], float(q["thr"]) if q.get("thr") else None, float(q.get("vmin", 0.1)), q))
                     except Cancelled:
                         return self._json({"error": "Suivi annulé : les résultats précédents restent affichés.", "cancelled": True})
                     except (KeyError, ValueError):
@@ -1041,7 +1045,7 @@ def make_handler(state):
                         if not ref:
                             return self._json({"error": "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."})
                         q["thr"] = ref["seuil_suv"]
-                    les = self._lesions(vol, float(q["thr"]))
+                    les = self._lesions(vol, float(q["thr"]), q)
                     state.les_last = (suv, float(q["thr"]), les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
                     rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
                     return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
@@ -1175,7 +1179,13 @@ def make_handler(state):
                 return None, None, "Date de l'examen absente des fichiers DICOM : le suivi en a besoin. Ouvrez une séance qui la contient."
             return (org[0] if org else None), date, None
 
-        def _follow(self, vol, key, thr, vmin):
+        def _why(self, vol, labels, q):
+            """`petscan.excluder` réglé par la page : edge (mm, défaut 5, 0 = désactivé), head=1 (tête, head_mm si pas de
+            cerveau segmenté), peg=1 (moelle et rate, pegfilgrastim)."""
+            return excluder(vol[0].shape, vol[1], labels, float(q.get("edge", 5)), q.get("head") == "1", q.get("peg") == "1",
+                            float(q.get("head_mm", HEAD_MM)))
+
+        def _follow(self, vol, key, thr, vmin, q=None):
             """Applique la carte de référence `key` à la séance courante (recalage puis mesure de chaque lésion mémorisée)."""
             m = store.load_map(key)
             if not m:
@@ -1215,7 +1225,8 @@ def make_handler(state):
                 f = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
                      "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
             rows, new, total = track(m, suv, spacing, state.sul["factor"], labels, f["shift"], f["ct_ref"], ctv, thr, vmin, f["cache"],
-                                     sp_ref if regrid else None, self._liver_mean(vol, labels), f["rigid"], tick)
+                                     sp_ref if regrid else None, self._liver_mean(vol, labels), f["rigid"], tick,
+                                     why=self._why(vol, labels, q or {}))
             state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
             f["rows"], f["date"] = rows, date
             state.follow = f  # seulement une fois complet : une annulation laisse le suivi précédent intact
@@ -1229,8 +1240,9 @@ def make_handler(state):
                     "rigid": ri and {"before": round(ri["before"], 3), "after": round(ri["after"], 3), "applied": f["rigid"] is not None,
                                      "angles": [round(a, 1) for a in ri["angles"]], "shift_mm": [round(v, 1) for v in ri["shift_mm"]]}}
 
-        def _lesions(self, vol, thr):
-            """Points de fixation de la séance A au seuil `thr` (SUV) : organe, indice de pertinence ; sans la séance B."""
+        def _lesions(self, vol, thr, q=None):
+            """Points de fixation de la séance A au seuil `thr` (SUV) : organe, indice de pertinence ; sans la séance B.
+            q : zones exclues (`_why`) : lésion signalée (champ « exclu ») et non retenue par défaut (valide False)."""
             suv, spacing, ctv = vol[:3]
             org = state.organs  # organes pas encore calculés : pas de champs « organe » ni « physio »
             les = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, state.sul["factor"], org[0] if org is not None else None)
@@ -1241,7 +1253,11 @@ def make_handler(state):
             foie, sp = self._liver_mean(vol, org[0] if org is not None else None), np.array(spacing)
             ure, sui = ureter_paths(org[0], spacing) if org is not None else [], self._suivi(vol, sp)
             nd = state.nodes_of(vol, org[0], compute=False) if org is not None else None  # sans attendre leur calcul
+            why = self._why(vol, org[0] if org is not None else None, q or {})
             for lesion in les:
+                lesion["exclu"] = why(lesion["peak"])
+                if lesion["exclu"]:
+                    lesion["valide"] = False
                 pmm = np.array(lesion["peak"]) * sp
                 lesion["excretion"] = any(_seg_dist(pmm, a, b) < 20 for a, b in ure)
                 relevance.annotate(lesion, {"foie": foie, "hu": _hu_at(ctv, lesion["peak"]), "excretion": lesion["excretion"],
