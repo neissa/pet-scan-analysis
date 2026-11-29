@@ -260,7 +260,8 @@
   fieldset.lfilter { border: 0; margin: 8px 0; padding: 0; }
   fieldset.lfilter legend { padding: 0; margin-bottom: 4px; color: var(--label-2); }
   .lfilter .seg { flex-wrap: wrap; }
-  .lfilter .seg span { min-width: 0; }
+  .lfilter .seg span { min-width: 0; white-space: nowrap; }
+  .lfilter .seg .ux2-star { display: inline; padding: 0; }   /* l'étoile reste sur la ligne de « Favoris » (sinon .seg span la met en bloc) */
   .lfilter .hint { margin-top: 4px; }
   /* --- Navigation entre lignes (◀ ▶, J / K) : ligne courante = fond + barre d'accent à gauche (forme et couleur) --- */
   .lnav { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
