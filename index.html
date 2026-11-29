@@ -2639,7 +2639,7 @@ $("freport").onclick = async () => {
   $("freport").disabled = true; $("freport").textContent = "Préparation du rapport…";
   toast("Préparation du rapport de suivi (PDF)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
   try {
-    const r = await fetch("/followup.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: fkey }) });
+    const r = await fetch("/followup.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: fkey, cmap: $("cmap").value }) });
     if (!r.ok) throw new Error(await errOf(r, "Rapport de suivi impossible : réessayez ; si l'erreur persiste, rechargez la page."));
     const d = new Date(), p = n => String(n).padStart(2, "0");
     toast("");

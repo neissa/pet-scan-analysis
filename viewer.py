@@ -465,6 +465,12 @@ def thumb_crop(suv, ctv, spacing, peak, suv_max):
             "spacing": tuple(spacing), "suv_max": float(suv_max), "pos": [int(v) for v in peak]}  # pos : centre, voxel de la séance
 
 
+def _cmap(req, default="hot"):
+    """Palette demandée par la page (la même que les images affichées), si elle est connue ; sinon `default`."""
+    c = req.get("cmap") if isinstance(req, dict) else None
+    return c if c in CMAPS else default
+
+
 def thumb_png(crop, view, vmax, cmap="hot"):
     """PNG d'une vignette (`render_rgb` : fusion TEP sur CT, TEP seul sans CT), croix de repère autour du centre."""
     suv, ct = crop[view]
@@ -1313,7 +1319,7 @@ def make_handler(state):
             m, dates = self._avis_dates(vol, key)
             if not m:
                 return None, NO_REF
-            return build_followup_pdf(m, methods.avis(m, dates), self._retro(m, key, dates, vol), self._thumb_sheet(vol, key)), None
+            return build_followup_pdf(m, methods.avis(m, dates), self._retro(m, key, dates, vol), self._thumb_sheet(vol, key, _cmap(req))), None
 
         def _srs_reads(self, m):
             """{date: (séance de la liste, {id: (SUVmax d'affichage à ≤ 12 mm, voxel réduit) ou (None, None)})} : lésions
@@ -1406,14 +1412,14 @@ def make_handler(state):
                     "have": {d: [l["id"] for l in les if l["id"] in c] for d, c in got.items()}, "crops": crops,
                     "vmax": max([c["suv_max"] for c in crops.values()] + [1.0])}
 
-        def _thumb_sheet(self, vol, key):
+        def _thumb_sheet(self, vol, key, cmap="hot"):
             """Planche du PDF (`export_pdf._thumbs`) : une ligne par lésion, une colonne par date (par blocs de THUMB_MAX dates),
             au plus PDF_LESIONS_MAX lésions."""
             g = self._thumb_grid(vol, key)
             if not g or not g["crops"]:
                 return {"note": "Aucune vignette pour cette carte : ouvrez une de ses séances avec le suivi appliqué, ou ajoutez sa "
                                 "séance de référence et ses autres séances à la liste des séances."}
-            png = lambda d, l: (d, l["id"]) in g["crops"] and thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"])
+            png = lambda d, l: (d, l["id"]) in g["crops"] and thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"], cmap)
             les = g["lesions"][:PDF_LESIONS_MAX]
             return {"dates": g["dates"], "vmax": g["vmax"], "rows": [(l["name"], [png(d, l) or None for d in g["dates"]]) for l in les],
                     "total": len(g["lesions"])}
@@ -1443,7 +1449,7 @@ def make_handler(state):
                 out.append((l["id"], r and {**r, "mtv_ml": r.get("vol_ml"), "organe": l.get("organe")}))
             return out
 
-        def _pdf_sections(self, vol, seances, mode, ids, rel):
+        def _pdf_sections(self, vol, seances, mode, ids, rel, cmap="hot"):
             """{sections, total} pour `export_pdf._section` : une section par séance demandée ("a", "b", "d:AAAA-MM-JJ"),
             au plus PDF_SESSIONS_MAX calculées. Lésions choisies par leur pic [z, y, x] (champ `peak` de /lesions)."""
             suv, spacing, ctv, patient = vol[:4]
@@ -1469,7 +1475,7 @@ def make_handler(state):
                            [k for k, l in enumerate(les, 1) if max(abs(a - b) for a, b in zip(l["peak"], p)) <= 1]
                     sel.append((near[0], les[near[0] - 1]) if near else (None, None))
             cut = sel[:PDF_LESIONS_MAX]
-            png = lambda s, c, p, v: thumb_png(thumb_crop(s, c, spacing, p, v), "axial", max(v, 1.0))
+            png = lambda s, c, p, v: thumb_png(thumb_crop(s, c, spacing, p, v), "axial", max(v, 1.0), cmap)
             flags = lambda l: list(l.get("flags") or []) + ([f"physio ({l['physio']})"] if l.get("physio") else []) + \
                 (["excrétion possible"] if l.get("excretion") else [])
             row = lambda k, l: {"n": k, "loc": l.get("organe"), "suv_max": l["suv_max"], "sul_peak": l.get("sul_peak"), "vol_ml": l["mtv_ml"],
@@ -1539,7 +1545,7 @@ def make_handler(state):
                         {"n": l["id"], "loc": l.get("organe"), "suv_max": vals[l["id"]].get("suv_max"), "sul_peak": vals[l["id"]].get("sul_peak"),
                          "vol_ml": vals[l["id"]].get("vol_ml"),
                          "flags": (vals[l["id"]].get("flags") or []) + ([vals[l["id"]]["retro"]] if vals[l["id"]].get("retro") else []),
-                         "png": thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"]) if (d, l["id"]) in g["crops"] else None} for l in les_m]
+                         "png": thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"], cmap) if (d, l["id"]) in g["crops"] else None} for l in les_m]
                     out.append({"titre": f"Date {d} · carte de suivi" + (" (référence)" if d == m["ref_date"] else "") + (" *" if dates[d].get("provisoire") else ""),
                                 "col": d,
                                 "resume": f"{len(les_m)} lésion(s) suivie(s) mesurée(s) · SUVmax {_f2(max([vals[l['id']]['suv_max'] for l in les_m], default=None))}"
@@ -1709,7 +1715,7 @@ def make_handler(state):
                                 render_study((suv, ctv), b, cm, split, view, i, vmax, cmap, spacing, mode, alpha, box, labels,
                                              None, oa, ob),
                                 suv.shape, {**st, "sans_identite": anon}, req.get("patient") or {},
-                                opts and self._pdf_sections(vol, *opts, tuple(y - x for x, y in zip(oa, ob))))
+                                opts and self._pdf_sections(vol, *opts, tuple(y - x for x, y in zip(oa, ob)), st["cmap"]))
             except (KeyError, ValueError, TypeError, AttributeError, IndexError):
                 return self._json({"error": BAD_REQUEST}, 400)
             except store.Locked:

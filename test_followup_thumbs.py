@@ -130,3 +130,10 @@ def test_followup_thumbs_side_by_side_in_blocks_and_trend_icons():
     assert cells["↑"] == "#c0201a" and cells["↓"] == "#0a5fc2" and cells["→"] == "#555555"   # L2 en hausse, L1 en baisse
     assert export_pdf._trend({"suv_max": 3.0}, {"suv_max": 3.0}) == ("→", "#555555")          # repli SUVmax (valeur relue)
     assert export_pdf._trend({"suv_max": 3.0}, None) is None
+
+
+def test_pdf_cmap_follows_page_choice():
+    import viewer
+    assert viewer._cmap({"cmap": "jet"}) == "jet"
+    assert viewer._cmap({"cmap": "n'importe quoi"}) == "hot"  # palette inconnue : repli, pas d'erreur
+    assert viewer._cmap({}) == "hot" and viewer._cmap(None) == "hot"
