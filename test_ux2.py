@@ -69,6 +69,18 @@ def test_autocenter_zooms_on_current_lesion():
     assert '$("reset").onclick = () => { for (const [v] of views) zoom[v] = { z: 1, x0: 0, y0: 0 }' in PAGE
 
 
+def test_data_panel_toolbar_and_evolution_contract():
+    """Données : chiffrement retiré de l'affichage (#secu caché sauf protection déjà posée, activation jamais montrée), plus
+    de bouton « Aperçu » (description uniforme au choix du menu) ; opacité du TEP toujours visible ; autocentrage = aussi
+    autoalignement en A/B ; vignettes cliquables ; bouton Évolution par point de fixation et par lésion suivie."""
+    assert 'id="secu" hidden' in PAGE and '$("secu").hidden = !s.verrou;' in PAGE and '$("senable").hidden = true;' in PAGE
+    assert 'id="dprev"' not in PAGE and ">Aperçu<" not in PAGE and '$("dwhat").onchange = dataPreview;' in PAGE
+    assert 'id="alphabox" title=' in PAGE and '$("alphabox").hidden' not in PAGE
+    assert "if (autoCenter && cmpReady) autoAlign(true);" in PAGE and '$("autoalign").onclick = () => autoAlign();' in PAGE
+    assert 'class="thb"' in PAGE and "goDate(b.dataset.d" in PAGE and "return watch();" in PAGE
+    assert '<td class="evo">' in PAGE and 'data-op="evo"' in PAGE and "/srs/evo?c=" in PAGE and 'id="evodlg"' in PAGE
+
+
 def test_threshold_status_block():
     """Bloc d'état du seuil en tête de « Points de fixation » : zone polie, aria-busy, barre indéterminée sans animation si réduite."""
     sec = PAGE[PAGE.index("<summary>Points de fixation</summary>"):]

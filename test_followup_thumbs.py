@@ -72,6 +72,39 @@ def test_series_thumbs_and_new_lesion_read_back_on_older_dates(monkeypatch):
         state.series.reset()
 
 
+def test_point_evolution_aligned_across_series_and_thumb_positions():
+    """Évolution d'un point (/srs/evo) : même point anatomique dans chaque séance de la liste (alignée sur la référence),
+    fenêtre commune, PNG, position et séance affichable (clic = y aller) ; /thumbs : position de chaque vignette et séance
+    de la liste à chaque date."""
+    import base64
+    viewer._THUMBS.clear()
+    state = State()
+    srv = _server(state)
+    try:
+        suv, ct, lab = _session((0, 0, 0), 8.0)
+        suv2, ct2, _ = _session((3, -4, 5), 6.0)                       # b[x + d] = a[x]
+        state.set(suv, SP, ct, _pat("01/04/2026"), "refA")
+        state.organs = (lab, {})
+        se = state.series
+        se.add("refA", (suv, SP, ct, _pat("01/04/2026")))
+        se.add("autre", (suv2, SP, ct2, _pat("01/07/2026")))
+        _idle(se)
+        r = json.loads(_get(srv, "/srs/evo?c=40,45,30&cmap=hot")[1])
+        a, b = r["items"]
+        assert r["exact"] and (a["date"], b["date"]) == ("01/04/2026", "01/07/2026")
+        assert a["displayed"] and a["ref"] and a["pos"] == [40, 45, 30] and b["can_show"] and not b["displayed"]
+        assert all(abs(p - q) <= 1 for p, q in zip(b["pos"], (43, 41, 35))), b["pos"]
+        assert abs(a["suv_max"] - 8) <= 0.1 and abs(b["suv_max"] - 6) <= 0.1 and abs(r["vmax"] - 8) <= 0.1
+        assert all(base64.b64decode(i["png"]).startswith(PNG) for i in r["items"])
+        assert _get(srv, "/srs/evo?c=40,45,30&cmap=evil")[0] == 400
+        key = _post(srv, "/ref/define", {"lesions": [{"vox": [40, 45, 30]}]})["key"]
+        g = json.loads(_get(srv, f"/thumbs?key={key}")[1])
+        assert g["srs"] == {"01/04/2026": "1", "01/07/2026": "2"} and g["pos"]["01/04/2026"]["L1"] == [40, 45, 30], g
+    finally:
+        srv.shutdown()
+        state.series.reset()
+
+
 def test_followup_thumbs_side_by_side_in_blocks_and_trend_icons():
     import methods
     suv, _, _ = demo()
