@@ -198,7 +198,9 @@
   td.rel summary { padding: 4px 0; }
   details.subsec { margin-top: 8px; } details.subsec > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; color: var(--label-2); }
   #nodetbl button { padding: 0 8px; font-size: 12px; }   /* ganglions candidats : tient dans la colonne, cible de 28 px */
-  #ftbl td.ok { white-space: nowrap; } #ftbl button { padding: 0; min-width: 28px; }   /* actions d'une lésion suivie : 28 × 28 px */
+  #ftbl td.ok { white-space: nowrap; text-align: right; } #ftbl td.ok button + button { margin-left: 6px; }   /* icônes alignées à droite, espacées */
+  .mrow .acts { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }
+  #ftbl button { padding: 0; min-width: 28px; }   /* actions d'une lésion suivie : 28 × 28 px */
   #dlist { overflow-wrap: anywhere; }
   #secu input { font: inherit; color: var(--label); min-height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); padding: 3px 10px; }
   #secu input[type=checkbox] { min-height: 0; } #smsg:empty { display: none; }
@@ -2293,7 +2295,8 @@ function renderFollow() {
     row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml.toFixed(1)} ml` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
     for (const [t, i, f] of [["Voir", "eye-line", () => gotoLesion(n)], ["Évolution", "line-chart-line", () => evoPoint(n.peak, "Nouvelle fixation")],
                              ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", () => { fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
-      const b = document.createElement("button"); b.className = "ib"; b.dataset.act = i; b.title = t; b.innerHTML = ico(i); b.onclick = f; row.append(" ", b);
+      const b = document.createElement("button"); b.className = "ib"; b.dataset.act = i; b.title = t; b.innerHTML = ico(i); b.onclick = f;
+      (row.querySelector(".acts") || row.appendChild(Object.assign(document.createElement("span"), { className: "acts" }))).append(b);
       b.setAttribute("aria-label", `${t} : nouvelle fixation SUVmax ${n2(n.suv_max)}`);
     }
     return row;
