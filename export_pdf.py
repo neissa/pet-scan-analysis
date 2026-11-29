@@ -486,6 +486,11 @@ def followup_figures(m, avis, dates=None, thumbs=None):
         pg.text(avis["error"], color="#b00", gap=0.1)
     else:
         pg.text(f"{avis.get('libelle', '—')} ({avis.get('statut', '—')}) à la dernière date", size=9, fontweight="bold", gap=0.04)
+        p = avis.get("pertinence")
+        if p:
+            pg.text(f"Pertinence des lésions qui motivent l'avis : moyenne {p['moyenne']}, max {p['max']} / 100 ({p['libelle']})", size=8, gap=0.03)
+        if avis.get("reserve"):
+            pg.text(avis["reserve"], size=8, fontweight="bold", gap=0.04)
         for x in avis.get("details", []):
             h = x.get("heterogeneite") or {}
             n = h.get("comptes") or {}

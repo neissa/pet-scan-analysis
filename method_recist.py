@@ -5,7 +5,8 @@ Lésions « excrétion possible » ou au contact d'un organe physiologique (à u
 from method_percist import _why
 from store import date_key
 
-LIBELLES = {"RC": "Réponse complète", "RP": "Réponse partielle", "MS": "Maladie stable", "PE": "Progression", "NE": "Non évaluable"}
+LIBELLES = {"RC": "Réponse complète possible", "RP": "Réponse partielle possible", "MS": "Maladie stable possible",
+            "PE": "Progression possible", "NE": "Non évaluable"}  # nuancés comme PERCIST : jamais une affirmation médicale
 MAX_CIBLES, PAR_ORGANE = 5, 2
 f1 = lambda v: f"{v:.1f}".replace(".", ",")
 pc = lambda v: "—" if v is None else f"{v:+.0f} %"

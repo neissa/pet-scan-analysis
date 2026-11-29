@@ -1,0 +1,7 @@
+NETScan
+
+Icônes : Remix Icon 4.8.0 (https://remixicon.com, https://github.com/Remix-Design/RemixIcon), Copyright (c) Remix Design,
+licence Apache 2.0 (texte complet : LICENSE-remixicon, fichier License du paquet npm remixicon@4.8.0).
+SVG officiels intégrés tels quels (sprite inline dans index.html, aucune requête externe) : eye-line, line-chart-line,
+check-line, indeterminate-circle-line, file-edit-line, pencil-line, delete-bin-line.
+Version 4.8.0 retenue : dernière publiée sous Apache 2.0 (à partir de 4.9.0, « Remix Icon License v1.0 »).

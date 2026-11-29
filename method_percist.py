@@ -8,8 +8,9 @@ from petscan import EXCL_ZONES
 from store import date_key
 
 PHYSIO_NOMS = {ORGANS[k][0] for k in PHYSIO}
-LIBELLES = {"RMC": "Réponse métabolique complète", "RMP": "Réponse métabolique partielle", "MMS": "Maladie métabolique stable",
-            "PMP": "Progression métabolique", "NE": "Non évaluable"}
+# libellés nuancés (calcul automatique, jamais une affirmation médicale) ; les codes PERCIST restent inchangés
+LIBELLES = {"RMC": "Réponse métabolique complète possible", "RMP": "Réponse métabolique partielle possible",
+            "MMS": "Maladie métabolique stable possible", "PMP": "Progression métabolique possible", "NE": "Non évaluable"}
 EXCR, WIN = "excrétion possible", "volume limité à la fenêtre"
 f2 = lambda v: f"{v:.2f}".replace(".", ",")
 
