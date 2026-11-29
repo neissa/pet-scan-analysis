@@ -522,7 +522,12 @@ def test_thumbnails_per_lesion_and_date_routes_and_pdf():
         state.organs = (lab, {})
         key = _post(srv, "/ref/define", {"lesions": [{"vox": [40, 45, 30]}]})["key"]
         g = json.loads(_get(srv, f"/thumbs?key={key}")[1])
-        assert g["dates"] == ["01/04/2026"] and g["have"] == {} and g["lesions"] == [{"id": "L1", "name": "L1"}]  # suivi pas appliqué
+        # référence captée à sa création, depuis le volume affiché (suivi pas encore appliqué)
+        assert g["dates"] == ["01/04/2026"] and g["have"] == {"01/04/2026": ["L1"]} and g["lesions"] == [{"id": "L1", "name": "L1"}]
+        assert _get(srv, f"/thumb?key={key}&lesion=L1&date=01/04/2026")[1].startswith(PNG)
+        assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": [20, 45, 62]})["ok"]       # ajout à la référence : capté aussi
+        assert json.loads(_get(srv, f"/thumbs?key={key}")[1])["have"] == {"01/04/2026": ["L1", "L2"]}
+        assert _post(srv, "/ref/update", {"key": key, "op": "remove", "id": "L2"})["ok"]
         ct_ref = ct
         for d, date, v in (((0, 0, 0), "01/04/2026", 8.0), ((3, -4, 5), "01/07/2026", 6.0)):
             suv, ct, lab = _session(d, v)

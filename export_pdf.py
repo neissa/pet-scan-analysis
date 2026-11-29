@@ -150,7 +150,24 @@ def pdf_figures(render, shape, state, patient=None, sections=None):
         if k:
             pg.new()
         _section(pg, sec)
+    th = _by_lesion(secs)
+    if th:
+        pg.new()
+        _thumbs(pg, th, "Vignettes par lésion, séances côte à côte",
+                "Une ligne par lésion (n° des tableaux ci-dessus), une colonne par séance exportée ; coupe axiale au point de la lésion, "
+                "fenêtre propre à chaque section. « — » : vignette absente pour cette séance.")
     return [fig] + pg.figs
+
+
+def _by_lesion(secs):
+    """Planche `_thumbs` des sections qui ont des vignettes, quand il y en a au moins deux : lignes = n° de lésion (dans
+    l'ordre de première apparition), colonnes = sections ; None sinon."""
+    secs = [s for s in secs if s.get("thumbs") and s.get("rows")]
+    if len(secs) < 2:
+        return None
+    cells = [{str(r["n"]): r.get("png") for r in s["rows"][:PDF_LESIONS_MAX] if not r.get("absente")} for s in secs]
+    ns = list(dict.fromkeys(n for c in cells for n, p in c.items() if p))
+    return ns and {"dates": [str(s.get("col") or s["titre"])[:16] for s in secs], "rows": [(f"n° {n}", [c.get(n) for c in cells]) for n in ns]}
 
 
 # --- Sections par séance de l'export (corps `seances` / `lesions` de POST /export.pdf). Les lignes viennent du serveur
@@ -220,7 +237,7 @@ def _section(pg, sec):
     cells = []
     for r in rows:
         if r.get("absente"):
-            cells.append([str(r["n"]), "lésion non retrouvée à ce seuil"] + ["—"] * (len(cols) - 2))
+            cells.append([str(r["n"]), r.get("why") or "lésion non retrouvée à ce seuil"] + ["—"] * (len(cols) - 2))
             continue
         cells.append([str(r["n"]), str(r.get("loc") or "—")[:32], _f2(r.get("suv_max")), _f2(r.get("sul_peak")), _f2(r.get("vol_ml")),
                       "—" if r.get("pertinence") is None else f"{r['pertinence']} ({r.get('classe')})",
@@ -237,7 +254,7 @@ def _section(pg, sec):
 # naissance, ni chemin, ni pseudonyme ; seules les dates d'examen (JJ/MM/AAAA) et les nombres mesurés y figurent. ---
 COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#d62728", "#8c564b"]
 MARKS = ["o", "s", "^", "D", "P"]
-THUMB_MAX = 6  # vignettes dans le PDF : au plus 6 lésions × 6 dates, sinon renvoi vers l'écran
+THUMB_MAX = 6  # vignettes dans le PDF : colonnes (dates) par bloc ; au-delà, bloc suivant en dessous
 _f2 = lambda v: "—" if v is None else f"{v:.2f}".replace(".", ",")
 
 
@@ -360,52 +377,91 @@ def _table(pg, m, dates):
     rows = []
     for l in m["lesions"]:
         vs = [(dates[d].get("values") or {}).get(l["id"]) for d in order]
-        cells, prev = [], None
+        base = next((v for v in vs if v), None)  # référence, ou première date mesurée (nouvelle lésion)
+        cells, tones, prev = [], [], None
         for v in vs:
-            cells.append("—" if not v else f"{_f2(v.get('suv_max'))} · pk {_f2(v.get('sul_peak'))}" + (" !" if v.get("flags") else "") +
+            sym, tone = _trend(v, base) or ("", "black")
+            cells.append("—" if not v else f"{sym + ' ' if sym else ''}{_f2(v.get('suv_max'))} · pk {_f2(v.get('sul_peak'))}" +
+                         (" !" if v.get("flags") else "") + (" ‡" if v.get("retro") else "") +
                          f"\nréf {pc(_pct(v, vs[0]) if v is not vs[0] else None)} · préc {pc(_pct(v, prev))}")
+            tones.append(tone)
             prev = v or prev
-        rows.append((str(l["name"])[:22] + (" (exclue)" if l.get("status") == "exclu" else ""), cells))
+        rows.append((str(l["name"])[:22] + (" (exclue)" if l.get("status") == "exclu" else ""), cells, tones))
     if not rows:
         return pg.text("Aucune lésion suivie.", color="#555")
     for k in range(0, len(order), 6):
         cols = [d + (" *" if dates[d].get("provisoire") else "") for d in order[k:k + 6]]
         ax = pg.axes(0.25 + 0.34 * (len(rows) + 1), w=W - 2 * M - 1.2, x=M + 1.2)
         ax.axis("off")
-        t = ax.table(cellText=[c[k:k + 6] for _, c in rows], rowLabels=[n for n, _ in rows], colLabels=cols, loc="upper center",
+        t = ax.table(cellText=[c[k:k + 6] for _, c, _ in rows], rowLabels=[n for n, _, _ in rows], colLabels=cols, loc="upper center",
                      cellLoc="center", bbox=[0, 0, 1, 1])
         t.auto_set_font_size(False)
         t.set_fontsize(6)
+        for i, (_, _, tones) in enumerate(rows):  # couleur de la tendance, toujours doublée de sa flèche
+            for j, tone in enumerate(tones[k:k + 6]):
+                t[i + 1, j].get_text().set_color(tone)
         pg.y += 0.15
-    pg.text("pk : SULpeak ; ! : drapeau (excrétion possible, contact, fenêtre) ; * : séance affichée, non enregistrée.", size=6.5, color="#555", gap=0.15)
+    pg.text("pk : SULpeak ; ! : drapeau (excrétion possible, contact, fenêtre) ; * : séance affichée, non enregistrée ; "
+            "‡ : lésion ajoutée à la carte après cette date, relue au même point (séance affichée, ou SUVmax de la liste de séances "
+            "en version réduite), jamais comptée dans l'avis.", size=6.5, color="#555", gap=0.03)
+    pg.text("Tendance vs référence (ou première date mesurée pour une nouvelle lésion), seuils PERCIST (≥ 30 % et ≥ 0,8 du SULpeak, "
+            "SULmax sous 1 ml, SUVmax à défaut) : ↑ hausse (rouge), ↓ baisse (bleu), → stable (gris).", size=6.5, color="#555", gap=0.15)
 
 
-def _thumbs(pg, th):
-    """Planche de vignettes : lignes = lésions, colonnes = dates ; th = {dates, rows: [(nom, [PNG ou None])], vmax} ou {note}."""
-    pg.need(1.6)
+TREND = {"hausse": ("↑", "#c0201a"), "baisse": ("↓", "#0a5fc2"), "stable": ("→", "#555555")}  # couleurs des statuts de la page
+
+
+def _trend(v, b):
+    """(flèche, couleur) de la mesure v vs la base b, mêmes seuils que `methods.heterogeneite` ; None pour la base elle-même
+    ou sans mesure comparable."""
+    if not v or not b or v is b:
+        return None
+    ks = ("sul_peak" if min(v.get("vol_ml") or 0, b.get("vol_ml") or 0) >= 1 else "sul_max", "suv_max")
+    k = next((k for k in ks if v.get(k) is not None and b.get(k) is not None), None)
+    if k is None or b[k] <= 0:
+        return None
+    d = v[k] - b[k]
+    p = d / b[k] * 100
+    return TREND["hausse" if p >= 30 and d >= 0.8 else "baisse" if p <= -30 and d <= -0.8 else "stable"]
+
+
+def _thumbs(pg, th, title="Vignettes TEP/CT par lésion", legend=None):
+    """Planche de vignettes, une lésion par ligne et ses dates côte à côte : colonnes par blocs de THUMB_MAX dates, en-tête
+    des dates répété à chaque bloc et à chaque page ; th = {dates, rows: [(nom, [PNG ou None])], vmax, total?} ou {note}."""
     pg.need(1.6)  # titre et première ligne sur la même page
-    pg.text("Vignettes TEP/CT par lésion", size=10, fontweight="bold", gap=0.05)
+    pg.text(title, size=10, fontweight="bold", gap=0.05)
     if not th or th.get("note") or not th.get("rows"):
         return pg.text((th or {}).get("note") or "Vignettes indisponibles.", color="#555", gap=0.1)
-    pg.text(f"Coupe axiale au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → {_f2(th['vmax'])}, "
-            "repère au centre. « — » : séance non ouverte dans cette session.", size=6.5, color="#555", gap=0.05)
-    nd, c, lab = len(th["dates"]), 0.95, 1.1
-    pg.need(0.2 + c)
-    for j, d in enumerate(th["dates"]):
-        pg.fig.text((M + lab + j * (c + 0.08) + c / 2) / W, 1 - pg.y / H, d, fontsize=6.5, ha="center", va="top")
-    pg.y += 0.17
-    for name, pngs in th["rows"]:
-        pg.need(c + 0.08)
-        pg.fig.text(M / W, 1 - (pg.y + c / 2) / H, str(name)[:18], fontsize=6.5, va="center")
-        for j, png in enumerate(pngs[:nd]):
-            ax = pg.fig.add_axes([(M + lab + j * (c + 0.08)) / W, 1 - (pg.y + c) / H, c / W, c / H])
-            ax.set_xticks([]); ax.set_yticks([])
-            if png:
-                ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
-            else:
-                ax.text(0.5, 0.5, "—", ha="center", va="center", fontsize=9, color="#777", transform=ax.transAxes)
-        pg.y += c + 0.08
-    pg.y += 0.1
+    pg.text(legend or f"Coupe axiale au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → "
+            f"{_f2(th.get('vmax'))}, repère au centre. « — » : séance ni ouverte avec le suivi dans cette session, ni dans la liste "
+            "des séances.", size=6.5, color="#555", gap=0.05)
+    if th.get("total", 0) > len(th["rows"]):
+        pg.text(f"{len(th['rows'])} premières lésions sur {th['total']} : les suivantes sont à consulter à l'écran.", color="#b00", gap=0.05)
+    c, lab, gap = 0.95, 1.1, 0.08
+    for k in range(0, len(th["dates"]), THUMB_MAX):
+        cols = th["dates"][k:k + THUMB_MAX]
+
+        def head():
+            for j, d in enumerate(cols):
+                pg.fig.text((M + lab + j * (c + gap) + c / 2) / W, 1 - pg.y / H, d, fontsize=6.5, ha="center", va="top")
+            pg.y += 0.17
+
+        pg.need(0.17 + c + gap)
+        head()
+        for name, pngs in th["rows"]:
+            if pg.y + c + gap > H - M:
+                pg.new()
+                head()
+            pg.fig.text(M / W, 1 - (pg.y + c / 2) / H, str(name)[:18], fontsize=6.5, va="center")
+            for j, png in enumerate(pngs[k:k + len(cols)]):
+                ax = pg.fig.add_axes([(M + lab + j * (c + gap)) / W, 1 - (pg.y + c) / H, c / W, c / H])
+                ax.set_xticks([]); ax.set_yticks([])
+                if png:
+                    ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
+                else:
+                    ax.text(0.5, 0.5, "—", ha="center", va="center", fontsize=9, color="#777", transform=ax.transAxes)
+            pg.y += c + gap
+        pg.y += 0.1
 
 
 def followup_figures(m, avis, dates=None, thumbs=None):

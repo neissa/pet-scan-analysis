@@ -95,8 +95,8 @@ def http_get(srv, path):
 
 
 def test_export_followup_date_and_b_without_identity(srv, monkeypatch):
-    """Carte de suivi : section d'une date enregistrée (valeurs, statut, vignette absente) ; séance B chargée ; noms de
-    lésion saisis jamais repris (numéros L…)."""
+    """Carte de suivi : section d'une date enregistrée (valeurs, statut, vignette captée à la création de la référence) ;
+    séance B chargée ; noms de lésion saisis jamais repris (numéros L…)."""
     state = srv.state
     state.organs = (np.zeros(state.vol[0].shape, np.uint8), {})
     key = _post(srv, "/ref/define", {"lesions": [{"vox": [30, 30, 30], "name": "Nom secret"}]})["key"]
@@ -109,8 +109,26 @@ def test_export_followup_date_and_b_without_identity(srv, monkeypatch):
     t = texts()
     assert not any(s in x for x in t for s in IDENT)
     assert any("Date 01/04/2026 · carte de suivi (référence)" in x for x in t) and "L1" in t
-    assert any("Vignette non disponible pour cette date" in x for x in t)
+    assert not any("Vignette non disponible pour cette date" in x for x in t)             # référence captée à /ref/define
+    assert any("commune)" in x for x in t)                                                # titre de la planche de la date (ligne repliée)
     assert any(x.startswith("Séance B (comparaison) · 01/07/2026") for x in t) and "-50 %" in t
+    assert "Vignettes par lésion, séances côte à côte" in t and "n° L1" in t and "B 01/07/2026" in t   # planche par lésion
+
+
+def test_export_tracked_lesions_mode(srv, monkeypatch):
+    """« Lésions suivies » : les lésions de la carte (n° L…), mesurées à la référence ; sans carte, aucune ligne."""
+    assert pdf_options({"lesions": {"mode": "suivies"}}) == (["a"], "suivies", [])
+    texts = _texts(monkeypatch)
+    assert _raw(srv, {"state": STATE, "seances": ["a"], "lesions": {"mode": "suivies"}})[0] == 200
+    assert any("Aucune lésion à exporter" in x for x in texts())                           # pas encore de carte
+    srv.state.organs = (np.zeros(srv.state.vol[0].shape, np.uint8), {})
+    _post(srv, "/ref/define", {"lesions": [{"vox": [30, 30, 30]}, {"vox": [45, 60, 25]}]})
+    texts = _texts(monkeypatch)
+    st, _, body = _raw(srv, {"state": STATE, "seances": ["a", "d:2026-04-01"], "lesions": {"mode": "suivies"}})
+    assert st == 200 and body.startswith(b"%PDF")
+    t = texts()
+    assert "L1" in t and "L2" in t and "9,00" in t and "6,00" in t and not any("non localisée" in x for x in t)
+    assert "Vignettes par lésion, séances côte à côte" in t and "n° L2" in t                # A et la date de la carte côte à côte
 
 
 def test_export_caps_and_errors(srv, monkeypatch):
