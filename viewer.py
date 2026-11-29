@@ -699,19 +699,6 @@ class State:
             self.status, self.message = "ready", ""
         self.progress = None
 
-    def _preload_cts(self, vol):
-        """Charge en arrière-plan les autres séries CT du dossier : les changements de couche sont ensuite instantanés."""
-        cache = self._ctcache
-        for c in (self.cts or {}).get("choices", []):
-            cts = self.cts
-            if self.vol is None or self.vol[0] is not vol[0] or not cts:
-                return  # autre dossier entre-temps
-            if c["uid"] not in cache:
-                try:
-                    cache[c["uid"]] = load_ct(vol[4], vol[0].shape, vol[1], cts["origin"], c["uid"], cts["series"])
-                except Exception:
-                    pass
-
     def open_compare(self, folder, pre=None):
         """Charge une 2e séance du même patient et la recale sur la grille de la séance courante (en arrière-plan).
         pre : volume complet gardé par le pool (`series`, clés suv, spacing, ct, patient) : pas de relecture du dossier.
@@ -810,7 +797,6 @@ class State:
             if series:
                 self.cts = {"series": series, "origin": origin, "choices": ct_choices(series, origin), "uid": uid}
                 self._ctcache[uid] = ctv
-                threading.Thread(target=self._preload_cts, args=(self.vol,), daemon=True).start()
             remember(folder)
             if ctv is not None:
                 threading.Thread(target=self._organs, args=(self.vol, uid), daemon=True).start()
