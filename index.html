@@ -451,6 +451,12 @@
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
     <!-- serveur plus ancien que la page (mise à jour sans relance) : /info sans « stale: false » -->
     <span id="stale" class="warn" role="alert" hidden>NETScan a été mis à jour depuis son lancement : quittez-le puis relancez-le.</span>
+    <!-- recharger la page : la WebView Android (build de test) n'a ni F5 ni bouton du navigateur ; masqué ailleurs -->
+    <button id="reload" class="ux2-icon" type="button" hidden aria-label="Recharger la page" title="Recharger la page">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>
+      </svg>
+    </button>
     <!-- ===== ux2 : bouton-icône « Séances » (dossiers A et B, dans la modale #ux2-sessions) ===== -->
     <button id="ux2-sessbtn" class="ux2-icon" type="button" aria-label="Séances" title="Séances : dossiers A et B" aria-haspopup="dialog" aria-controls="ux2-sessions">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1452,6 +1458,7 @@ async function watch(rebuild = true) {
 async function start() {
   const info = await (await fetch("/info")).json();
   // code Python changé (ou serveur d'une version précédente) : ses routes ne sont pas celles de cette page
+  if (window.NetScanAndroid) { $("reload").hidden = false; $("reload").onclick = () => location.reload(); }  // build Android seulement
   if (info.stale !== false && $("stale").hidden) { $("stale").hidden = false; toast($("stale").textContent + " Sinon, certaines fonctions (dont l'évolution) répondent « Adresse inconnue »."); }
   browseOk = !!info.browse;  // sélecteur de dossier natif disponible côté serveur (tkinter)
   $("sfolder").readOnly = browseOk || !!window.PetScanAndroid;
