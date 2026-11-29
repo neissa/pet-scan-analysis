@@ -20,7 +20,7 @@ import threading
 import numpy as np
 from scipy import ndimage
 
-from compare import estimate_shift, refine_rigid, resample, same_grid
+from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid
 from patient import read_patient_info
 from petscan import _headers, ct_series, default_ct_uid, load_ct, load_suv
 from store import date_key
@@ -98,6 +98,9 @@ def align_pair(r, s, check=lambda: None):
         b = resample(b, es, er, order=1, fill=-1000)
     check()
     d, score = estimate_shift(a, b, step=2 if r["k"] == 1 else 1)  # précision ≈ 2 voxels pleine résolution
+    if r["k"] == 1:  # pas de 2 : résidu de ±1 voxel repris au voxel près (corps entier, ±2 voxels)
+        e, _ = refine_shift(a, b, (0, 0, 0), d, step=1, margin=2)
+        d = tuple(int(x + y) for x, y in zip(d, e))
     check()
     (m, off), ri = refine_rigid(a, b, d, er, gain=RIGID_GAIN)
     if not ri["use"]:

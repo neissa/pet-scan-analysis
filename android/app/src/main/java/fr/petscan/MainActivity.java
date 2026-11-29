@@ -49,12 +49,12 @@ import java.net.Socket;
 public class MainActivity extends Activity {
     static final int PORT = 8000;
     static final String URL = "http://127.0.0.1:" + PORT + "/";
-    static final int PICK_A = 1, PICK_B = 2;  // un sélecteur par champ dossier : séance A (#folder) et séance B (#cfolder)
+    static final int PICK_A = 1, PICK_B = 2, PICK_S = 3;  // un sélecteur par champ dossier : séance A (#folder), B (#cfolder), séance ajoutée à la liste (#sfolder)
     static boolean serverStarted;  // un seul serveur par processus, même si l'activité est recréée
 
     WebView web;
     volatile String pageUrl;  // page principale courante (le pont est appelé hors du fil UI, où getUrl() est interdit)
-    final String[] last = {null, null};  // dernier dossier choisi par champ : le sélecteur y repart, indépendamment pour A et B
+    final String[] last = {null, null, null};  // dernier dossier choisi par champ : le sélecteur y repart, indépendamment pour A et B
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -131,6 +131,7 @@ public class MainActivity extends Activity {
             public void pick(String field) {
                 if ("folder".equals(field)) runOnUiThread(() -> pickFolder(PICK_A));
                 else if ("cfolder".equals(field)) runOnUiThread(() -> pickFolder(PICK_B));
+                else if ("sfolder".equals(field)) runOnUiThread(() -> pickFolder(PICK_S));  // liste des séances
             }
         }, "PetScanAndroid");
         web.addJavascriptInterface(new Object() {  // exports PDF / JSON de la page (un lien <a download> sur un Blob ne marche pas en WebView)
@@ -310,13 +311,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if ((req != PICK_A && req != PICK_B) || res != RESULT_OK || data == null || data.getData() == null) return;
+        if ((req != PICK_A && req != PICK_B && req != PICK_S) || res != RESULT_OK || data == null || data.getData() == null) return;
         String docId = DocumentsContract.getTreeDocumentId(data.getData());
         if (!docId.contains(":")) return;  // fournisseur autre que le stockage local (cloud…) : pas de chemin réel
         String path = treeToPath(docId, Environment.getExternalStorageDirectory().getAbsolutePath());
         last[req - 1] = docId;
-        // seul le champ qui a demandé le sélecteur change : A ouvre la séance A, B charge la séance B pour la comparaison
-        String field = req == PICK_A ? "folder" : "cfolder", open = req == PICK_A ? "openFolder" : "openCompare";
+        // seul le champ qui a demandé le sélecteur change : A ouvre la séance A, B charge la séance B pour la comparaison,
+        // S ajoute la séance à la liste des séances (vue Évolution)
+        String field = req == PICK_A ? "folder" : req == PICK_B ? "cfolder" : "sfolder";
+        String open = req == PICK_A ? "openFolder" : req == PICK_B ? "openCompare" : "srsAddFolder";
         web.evaluateJavascript("document.getElementById('" + field + "').value=" + JSONObject.quote(path) + ";" + open + "();", null);
     }
 

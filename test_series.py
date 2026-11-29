@@ -74,7 +74,7 @@ def test_sort_reference_alignment_incremental_and_no_ct(monkeypatch):
     for s in se.ready():
         d = ds[s["date"]]
         q = _q(se, s, LES)
-        assert max(abs(a - (p + c)) for a, p, c in zip(q, LES, d)) <= 2, (s["date"], q)   # décalage retrouvé (±2 voxels)
+        assert max(abs(a - (p + c)) for a, p, c in zip(q, LES, d)) <= 1, (s["date"], q)   # décalage retrouvé (±1 voxel)
         if s is not ref:
             a = s["align"]
             assert a["status"] == "aligned" and a["score"] > 0.5 and a["method"].startswith("squelette"), a
@@ -238,3 +238,44 @@ def test_pdf_section_for_series_session():
     finally:
         srv.shutdown()
 
+
+
+# --- garde-fous de la page (pytest n'exécute pas le JS : présence des éléments et du câblage) ---
+def _between(a, b):
+    s = PAGE[PAGE.index(a):]
+    return s[:s.index(b)]
+
+
+def test_page_sessions_modal_and_evolution_view():
+    m = _between('<dialog id="ux2-sessions"', "</dialog>")
+    for i in ("sfolder", "srs-add", "srs-addcur", "srs-list", "srs-msg", "srs-evo", "srs-reset", "srs-cancel", "srs-names",
+              "folder", "recent", "open", "cfolder", "cload"):
+        assert f'id="{i}"' in m, i
+    assert "Comparer deux séances (A/B)" in m and m.index('id="srs-list"') < m.index('id="cfolder"')
+    e = _between('<dialog id="srs-evodlg"', "</dialog>")
+    for i in ("srs-range", "srs-prev", "srs-next", "srs-play", "srs-fps", "srs-img", "srs-date", "srs-al", "srs-pos"):
+        assert f'id="{i}"' in e, i
+    assert 'type="range" id="srs-range"' in e and "aria-valuetext" in PAGE
+    for f in ("0.5", "1", "2", "4"):
+        assert f'<option value="{f}"' in e, f
+    assert "reduceMotion.matches" in PAGE[PAGE.index("function srsPlay"):] and "/srs/img?" in PAGE
+    assert 'id="srs-evobtn"' in _between('id="pane-image"', "</section>")        # bouton dans l'onglet Image aussi
+    assert '["sfolder", () => srsAddFolder()]' in PAGE                          # même sélecteur natif que A et B
+    assert '"s:" + s.id' in PAGE                                                 # séances de la liste dans l'export PDF
+    assert '["Évolution", [' in PAGE and '"Espace"' in PAGE                      # onglet Raccourcis
+    java = (Path(__file__).parent / "android/app/src/main/java/fr/petscan/MainActivity.java").read_text(encoding="utf-8")
+    assert '"sfolder".equals(field)' in java and "srsAddFolder" in java
+
+
+def test_page_no_native_dialogs_and_no_duplicate_globals():
+    code = PAGE[PAGE.index("<script>") + 8:PAGE.rindex("</script>")]
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
+    code = re.sub(r"(?<![:\"'\\])//[^\n]*", "", code)
+    assert not re.findall(r"(?<![\w$.])(?:confirm|prompt|alert)\s*\(", code)
+    names = re.findall(r"^(?:async function|function|class)\s+([A-Za-z_$][\w$]*)", code, flags=re.M)
+    for first, rest in re.findall(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)(.*)$", code, flags=re.M):  # déclarations globales
+        names += [first] + re.findall(r",\s*([A-Za-z_$][\w$]*)\s*=(?![=>])", rest)
+    dup = {n for n in names if names.count(n) > 1}
+    assert not dup, dup
+    srs = [n for n in re.findall(r"^(?:const|let|function|async function)\s+([A-Za-z_$][\w$]*)", code, flags=re.M) if n.lower().startswith("srs")]
+    assert len(srs) >= 8                                                        # nouveaux noms globaux préfixés srs
