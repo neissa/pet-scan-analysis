@@ -313,7 +313,7 @@
   .srs-bar .seg span { min-width: 0; }
   .srs-ctrl input[type=range] { flex: 1 1 180px; min-width: 120px; }
   .srs-fig { margin: 0 0 8px; }
-  .srs-wrap { position: relative; display: grid; place-items: center; min-height: 160px; background: #000; border-radius: 8px; overflow: hidden; }
+  .srs-wrap { position: relative; width: fit-content; max-width: 100%; min-height: 160px; margin: 0 auto; background: #000; border-radius: 8px; overflow: hidden; }   /* date sur le coin de l'image */
   .srs-wrap img { display: block; max-width: 100%; max-height: min(58vh, 640px); }
   .srs-date { position: absolute; left: 8px; top: 8px; padding: 2px 10px; border-radius: 6px; pointer-events: none;   /* #f5f5f7 sur ≈ #1c1c1e : 15:1 */
               font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f5f5f7; background: rgba(28,28,30,.8); }
@@ -2030,7 +2030,7 @@ function ux2PdfFill() {
   const exam = (window.patientInfo || {})["Date de l'examen"] || "", sess = [["a", "A · " + (exam || sessDate.a || "séance affichée")]];
   if (cmpReady) sess.push(["b", "B · " + (sessDate.b || "séance comparée")]);
   for (const d of fmap?.dates_sorted || []) if (ux2Iso(d) && d !== exam && !(cmpReady && fmtDate(d) === sessDate.b)) sess.push(["d:" + ux2Iso(d), "Suivi · " + d]);
-  for (const s of srsSt.sessions) if (s.status === "ready") sess.push(["s:" + s.id, "Liste · " + srsFmt(s) + (s.ref ? " (référence)" : "")]);  // srs : séances de la liste
+  for (const s of srsSt.sessions) if (s.status === "ready" && !s.displayed) sess.push(["s:" + s.id, "Liste · " + srsFmt(s) + (s.ref ? " (référence)" : "")]);  // srs : séances de la liste
   const shownSess = cmpReady && cmpMode === "b" ? "b" : "a";  // la séance affichée est cochée par défaut
   $("ux2-pdfsess").replaceChildren(...sess.map(([v, t]) => {
     const lab = document.createElement("label"), inp = document.createElement("input"), txt = document.createElement("span");
