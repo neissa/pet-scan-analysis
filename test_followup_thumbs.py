@@ -72,7 +72,7 @@ def test_series_thumbs_and_new_lesion_read_back_on_older_dates(monkeypatch):
         state.series.reset()
 
 
-def test_point_evolution_aligned_across_series_and_thumb_positions():
+def test_point_evolution_aligned_across_series_and_thumb_positions(monkeypatch):
     """Évolution d'un point (/srs/evo) : même point anatomique dans chaque séance de la liste (alignée sur la référence),
     fenêtre commune, PNG, position et séance affichable (clic = y aller) ; /thumbs : position de chaque vignette et séance
     de la liste à chaque date."""
@@ -100,6 +100,13 @@ def test_point_evolution_aligned_across_series_and_thumb_positions():
         key = _post(srv, "/ref/define", {"lesions": [{"vox": [40, 45, 30]}]})["key"]
         g = json.loads(_get(srv, f"/thumbs?key={key}")[1])
         assert g["srs"] == {"01/04/2026": "1", "01/07/2026": "2"} and g["pos"]["01/04/2026"]["L1"] == [40, 45, 30], g
+        # séance de la liste pas encore enregistrée dans la carte : sa colonne de vignettes est là quand même (comparatif)
+        assert g["dates"] == ["01/04/2026", "01/07/2026"] and g["have"]["01/07/2026"] == ["L1"], g
+        assert all(abs(p - q) <= 1 for p, q in zip(g["pos"]["01/07/2026"]["L1"], (43, 41, 35))), g["pos"]
+        assert _get(srv, f"/thumb?key={key}&lesion=L1&date=01/07/2026")[1].startswith(PNG)
+        assert json.loads(_get(srv, "/info")[1])["stale"] is False
+        monkeypatch.setattr(viewer, "_STARTED", 0)                    # code Python changé depuis le lancement
+        assert json.loads(_get(srv, "/info")[1])["stale"] is True
     finally:
         srv.shutdown()
         state.series.reset()
