@@ -494,9 +494,8 @@
   <!-- ===== srs : liste de N séances (series.py), triée par date ; référence = la plus ancienne par défaut ; dates seulement,
        jamais d'identité ; nom du dossier (dernier segment) sur demande. Un clic dans le champ ouvre le sélecteur natif, comme A et B ===== -->
   <div class="srs-add">
-    <input id="sfolder" type="text" placeholder="Dossier DICOM d'une séance (TEP + CT)" aria-label="Dossier DICOM de la séance à ajouter">
-    <button id="srs-add" type="button" class="primary">Ajouter un dossier DICOM…</button>
-    <button id="srs-multi" type="button" title="Choisir un dossier qui contient plusieurs séances (un sous-dossier par séance), puis cocher celles à ajouter">Ajouter plusieurs séances…</button>
+    <input id="sfolder" type="text" placeholder="Dossier d'une séance, ou dossier qui en contient plusieurs" aria-label="Dossier DICOM de la séance à ajouter">
+    <button id="srs-add" type="button" class="primary" title="Choisir un dossier : une séance, ou un dossier qui contient plusieurs séances (un sous-dossier chacune) à cocher">Ajouter des séances…</button>
   </div>
   <!-- ajout groupé : sous-dossiers du dossier choisi, cochés par défaut -->
   <fieldset id="srs-multibox" class="layers" hidden>
@@ -1539,7 +1538,7 @@ function showEmpty(recent) {
   $("erecent").replaceChildren(...recent.map(f => {
     const li = document.createElement("li"), b = document.createElement("button");
     b.type = "button"; b.textContent = f; b.title = "Ouvrir ce dossier";  // textContent : chemin affiché tel quel, jamais interprété
-    b.onclick = () => { $("sfolder").value = f; srsAddFolder(); };  // le pool est la seule entrée : la 1re séance prête s'affiche
+    b.onclick = () => { $("sfolder").value = f; srsAddFolder(true); };  // le pool est la seule entrée : la 1re séance prête s'affiche
     li.append(b); return li;
   }));
 }
@@ -3024,36 +3023,32 @@ function srsRender() {
   if (srsSt.running && t) $("srs-msg").textContent = t.step + (t.progress != null ? ` ${Math.round(t.progress * 100)} %` : "");
   else if (!L.length) $("srs-msg").textContent = "Aucune séance dans la liste : ajoutez les dossiers DICOM du patient, dans n'importe quel ordre (triés par date d'examen).";
 }
-async function srsAddFolder() {
+async function srsAddOne(folder) {  // -> {id} ou {error}
+  return fetch("/srs/add", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder }) })
+    .then(x => x.json()).catch(() => ({ error: OFFLINE }));
+}
+// Un dossier qui contient des sous-dossiers de fichiers est proposé en liste à cocher (une séance par sous-dossier) ;
+// sinon c'est une séance et elle est ajoutée directement. direct : toujours une séance (dossiers récents).
+async function srsAddFolder(direct = false) {
   const f = $("sfolder").value.trim();
-  if (!f) return srsSay("Choisissez le dossier de la séance (clic dans le champ) ou saisissez son chemin, puis « Ajouter ».", true);
-  const r = await srsPost("/srs/add", { folder: f });
-  if (r.id) { $("sfolder").value = ""; srsSay("Séance ajoutée : lecture en arrière-plan."); srsPoll(); }
+  if (!f) return srsSay("Choisissez un dossier (clic dans le champ) ou saisissez son chemin, puis « Ajouter des séances ».", true);
+  const r = direct ? {} : await fetch("/subdirs?folder=" + encodeURIComponent(f)).then(x => x.json()).catch(() => ({ error: OFFLINE }));
+  if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
+    const items = [{ name: "Ce dossier entier (une seule séance)", path: r.folder, on: r.own }, ...r.dirs.map(d => ({ ...d, on: !r.own }))];
+    $("srs-multilist").replaceChildren(...items.map(it => {
+      const l = document.createElement("label"), c = document.createElement("input");
+      c.type = "checkbox"; c.checked = it.on; c.value = it.path; l.className = "check";
+      l.append(c, " ", Object.assign(document.createElement("span"), { textContent: it.name + (it.n ? ` · ${it.n} fichiers` : "") }));
+      return l;
+    }));
+    $("srs-multibox").hidden = false;
+    return srsSay(`${r.dirs.length} sous-dossier(s) trouvé(s) : décochez ceux à ignorer, puis « Ajouter la sélection ».`);
+  }
+  const a = await srsPost("/srs/add", { folder: f });
+  if (a.id) { $("sfolder").value = ""; srsSay("Séance ajoutée : lecture en arrière-plan."); srsPoll(); }
 }
 $("srs-add").onclick = () => (browseOk || window.PetScanAndroid) && !$("sfolder").value.trim() ? $("sfolder").click() : srsAddFolder();
 $("sfolder").onkeydown = e => { if (e.key === "Enter") srsAddFolder(); };
-// Ajout groupé : on choisit le dossier PARENT (ex. un dossier par date d'examen), la page liste ses sous-dossiers à cocher
-async function srsMulti() {
-  let f = $("sfolder").value.trim();
-  if (!f && browseOk && !browsing) {
-    browsing = true; srsSay("Choisissez le dossier qui contient les séances dans la fenêtre qui s'ouvre…");
-    try { f = ((await (await fetch("/browse")).json()).folder || "").trim(); } catch { f = ""; } finally { browsing = false; }
-    if (!f) return srsSay("");
-  }
-  if (!f) return srsSay("Saisissez le chemin du dossier qui contient les séances (un sous-dossier par séance), puis « Ajouter plusieurs séances ».", true);
-  const r = await fetch("/subdirs?folder=" + encodeURIComponent(f)).then(x => x.json()).catch(() => ({ error: OFFLINE }));
-  if (r.error) return srsSay(r.error, true);
-  const items = [...(r.own ? [{ name: "(ce dossier)", path: r.folder, n: null }] : []), ...r.dirs];
-  if (!items.length) return srsSay("Aucun sous-dossier contenant des fichiers dans ce dossier : choisissez le dossier qui contient les séances.", true);
-  $("srs-multilist").replaceChildren(...items.map((it, i) => {
-    const l = document.createElement("label"), c = document.createElement("input");
-    c.type = "checkbox"; c.checked = true; c.value = it.path; l.className = "check";
-    l.append(c, " ", Object.assign(document.createElement("span"), { textContent: it.name + (it.n ? ` · ${it.n} fichiers` : "") }));
-    return l;
-  }));
-  $("srs-multibox").hidden = false; srsSay(`${items.length} dossier(s) trouvé(s) : décochez ceux à ignorer.`);
-}
-$("srs-multi").onclick = srsMulti;
 $("srs-multino").onclick = () => { $("srs-multibox").hidden = true; };
 $("srs-multigo").onclick = async () => {
   const paths = [...$("srs-multilist").querySelectorAll("input:checked")].map(c => c.value);
@@ -3061,8 +3056,7 @@ $("srs-multigo").onclick = async () => {
   $("srs-multigo").disabled = true;
   let ok = 0, errs = [];
   for (const folder of paths) {  // un par un : la lecture est séquentielle côté serveur de toute façon
-    const r = await fetch("/srs/add", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder }) })
-      .then(x => x.json()).catch(() => ({ error: OFFLINE }));
+    const r = await srsAddOne(folder);
     r.id ? ok++ : errs.push(r.error);
   }
   $("srs-multigo").disabled = false; $("srs-multibox").hidden = true; $("sfolder").value = "";

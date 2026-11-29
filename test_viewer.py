@@ -809,3 +809,26 @@ def test_subdirs_lists_session_folders(tmp_path):
     (tmp_path / "loose").write_bytes(b"x")
     assert viewer.subdirs(str(tmp_path))["own"] is True
     assert "error" in viewer.subdirs(str(tmp_path / "absent")) and "error" in viewer.subdirs("")
+
+
+def test_subdirs_single_session_vs_batch(tmp_path):
+    import pydicom
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+
+    def dcm(path, study, date):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
+        m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"; m.MediaStorageSOPInstanceUID = generate_uid()
+        d = FileDataset(str(path), {}, file_meta=m, preamble=b"\0" * 128)
+        d.StudyInstanceUID, d.StudyDate = study, date
+        d.is_little_endian, d.is_implicit_VR = True, False
+        d.save_as(str(path))
+
+    import viewer
+    one = tmp_path / "une"            # tep + ct du même examen : une séance
+    dcm(one / "tep" / "1", "1.1", "20260101"); dcm(one / "ct" / "1", "1.1", "20260101")
+    assert viewer.subdirs(str(one))["single"] is True
+    lot = tmp_path / "lot"            # un sous-dossier par examen : un lot de séances
+    dcm(lot / "a" / "1", "1.1", "20260101"); dcm(lot / "b" / "1", "1.2", "20260401")
+    assert viewer.subdirs(str(lot))["single"] is False

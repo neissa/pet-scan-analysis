@@ -556,14 +556,27 @@ def browse():
         return None
 
 
+def _study(d):
+    """(StudyInstanceUID, StudyDate) du premier fichier DICOM lisible sous le dossier d, sinon None."""
+    import pydicom
+    for f in d.rglob("*"):
+        if f.is_file():
+            try:
+                h = pydicom.dcmread(f, stop_before_pixels=True, specific_tags=["StudyInstanceUID", "StudyDate"])
+            except Exception:
+                return None
+            return (str(h.get("StudyInstanceUID", "")), str(h.get("StudyDate", ""))) if "StudyDate" in h or "StudyInstanceUID" in h else None
+    return None
+
+
 def subdirs(folder, cap=5000):
-    """Sous-dossiers de `folder` qui contiennent des fichiers (séances candidates : un dossier DICOM par séance) :
-    {folder, own (fichiers directement dedans), dirs: [{name, path, n}]} ; n = fichiers au-dessous (plafonné à `cap`).
-    Le dossier lui-même n'est pas dans `dirs` : la page le propose à part (`own`)."""
+    """Sous-dossiers de `folder` qui contiennent des fichiers : {folder, own, single, dirs: [{name, path, n}]}. `single` : tous les
+    sous-dossiers sont du même examen (même étude DICOM : par exemple « tep » et « ct » d'une seule séance), donc le dossier est
+    une séance et pas un lot de séances. n = fichiers au-dessous (plafonné à `cap`)."""
     p = Path(folder) if folder else None
     if not p or not p.is_dir():
         return {"error": NOT_FOLDER}
-    dirs, own = [], False
+    dirs, own, studies = [], False, []
     try:
         for e in sorted(p.iterdir(), key=lambda e: e.name.lower()):
             if e.is_file():
@@ -572,9 +585,11 @@ def subdirs(folder, cap=5000):
                 n = sum(1 for _ in itertools.islice((f for f in e.rglob("*") if f.is_file()), cap))
                 if n:
                     dirs.append({"name": e.name, "path": str(e), "n": n})
+                    studies.append(_study(e))
     except OSError:
         return {"error": "Dossier illisible : vérifiez les droits d'accès."}
-    return {"folder": str(p), "own": own, "dirs": dirs}
+    single = bool(dirs) and None not in studies and len(set(studies)) == 1
+    return {"folder": str(p), "own": own, "single": single, "dirs": dirs}
 
 
 class State:
