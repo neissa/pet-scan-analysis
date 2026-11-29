@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import webbrowser
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,16 @@ AXIS = {"axial": 0, "coronal": 1, "sagittal": 2}
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
 DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis")
+_STARTED = time.time()
+
+
+def stale():
+    """Vrai si un module Python de NETScan a changé depuis le lancement du serveur : la page, relue à chaque requête, peut
+    alors appeler des routes que ce serveur n'a pas (404 « Adresse inconnue ») ; elle demande de relancer NETScan."""
+    try:
+        return any(p.stat().st_mtime > _STARTED for p in Path(__file__).parent.glob("*.py") if not p.name.startswith("test_"))
+    except OSError:
+        return False
 
 
 def demo():
@@ -340,7 +351,8 @@ NO_REF = "Référence introuvable : elle a peut-être été supprimée. Choisiss
 BAD_REQUEST = "Requête invalide : rechargez la page, puis réessayez."
 NOT_FOLDER = "Dossier introuvable : vérifiez le chemin ou choisissez le dossier avec le sélecteur."
 HTTP_ERRORS = {403: "Requête refusée : ouvrez NETScan depuis son adresse locale (http://127.0.0.1), puis réessayez.",
-               404: "Adresse inconnue du serveur local : rechargez la page.",
+               404: "Adresse inconnue du serveur local : rechargez la page ; si l'erreur revient, quittez puis relancez NETScan "
+                    "(serveur plus ancien que la page).",
                413: "Envoi trop volumineux : effacez quelques mesures, puis réessayez."}
 
 
@@ -977,14 +989,15 @@ def make_handler(state):
                 if u.path == "/bar" and q.get("cmap") in CMAPS:
                     return self._send(bar(q["cmap"]), "image/png")
                 if u.path == "/info" and vol is None:
-                    return self._json({"loaded": False, "browse": BROWSE, "recent": recent()})
+                    return self._json({"loaded": False, "browse": BROWSE, "recent": recent(), "stale": stale()})
                 if vol is None:
                     return self._json({"error": NO_VOLUME}, 503)
                 suv, spacing, ctv, patient, folder = vol
                 if u.path == "/info":
                     return self._json({"loaded": True, "shape": suv.shape, "spacing": spacing, "suv_max": float(suv.max()),
                                        "ct": ctv is not None, "folder": folder, "browse": BROWSE, "recent": recent(),
-                                       "ct_series": (state.cts or {}).get("choices", []), "ct_uid": (state.cts or {}).get("uid")})
+                                       "ct_series": (state.cts or {}).get("choices", []), "ct_uid": (state.cts or {}).get("uid"),
+                                       "stale": stale()})
                 if u.path == "/autoalign":
                     # Aligne B sur A à partir des décalages manuels actuels : renvoie le nouveau décalage de B (convention du serveur)
                     # et le résidu e. scope=local : zone de ±70 mm autour des coupes affichées (c = z,y,x), au voxel près ;
@@ -1301,8 +1314,9 @@ def make_handler(state):
             return build_followup_pdf(m, methods.avis(m, dates), self._retro(m, key, dates, vol), self._thumb_sheet(vol, key)), None
 
         def _srs_reads(self, m):
-            """{date de la carte: (séance de la liste, {id: (SUVmax d'affichage à ≤ 12 mm, voxel réduit) ou (None, None)})} :
-            lésions retenues de la carte relues dans les séances prêtes de la liste à ces dates. Seulement si la séance de
+            """{date: (séance de la liste, {id: (SUVmax d'affichage à ≤ 12 mm, voxel réduit) ou (None, None)})} : lésions
+            retenues de la carte relues dans chaque séance prête de la liste, enregistrée dans la carte ou non (vignettes
+            côte à côte de toutes les séances ; `_retro` n'en lit que les dates de la carte). Seulement si la séance de
             référence de la carte (même dossier) est dans la liste : ses positions y sont alors exactes ; sinon {}."""
             se = state.series
             r = se.ref()
@@ -1311,7 +1325,7 @@ def make_handler(state):
             les = [l for l in m["lesions"] if l.get("status") == "valide" and l.get("vox")]
             out = {}
             for s in se.ready():
-                if s["date"] in m["dates"] and s["date"] not in out:
+                if s["date"] and s["date"] not in out:
                     A, b = se.transform(s)
                     out[s["date"]] = (s, {l["id"]: se.max_at(s, A @ np.asarray(se.to_ref(l["vox"], m["folder"])[0], float) + b) for l in les})
             return out

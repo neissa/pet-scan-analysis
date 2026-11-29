@@ -424,10 +424,12 @@
     </div>
     <label class="row" id="alphabox" title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
       <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-    <button id="autocenter" aria-pressed="false" title="Autocentrage : les vues zoomées restent centrées sur le curseur croisé (un appui recentre tout de suite) ; avec une lésion choisie dans le tableau, les trois coupes se centrent et zooment sur elle (≈ 80 mm autour) ; avec deux séances comparées (A/B), B est aussi alignée sur A autour du point (corrélation du squelette affichée)">Autocentrage</button>
+    <button id="autocenter" aria-pressed="false" title="Autocentrage : dès l'appui, puis à chaque clic, les trois coupes se centrent et zooment (≈ 80 mm autour) sur le dernier point cliqué sur les images ou sur la lésion choisie dans un tableau ; avec deux séances comparées (A/B), B est aussi alignée sur A autour de ce point (corrélation du squelette affichée)">Autocentrage</button>
     <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>  </nav>
   <div class="tb-trail tb-sec">
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
+    <!-- serveur plus ancien que la page (mise à jour sans relance) : /info sans « stale: false » -->
+    <span id="stale" class="warn" role="alert" hidden>NETScan a été mis à jour depuis son lancement : quittez-le puis relancez-le.</span>
     <!-- ===== ux2 : bouton-icône « Séances » (dossiers A et B, dans la modale #ux2-sessions) ===== -->
     <button id="ux2-sessbtn" class="ux2-icon" type="button" aria-label="Séances" title="Séances : dossiers A et B" aria-haspopup="dialog" aria-controls="ux2-sessions">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -716,7 +718,7 @@
         <div class="btns">
           <button id="fdefine" title="Enregistre les points retenus (✓, au-dessus du volume minimum) du tableau des points de fixation comme carte de référence de ce patient">Définir comme référence</button>
           <button id="fapply" title="Recale cette séance sur la référence et mesure chaque lésion mémorisée à sa position">Appliquer le suivi</button>
-          <button id="frecord" disabled title="Ajoute les mesures de cette séance (nombres seulement) à la carte du patient">Enregistrer cette date</button>
+          <button id="frecord" disabled title="Après « Appliquer le suivi » : garde dans la carte du patient les mesures de cette séance, à sa date d'examen (nombres seulement, aucune image). Sans cela elles restent provisoires et sont perdues à la fermeture ; enregistrées, elles forment une colonne du tableau, un point des courbes et comptent dans l'avis de statut.">Enregistrer les mesures de cette date</button>
           <button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button>
           <button id="fadd" title="Ajoute à la carte le point du curseur croisé (cliquez d'abord sur la lésion avec l'outil Naviguer)">Ajouter le point courant</button>
         </div>
@@ -944,8 +946,9 @@ function pick(view, X, Y) {
   if (view === "axial") { set("sagittal", nx, X); set("coronal", ny, Y); }
   else if (view === "sagittal") { set("coronal", ny, X); set("axial", nz, 1 - Y); }
   else { set("sagittal", nx, X); set("axial", nz, 1 - Y); }  // coronal ou mip
-  if (autoCenter) recenter();
+  if (autoCenter) ux2AutoZoom(true);  // centré sur ce point dès le premier clic (zoom ≈ 80 mm s'il n'y en avait pas)
   refresh();
+  if (autoCenter && cmpReady) autoAlign(true);  // B réalignée sur A autour du point cliqué
   if (lesionList.length) renderLesions();  // la colonne Dist. repart du nouveau point
 }
 
@@ -1317,7 +1320,7 @@ function gotoLesion(l) {
   sliders.axial.value = z; sliders.coronal.value = y; sliders.sagittal.value = x;
   if (sliders.mip) sliders.mip.value = 0;  // le repère n'a de sens que sur le MIP de face
   // vues zoomées : on recentre sur le point pour qu'il reste visible ; avec l'autocentrage, zoom sur l'entourage de la lésion (ux2)
-  if (!(autoCenter && ux2LesionZoom())) for (const [v] of views) if (zoom[v].z > 1) zoom[v] = centered(v, zoom[v].z);
+  if (autoCenter) ux2AutoZoom(); else recenter();
   refresh();
   renderLesions();  // la colonne Dist. repart de ce point
 }
@@ -1412,6 +1415,8 @@ async function watch(rebuild = true) {
 
 async function start() {
   const info = await (await fetch("/info")).json();
+  // code Python changé (ou serveur d'une version précédente) : ses routes ne sont pas celles de cette page
+  if (info.stale !== false && $("stale").hidden) { $("stale").hidden = false; toast($("stale").textContent + " Sinon, certaines fonctions (dont l'évolution) répondent « Adresse inconnue »."); }
   browseOk = !!info.browse;  // sélecteur de dossier natif disponible côté serveur (tkinter)
   $("sfolder").readOnly = browseOk || !!window.PetScanAndroid;
   srsPoll();  // liste des séances (aussi pour l'export PDF)
@@ -1537,7 +1542,8 @@ async function build(info) {
     } else {  // MIP : le curseur est l'angle de rotation, de 0 à 350° par pas de 10°
       s.min = 0; s.max = 350; s.step = 10; s.value = 0;
     }
-    s.oninput = () => { if (autoCenter) { recenter(); SLICES.forEach(refreshView); } else refreshView(v); if (document.activeElement !== s) sayCut(v); };
+    // autocentrage : les coupes suivent, et la vue du curseur bougé est toujours rafraîchie (MIP compris)
+    s.oninput = () => { if (autoCenter) recenter(); for (const w of autoCenter ? new Set([...SLICES, v]) : [v]) refreshView(w); if (document.activeElement !== s) sayCut(v); };
   }
   // comparaison : on repart de la séance A seule ; si le serveur a déjà une séance B recalée, l'interface la reprend
   cmpMode = "a"; setCmpReady(false);
@@ -2040,22 +2046,21 @@ $("ux2-pdfsess").onchange = ux2PdfSync;
 for (const [id, on] of [["ux2-pdfall", true], ["ux2-pdfnone", false]])
   $(id).onclick = () => { for (const i of $("ux2-pdfsess").querySelectorAll("input")) i.checked = on; ux2PdfSync(); };
 $("ux2-pdfbtn").onclick = () => { ux2PdfFill(); ux2Open("ux2-pdfdlg"); };
-// ===== ux2 : autocentrage sur la lésion courante (repère posé par gotoLesion) : trois coupes sur elle, fenêtre ≈ 80 mm autour =====
-// Un seul zoom pour les trois coupes (curseur commun) : le plus petit côté physique des trois vues montre 80 mm, borné à [1, 16].
+// ===== ux2 : autocentrage sur le curseur croisé = dernier point cliqué sur les images (ou lésion choisie : gotoLesion y met
+// les coupes), jamais un repère plus ancien. Un seul zoom pour les trois coupes (curseur commun) : le plus petit côté physique
+// des trois vues montre 80 mm, borné à [1, 16] ; keep : garde le zoom en cours s'il y en a un (clics suivants).
 const UX2_WIN_MM = 80;
-function ux2LesionZoom() {
-  if (!marker || !shape) return false;
-  const p = [marker.z, marker.y, marker.x].map((v, k) => clamp(v + off.A[k], 0, shape[k] - 1));
-  sliders.axial.value = p[0]; sliders.coronal.value = p[1]; sliders.sagittal.value = p[2];
-  const z = clamp(Math.min(...SLICES.map(v => Math.min(...mmSize(v)))) / UX2_WIN_MM, 1, 16);
+function ux2AutoZoom(keep = false) {
+  if (!shape) return;
+  const z = keep && zoom.axial.z > 1 ? zoom.axial.z : clamp(Math.min(...SLICES.map(v => Math.min(...mmSize(v)))) / UX2_WIN_MM, 1, 16);
   for (const v of SLICES) zoom[v] = centered(v, z);
   syncZoom(z);
-  return true;
+  recenter();  // MIP zoomé : suit aussi
 }
 $("autocenter").onclick = () => {
   autoCenter = !autoCenter;
   $("autocenter").setAttribute("aria-pressed", autoCenter);
-  if (autoCenter) { if (!ux2LesionZoom()) recenter(); refresh(); }  // sans lésion courante : recentrage sur le curseur croisé (inchangé)
+  if (autoCenter) { ux2AutoZoom(); refresh(); }  // effet dès cet appui
   if (autoCenter && cmpReady) autoAlign(true);  // A et B en comparaison : B alignée sur A autour du point centré (/autoalign local)
 };
 $("reset").onclick = () => { for (const [v] of views) zoom[v] = { z: 1, x0: 0, y0: 0 }; syncZoom(1); refresh(); };
@@ -2146,7 +2151,8 @@ for (const t of TABS) {
 function setBadge(id, n, what, warn = false) {
   const b = $(id);
   b.hidden = !n; b.classList.toggle("warnb", warn);
-  b.innerHTML = n ? `<span class="vh">, </span>${n}<span class="vh"> ${esc(what)}</span>` : "";
+  b.title = n ? `${n} ${what}` : "";  // infobulle : ce que compte le chiffre
+  b.innerHTML = n ? `<span class="vh">, </span>${warn ? '<span aria-hidden="true">⚠ </span>' : ""}${n}<span class="vh"> ${esc(what)}</span>` : "";
 }
 // --- Suivi multi-dates : carte de référence du patient (côté serveur, pseudonymisée), mesurée à chaque séance ---
 let fkey = null, fmap = null, fres = null;  // référence choisie, sa carte, dernier suivi appliqué à cette séance
@@ -2363,7 +2369,7 @@ async function renderAnalyse() {
   $("fcancer").innerHTML = mcat.cancers.map(c => `<option value="${c.id}">${esc(c.nom)}</option>`).join("");
   if (ch.cancer) $("fcancer").value = ch.cancer;
   fillMethods(ch.methode);
-  setBadge("badge-suivi", (a.avertissements || []).length, "avertissements", true);
+  setBadge("badge-suivi", (a.avertissements || []).length, "avertissement(s) de l'avis de statut (comparabilité des séances, conditions d'acquisition, grille) : détail dans l'encadré ⚠ de l'onglet Suivi", true);
   if (a.error) return $("favis").innerHTML = `<p class="warn">${esc(a.error)}</p>`;
   // blocs repliables : leur état ouvert survit au nouveau rendu (case « progression des non-cibles » par exemple)
   const open = s => $("favis").querySelector(s)?.open ? " open" : "", warns = a.avertissements || [];

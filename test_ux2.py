@@ -62,10 +62,15 @@ def test_shortcuts_tab_replaces_help_dialog():
 
 
 def test_autocenter_zooms_on_current_lesion():
-    """Autocentrage : lésion courante (repère) = centrage + fenêtre ≈ 80 mm bornée au zoom max ; sinon recentrage inchangé."""
+    """Autocentrage : centré sur le curseur croisé (dernier point cliqué ou lésion choisie, jamais un ancien repère), fenêtre
+    ≈ 80 mm bornée au zoom max, effet dès l'appui et dès le premier clic ; le curseur bougé (MIP compris) est rafraîchi."""
     assert "const UX2_WIN_MM = 80;" in PAGE and "/ UX2_WIN_MM, 1, 16)" in PAGE and "mmSize(v)" in PAGE
-    assert "if (!ux2LesionZoom()) recenter();" in PAGE                      # bouton
-    assert "if (!(autoCenter && ux2LesionZoom()))" in PAGE                  # option active : à chaque lésion choisie
+    zoomfn = PAGE[PAGE.index("function ux2AutoZoom"):PAGE.index('$("autocenter").onclick')]
+    assert "marker" not in zoomfn                                             # pas de repère périmé
+    assert "if (autoCenter) { ux2AutoZoom(); refresh(); }" in PAGE           # bouton : effet immédiat
+    assert "if (autoCenter) ux2AutoZoom(true);" in PAGE                       # clic sur une image (pick)
+    assert "if (autoCenter) ux2AutoZoom(); else recenter();" in PAGE         # lésion choisie
+    assert "autoCenter ? new Set([...SLICES, v]) : [v]" in PAGE              # MIP rafraîchi avec l'autocentrage
     assert '$("reset").onclick = () => { for (const [v] of views) zoom[v] = { z: 1, x0: 0, y0: 0 }' in PAGE
 
 
