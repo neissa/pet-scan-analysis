@@ -32,8 +32,8 @@ def test_modals_keep_ids_and_pdf_contract():
     d = d[:d.index("</dialog>")]
     assert 'id="pdfanon" checked' in d and 'id="pdf"' in d and "Annuler" in d and 'id="ux2-pdfsess"' in d and 'id="ux2-pdfles"' in d
     assert "toutes_lesions" not in PAGE and "toutes_seances" not in PAGE
-    assert '"d:" + ux2Iso(d)' in PAGE and "lesions: { mode, ids: ux2PdfLesions()[mode].map(l => l.peak) }" in PAGE
-    for k in ("aucune", "cochees", "favoris", "toutes"):
+    assert '"d:" + ux2Iso(d)' in PAGE and 'lesions: { mode, ids: mode === "suivies" ? [] : ux2PdfLesions()[mode].map(l => l.peak) }' in PAGE
+    for k in ("aucune", "cochees", "favoris", "toutes", "suivies"):
         assert f'["{k}", ' in PAGE, k
     assert "sans_identite: state.sans_identite, ...opts" in PAGE
     assert '$("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions")' in PAGE

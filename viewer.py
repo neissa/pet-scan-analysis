@@ -27,7 +27,7 @@ from scipy import ndimage
 import methods
 import store
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
-from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, THUMB_MAX, _f2, build_followup_pdf, build_pdf
+from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, _f2, build_followup_pdf, build_pdf
 from method_recist import mark_node
 from nodes import detect_nodes, node_at
 from organs import ORGANS, segment_organs
@@ -395,10 +395,25 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
 
 
 # --- vignettes par lésion : coupes TEP/CT recadrées autour de chaque lésion suivie, une par date ---
-# Captées quand le suivi est appliqué à la séance affichée (pics déjà recalés par /follow, aucun recalage refait) et gardées
-# en mémoire seulement, jamais sur disque : une date n'a de vignette que si sa séance a été ouverte depuis le lancement.
+# Captées quand le suivi est appliqué à la séance affichée (pics déjà recalés par /follow, aucun recalage refait), quand la
+# référence est créée ou complétée depuis la séance affichée, et tirées des séances de la liste (version réduite) pour les
+# dates de la carte qui y figurent. En mémoire seulement, jamais sur disque.
 THUMB_MM = 40  # demi-côté du recadrage, en mm
-_THUMBS, _THUMBS_LOCK = OrderedDict(), threading.Lock()  # {(clé, date): (lignes du suivi, {lésion: recadrage})}
+_THUMBS, _THUMBS_LOCK = OrderedDict(), threading.RLock()  # {(clé, date): (repère de capture, {lésion: recadrage})}
+
+
+def _thumb_put(key, date, crops, mark=None, reset=False):
+    """Range des recadrages captés pour (key, date). mark : repère de la capture (lignes du suivi, "ref"), qui remplace ce qui
+    était capté ; None : ajoutés à la capture existante. reset : oublie d'abord toutes les vignettes de key (carte recréée)."""
+    with _THUMBS_LOCK:
+        if reset:
+            for k in [k for k in _THUMBS if k[0] == key]:
+                del _THUMBS[k]
+        cur = _THUMBS.get((key, date))
+        _THUMBS[(key, date)] = (cur[0], {**cur[1], **crops}) if cur and mark is None else (mark, crops)
+        _THUMBS.move_to_end((key, date))
+        while len(_THUMBS) > 60:  # shortcut: ~60 séances × lésions de quelques dizaines de ko ; au-delà, les plus anciennes sont oubliées
+            _THUMBS.popitem(last=False)
 
 
 def thumb_crop(suv, ctv, spacing, peak, suv_max):
@@ -425,15 +440,20 @@ def thumb_png(crop, view, vmax, cmap="hot"):
     return _png(_cross(rgb, h // 2, w // 2, max(3, h // 12), max(4, h // 8)))
 
 
-def series_thumb(s, c, vmax):
-    """Vignette (`thumb_png`) d'une séance de la liste autour du voxel réduit c : seul le cube recadré est décodé en SUV / HU."""
+def series_crop(s, c, vmax):
+    """Recadrage (`thumb_crop`) d'une séance de la liste autour du voxel réduit c : seul le cube recadré est décodé en SUV / HU."""
     sp = tuple(v * s["k"] for v in s["spacing"])
     n = [max(1, round(THUMB_MM / v)) for v in sp]
     lo = [max(0, a - m) for a, m in zip(c, n)]
     cut = tuple(slice(l, a + m + 1) for l, a, m in zip(lo, c, n))
     suv = s["suv"][cut].astype(np.float32) * SUV_STEP
     ct = None if s["ct"] is None else s["ct"][cut].astype(np.float32) * CT_STEP + CT_LO
-    return thumb_png(thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax), "axial", max(vmax, 1.0))
+    return thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax)
+
+
+def series_thumb(s, c, vmax):
+    """Vignette axiale (`thumb_png`) d'une séance de la liste autour du voxel réduit c."""
+    return thumb_png(series_crop(s, c, vmax), "axial", max(vmax, 1.0))
 
 
 def _cross(rgb, cy, cx, g, n):
@@ -459,7 +479,7 @@ def render_series(series, s, view, p, vmax, cmap, mode, alpha, zoom=1.0):
 
 
 _SEANCE = re.compile(r"^(a|b|d:\d{4}-\d{2}-\d{2}|s:\d{1,6})$")  # s:<id> : séance de la liste (vue Évolution)
-LESION_MODES = ("aucune", "cochees", "favoris", "toutes")
+LESION_MODES = ("aucune", "cochees", "favoris", "toutes", "suivies")  # suivies : lésions de la carte de référence (résolues ici)
 
 
 def pdf_options(req):
@@ -1269,16 +1289,56 @@ def make_handler(state):
         # --- rapport PDF du suivi (POST /followup.pdf) : construit sans identité à partir de la carte et de l'avis ---
         def _followup_pdf(self, req, vol):
             """(octets du PDF, None) ou (None, message d'erreur)."""
-            m, dates = self._avis_dates(vol, str(req["key"]))
+            key = str(req["key"])
+            m, dates = self._avis_dates(vol, key)
             if not m:
                 return None, NO_REF
-            return build_followup_pdf(m, methods.avis(m, dates), dates, self._thumb_sheet(vol, str(req["key"]))), None
+            return build_followup_pdf(m, methods.avis(m, dates), self._retro(m, key, dates, vol), self._thumb_sheet(vol, key)), None
+
+        def _srs_reads(self, m):
+            """{date de la carte: (séance de la liste, {id: (SUVmax d'affichage à ≤ 12 mm, voxel réduit) ou (None, None)})} :
+            lésions retenues de la carte relues dans les séances prêtes de la liste à ces dates. Seulement si la séance de
+            référence de la carte (même dossier) est dans la liste : ses positions y sont alors exactes ; sinon {}."""
+            se = state.series
+            r = se.ref()
+            if r is None or r["status"] != "ready" or se.displayed(m.get("folder")) is None:
+                return {}
+            les = [l for l in m["lesions"] if l.get("status") == "valide" and l.get("vox")]
+            out = {}
+            for s in se.ready():
+                if s["date"] in m["dates"] and s["date"] not in out:
+                    A, b = se.transform(s)
+                    out[s["date"]] = (s, {l["id"]: se.max_at(s, A @ np.asarray(se.to_ref(l["vox"], m["folder"])[0], float) + b) for l in les})
+            return out
+
+        def _retro(self, m, key, dates, vol):
+            """Copie de `dates` (PDF seulement : l'avis reste calculé sur les valeurs enregistrées) où chaque lésion retenue sans
+            valeur à une date (ajoutée à la carte après elle, typiquement une nouvelle fixation validée) est relue au même
+            point : mesurée en entier si cette date est la séance affichée avec le suivi appliqué, sinon SUVmax d'affichage
+            de la séance de la liste à cette date (`_srs_reads`). Valeur relue marquée "retro" (source, courte)."""
+            f = getattr(state, "follow", None)
+            fr = f["rows"] if vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f else {}
+            srs = self._srs_reads(m)
+            out = {}
+            for d, e in dates.items():
+                vals = dict(e.get("values") or {})
+                for l in m["lesions"]:
+                    if l.get("status") != "valide" or l["id"] in vals:  # None enregistré = hors champ : mesuré, pas relu
+                        continue
+                    v = (srs.get(d, (None, {}))[1].get(l["id"]) or (None,))[0]
+                    if fr and f["date"] == d and fr.get(l["id"]):
+                        vals[l["id"]] = {**_vals(fr[l["id"]]), "retro": "relue (séance affichée)"}
+                    elif v is not None:
+                        vals[l["id"]] = {"suv_max": v, "retro": "relue (liste, version réduite)"}
+                out[d] = {**e, "values": vals}
+            return out
 
         # --- vignettes par lésion : grille (lésions retenues × dates) et planche du PDF ---
         def _thumb_grid(self, vol, key):
             """Capte les vignettes de la séance affichée si le suivi de `key` y est appliqué, puis renvoie la grille connue :
             {dates (de la carte + séances captées), lesions [{id, name}], have {date: [ids]}, vmax (fenêtre SUV commune),
-            crops {(date, id): recadrage}} ; None si la carte n'existe pas (ses vignettes sont alors oubliées)."""
+            crops {(date, id): recadrage}} ; None si la carte n'existe pas (ses vignettes sont alors oubliées). Les cases
+            encore vides des dates de la carte sont remplies depuis la liste de séances quand c'est possible (`_srs_reads`)."""
             m = store.load_map(key)
             with _THUMBS_LOCK:
                 if not m:
@@ -1289,12 +1349,14 @@ def make_handler(state):
                 if vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f:
                     cur = _THUMBS.get((key, f["date"]))
                     if not cur or cur[0] is not f["rows"]:  # nouveau suivi appliqué : nouvelles positions
-                        _THUMBS[(key, f["date"])] = (f["rows"], {i: thumb_crop(vol[0], vol[2], vol[1], r["peak"], r["suv_max"])
-                                                                for i, r in f["rows"].items() if r})
-                    _THUMBS.move_to_end((key, f["date"]))
-                    while len(_THUMBS) > 60:  # shortcut: ~60 séances × lésions de quelques dizaines de ko ; au-delà, les plus anciennes sont oubliées
-                        _THUMBS.popitem(last=False)
-                got = {d: c for (k, d), (_, c) in _THUMBS.items() if k == key}
+                        _thumb_put(key, f["date"], {i: thumb_crop(vol[0], vol[2], vol[1], r["peak"], r["suv_max"])
+                                                    for i, r in f["rows"].items() if r}, f["rows"])
+                got = {d: dict(c) for (k, d), (_, c) in _THUMBS.items() if k == key}
+            for d, (s, reads) in self._srs_reads(m).items():  # shortcut: recalculé à chaque appel (cubes de quelques ko), pas de cache
+                c = got.setdefault(d, {})
+                for i, (v, p) in reads.items():
+                    if i not in c and p is not None:
+                        c[i] = series_crop(s, p, v)
             les = [l for l in m["lesions"] if l.get("status") == "valide"]
             crops = {(d, l["id"]): c[l["id"]] for d, c in got.items() for l in les if l["id"] in c}
             return {"dates": sorted(set(m["dates"]) | set(got), key=store.date_key), "lesions": [{"id": l["id"], "name": l["name"]} for l in les],
@@ -1302,16 +1364,16 @@ def make_handler(state):
                     "vmax": max([c["suv_max"] for c in crops.values()] + [1.0])}
 
         def _thumb_sheet(self, vol, key):
-            """Planche du PDF (`export_pdf._thumbs`) : au plus 6 lésions × 6 dates, sinon un renvoi vers l'écran."""
+            """Planche du PDF (`export_pdf._thumbs`) : une ligne par lésion, une colonne par date (par blocs de THUMB_MAX dates),
+            au plus PDF_LESIONS_MAX lésions."""
             g = self._thumb_grid(vol, key)
             if not g or not g["crops"]:
-                return {"note": "Aucune séance de cette carte n'a été ouverte avec le suivi appliqué depuis le lancement de "
-                                "l'application : vignettes disponibles à l'écran après « Appliquer le suivi »."}
-            if len(g["lesions"]) > THUMB_MAX or len(g["dates"]) > THUMB_MAX:
-                return {"note": f"{len(g['lesions'])} lésions × {len(g['dates'])} dates : plus de {THUMB_MAX} × {THUMB_MAX}, "
-                                "vignettes à consulter à l'écran (panneau « Vignettes » du suivi)."}
+                return {"note": "Aucune vignette pour cette carte : ouvrez une de ses séances avec le suivi appliqué, ou ajoutez sa "
+                                "séance de référence et ses autres séances à la liste des séances."}
             png = lambda d, l: (d, l["id"]) in g["crops"] and thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"])
-            return {"dates": g["dates"], "vmax": g["vmax"], "rows": [(l["name"], [png(d, l) or None for d in g["dates"]]) for l in g["lesions"]]}
+            les = g["lesions"][:PDF_LESIONS_MAX]
+            return {"dates": g["dates"], "vmax": g["vmax"], "rows": [(l["name"], [png(d, l) or None for d in g["dates"]]) for l in les],
+                    "total": len(g["lesions"])}
 
         # --- sections par séance de l'export PDF (POST /export.pdf, corps `seances` et `lesions`). Sans identité quoi qu'il
         # arrive : rangs, numéros de lésion (L1…), organes segmentés, dates d'examen et nombres, jamais un nom de lésion
@@ -1321,13 +1383,42 @@ def make_handler(state):
             last = getattr(state, "les_last", None)
             return last[1:] if last and last[0] is vol[0] else (2.5, self._lesions(vol, 2.5))
 
+        def _pdf_suivies(self, vol, m, key):
+            """Lésions retenues de la carte `m` sur la séance affichée, au format des lignes de /lesions : [(n° L…, lésion ou
+            None)]. Position et mesures du suivi appliqué à cette séance, sinon celles de la référence si c'en est la date ;
+            None : lésion non localisée sur cette séance (suivi non appliqué, hors champ)."""
+            if not m:
+                return []
+            f = getattr(state, "follow", None)
+            rows = f["rows"] if f and f["key"] == key and f["vol"] is vol[0] and "rows" in f else None
+            ref = m["dates"][m["ref_date"]]["values"] if vol[3].get("Date de l'examen") == m["ref_date"] else {}
+            out = []
+            for l in m["lesions"]:
+                if l.get("status") != "valide":
+                    continue
+                r = rows.get(l["id"]) if rows is not None else ref.get(l["id"]) and {**ref[l["id"]], "peak": l["vox"]}
+                out.append((l["id"], r and {**r, "mtv_ml": r.get("vol_ml"), "organe": l.get("organe")}))
+            return out
+
         def _pdf_sections(self, vol, seances, mode, ids, rel):
             """{sections, total} pour `export_pdf._section` : une section par séance demandée ("a", "b", "d:AAAA-MM-JJ"),
             au plus PDF_SESSIONS_MAX calculées. Lésions choisies par leur pic [z, y, x] (champ `peak` de /lesions)."""
             suv, spacing, ctv, patient = vol[:4]
             thr, les = self._pdf_lesions(vol)
+            m, dates, st, lock, key = None, {}, {}, None, None
+            try:
+                key = store.patient_key(patient)
+                m, dates = self._avis_dates(vol, key) if key else (None, {})
+                if m:
+                    st = {x["date"]: f"{x['libelle']} ({x['statut']})" for x in methods.avis(m, dates).get("details", []) if "date" in x}
+                    dates = self._retro(m, key, dates, vol)  # après l'avis : valeurs relues affichées, jamais comptées
+            except store.Locked:
+                lock = "Carte de suivi non lue : données verrouillées (onglet Données)."
+            statut = lambda d: f" · statut : {st[d]}" if d in st else ""
             if mode == "toutes":
                 sel = list(enumerate(les, 1))
+            elif mode == "suivies":  # lésions retenues de la carte, à leur position dans la séance affichée (n° L…)
+                sel = self._pdf_suivies(vol, m, key)
             else:  # pic exact, sinon à 1 voxel près (seuil changé) ; introuvable : ligne « non retrouvée », pas une erreur
                 sel = []
                 for p in ids if mode != "aucune" else []:
@@ -1336,26 +1427,19 @@ def make_handler(state):
                     sel.append((near[0], les[near[0] - 1]) if near else (None, None))
             cut = sel[:PDF_LESIONS_MAX]
             png = lambda s, c, p, v: thumb_png(thumb_crop(s, c, spacing, p, v), "axial", max(v, 1.0))
-            flags = lambda l: ([f"physio ({l['physio']})"] if l.get("physio") else []) + (["excrétion possible"] if l.get("excretion") else [])
+            flags = lambda l: list(l.get("flags") or []) + ([f"physio ({l['physio']})"] if l.get("physio") else []) + \
+                (["excrétion possible"] if l.get("excretion") else [])
             row = lambda k, l: {"n": k, "loc": l.get("organe"), "suv_max": l["suv_max"], "sul_peak": l.get("sul_peak"), "vol_ml": l["mtv_ml"],
                                 "pertinence": l.get("pertinence"), "classe": l.get("pertinence_classe"), "flags": flags(l)}
-            gone = {"n": "—", "absente": True}
-            m, dates, st, lock, key = None, {}, {}, None, None
-            try:
-                key = store.patient_key(patient)
-                m, dates = self._avis_dates(vol, key) if key else (None, {})
-                if m:
-                    st = {x["date"]: f"{x['libelle']} ({x['statut']})" for x in methods.avis(m, dates).get("details", []) if "date" in x}
-            except store.Locked:
-                lock = "Carte de suivi non lue : données verrouillées (onglet Données)."
-            statut = lambda d: f" · statut : {st[d]}" if d in st else ""
+            gone = lambda k: {"n": k or "—", "absente": True,  # k : n° L… d'une lésion suivie non localisée sur la séance affichée
+                              **({"why": "lésion suivie non localisée (suivi non appliqué à la séance affichée)"} if k else {})}
             out = []
             for sid in seances[:PDF_SESSIONS_MAX]:
                 if sid == "a":
                     d = patient.get("Date de l'examen") or "—"
-                    out.append({"titre": f"Séance A (affichée) · {d}", "total": len(sel), "thumbs": "coupe axiale au pic, fenêtre SUV 0 → SUVmax",
+                    out.append({"titre": f"Séance A (affichée) · {d}", "col": d, "total": len(sel), "thumbs": "coupe axiale au pic, fenêtre SUV 0 → SUVmax",
                                 "resume": f"SUVmax {_f2(float(suv.max()))} · {len(les)} point(s) de fixation ≥ {_f2(thr)} SUV{statut(d)}",
-                                "rows": None if mode == "aucune" else [gone if k is None else {**row(k, l), "png": png(suv, ctv, l["peak"], l["suv_max"])}
+                                "rows": None if mode == "aucune" else [gone(k) if l is None else {**row(k, l), "png": png(suv, ctv, l["peak"], l["suv_max"])}
                                                                        for k, l in cut]})
                 elif sid == "b":
                     cb = state.cmp
@@ -1367,13 +1451,13 @@ def make_handler(state):
                     if mode != "aucune":  # lésions de A relues dans B (max à ≤ 12 mm du même point, `_add_b`)
                         rows = []
                         for k, l in cut:
-                            if k is None:
-                                rows.append(gone)
+                            if l is None:
+                                rows.append(gone(k))
                                 continue
                             sb = _add_b([{"peak": l["peak"], "suv_max": l["suv_max"]}], cb["suv"], spacing, rel=rel, native=cb.get("native"))[0]["suv_b"]
                             rows.append({"n": k, "loc": l.get("organe"), "suv_max": sb, "delta": (sb - l["suv_max"]) / l["suv_max"] * 100 if l["suv_max"] >= 0.5 else None,
                                          "png": png(cb["suv"], cb["ctv"], [p + r for p, r in zip(l["peak"], rel)], sb)})
-                    out.append({"titre": f"Séance B (comparaison) · {d}", "rows": rows, "total": len(sel), "thumbs": "coupe axiale de B au point de A",
+                    out.append({"titre": f"Séance B (comparaison) · {d}", "col": f"B {d}", "rows": rows, "total": len(sel), "thumbs": "coupe axiale de B au point de A",
                                 "resume": f"SUVmax {_f2(float(cb['suv'].max()))}{statut(d)} ; lésions de A relues dans B : SUVmax à ≤ 12 mm du "
                                           "même point (recalage par translation), SULpeak et volume non mesurés"})
                 elif sid.startswith("s:"):  # séance de la liste (series.py) : lésions de A relues au même point aligné
@@ -1389,13 +1473,14 @@ def make_handler(state):
                     if mode != "aucune":
                         rows, (A, bb) = [], se.transform(s)
                         for k, l in cut:
-                            if k is None:
-                                rows.append(gone)
+                            if l is None:
+                                rows.append(gone(k))
                                 continue
                             v, c = se.max_at(s, A @ np.asarray(se.to_ref(l["peak"], vol[4])[0], float) + bb)
                             rows.append({"n": k, "loc": l.get("organe"), "suv_max": v, "png": c and series_thumb(s, c, v),
                                          "delta": (v - l["suv_max"]) / l["suv_max"] * 100 if v is not None and l["suv_max"] >= 0.5 else None})
-                    out.append({"titre": f"Séance du {d} (liste des séances)" + (" · référence" if s is ref else ""), "rows": rows, "total": len(sel),
+                    out.append({"titre": f"Séance du {d} (liste des séances)" + (" · référence" if s is ref else ""), "col": f"{d} (liste)",
+                                "rows": rows, "total": len(sel),
                                 "thumbs": "coupe axiale de la séance au point aligné (version réduite)",
                                 "resume": f"SUVmax {_f2(s['suv_max'])} · {al}{statut(d)} ; lésions de A relues au même point aligné : SUVmax "
                                           "d'affichage à ≤ 12 mm (version réduite, ± 0,1 SUV), SULpeak et volume non mesurés"
@@ -1409,9 +1494,11 @@ def make_handler(state):
                     les_m = [l for l in m["lesions"] if vals.get(l["id"])]
                     rows = None if mode == "aucune" else [
                         {"n": l["id"], "loc": l.get("organe"), "suv_max": vals[l["id"]].get("suv_max"), "sul_peak": vals[l["id"]].get("sul_peak"),
-                         "vol_ml": vals[l["id"]].get("vol_ml"), "flags": vals[l["id"]].get("flags") or [],
+                         "vol_ml": vals[l["id"]].get("vol_ml"),
+                         "flags": (vals[l["id"]].get("flags") or []) + ([vals[l["id"]]["retro"]] if vals[l["id"]].get("retro") else []),
                          "png": thumb_png(g["crops"][(d, l["id"])], "axial", g["vmax"]) if (d, l["id"]) in g["crops"] else None} for l in les_m]
                     out.append({"titre": f"Date {d} · carte de suivi" + (" (référence)" if d == m["ref_date"] else "") + (" *" if dates[d].get("provisoire") else ""),
+                                "col": d,
                                 "resume": f"{len(les_m)} lésion(s) suivie(s) mesurée(s) · SUVmax {_f2(max([vals[l['id']]['suv_max'] for l in les_m], default=None))}"
                                           f"{statut(d)} ; toutes les lésions de la carte (n° L…), valeurs enregistrées",
                                 "rows": rows, "total": len(les_m), "thumbs": "coupe axiale, fenêtre SUV commune" if any(r["png"] for r in rows or []) else None,
@@ -1444,7 +1531,7 @@ def make_handler(state):
                     return {"error": "Identifiant du patient absent des fichiers DICOM : impossible de créer une référence pour cette séance."}
                 if store.load_map(key) and not req.get("replace"):
                     return {"exists": True}
-                lesions, values = [], {}
+                lesions, values, crops = [], {}, {}
                 for v in req["lesions"]:
                     r = meas(v["vox"])
                     if r is None:
@@ -1454,9 +1541,11 @@ def make_handler(state):
                                     "mm": to_mm(r["peak"], state.origin, spacing), "organe": organ(r["peak"]), "since": date})
                     node(lesions[-1], r["peak"])
                     values[lid] = _vals(r)
+                    crops[lid] = thumb_crop(suv, ctv, spacing, r["peak"], r["suv_max"])
                 store.save_map(key, {"version": 1, "ref_date": date, "folder": folder, "origin": list(state.origin or (0, 0, 0)),
                                      "spacing": list(spacing), "unit": state.sul["unit"], "lesions": lesions,
                                      "dates": {date: {"values": values, **self._cond(vol, labels)}}})
+                _thumb_put(key, date, crops, "ref", reset=True)  # carte (re)créée : vignettes de l'ancienne oubliées
                 state.follow = None
                 return {"key": key, "n": len(lesions)}
             key = req["key"]
@@ -1486,6 +1575,7 @@ def make_handler(state):
                         return {"error": "Point hors de l'image : cliquez dans le volume, puis réessayez."}
                     les["vox"] = r["peak"]
                     m["dates"][date]["values"][lid] = _vals(r)
+                    _thumb_put(key, date, {lid: thumb_crop(suv, ctv, spacing, r["peak"], r["suv_max"])})
                 elif followed:  # ramené dans le repère de la référence (décalage raffiné autour du point, puis grille de la référence)
                     p = [c - s for c, s in zip(cur, f["shift"])]
                     d = local_shift(f["ct_ref"], ctv, rigid_shift(f.get("rigid"), f["shift"], p), p, spacing)

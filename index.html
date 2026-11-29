@@ -2020,11 +2020,13 @@ $("pdf").onclick = async () => {
 // ===== ux2 : modale « Exporter en PDF » : séances (« a », « b », « d:AAAA-MM-JJ » des dates enregistrées du suivi) et lésions choisies =====
 // Lésions : la page résout « cochées » (✓) et « favorites » (★, mémorisées dans le navigateur) en liste de pics [z, y, x] (champ « peak » de /lesions,
 // identifiant des favoris) ; mêmes points que le tableau (au-dessus du volume minimum).
-const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["favoris", 'Favorites (<span class="ux2-star">★</span>)', "aucune favorite"], ["toutes", "Toutes", "aucune lésion détectée"]];
+const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["favoris", 'Favorites (<span class="ux2-star">★</span>)', "aucune favorite"], ["toutes", "Toutes", "aucune lésion détectée"],
+                 ["suivies", "Suivies (carte de référence)", "aucune carte de suivi choisie"]];  // suivies : résolues par le serveur (n° L…)
 const ux2Iso = d => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
 function ux2PdfLesions() {
   const vmin = parseFloat($("volmin").value) || 0, favs = favSet(), vals = valMap(), shown = lesionList.filter(l => l.mtv_ml >= vmin);
-  return { aucune: [], cochees: shown.filter(l => isValid(l, vals)), favoris: shown.filter(l => favs.has(favId(l))), toutes: shown };
+  return { aucune: [], cochees: shown.filter(l => isValid(l, vals)), favoris: shown.filter(l => favs.has(favId(l))), toutes: shown,
+           suivies: (fmap?.lesions || []).filter(l => l.status === "valide") };
 }
 function ux2PdfFill() {
   const exam = (window.patientInfo || {})["Date de l'examen"] || "", sess = [["a", "A · " + (exam || sessDate.a || "séance affichée")]];
@@ -2053,7 +2055,7 @@ function ux2PdfSync() {
 function ux2PdfOpts() {
   const mode = document.querySelector("input[name=ux2les]:checked")?.value || "aucune";
   return { seances: [...$("ux2-pdfsess").querySelectorAll("input:checked")].map(i => i.value),
-           lesions: { mode, ids: ux2PdfLesions()[mode].map(l => l.peak) } };
+           lesions: { mode, ids: mode === "suivies" ? [] : ux2PdfLesions()[mode].map(l => l.peak) } };
 }
 $("ux2-pdfsess").onchange = ux2PdfSync;
 for (const [id, on] of [["ux2-pdfall", true], ["ux2-pdfnone", false]])
@@ -2529,7 +2531,7 @@ async function renderThumbs() {
   const img = (l, d) => `<img loading="lazy" decoding="async" src="/thumb?key=${fkey}&lesion=${encodeURIComponent(l.id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}" ` +
     `alt="${esc(l.name)}, ${esc(d)} : coupe ${vn} TEP/CT centrée sur la lésion">`;
   box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → ${fnum(t.vmax)}, ` +
-    `croix au centre. « — » : séance pas encore ouverte avec le suivi appliqué (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
+    `croix au centre. « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     t.lesions.map(l => `<tr><th>${esc(l.name)}</th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
       : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
