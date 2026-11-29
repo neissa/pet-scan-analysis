@@ -2,7 +2,8 @@
 import argparse
 import os
 import sys
-from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
+import time
+from concurrent.futures import BrokenExecutor, ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +59,25 @@ def _header(p):
 
 
 _pool = None
+
+
+def _worker_init():
+    """Exécuté au démarrage de chaque processus de lecture : force l'import de ce module (donc de pydicom, numpy, scipy)."""
+
+
+def warm_pool():
+    """Démarre les processus de lecture à l'avance (au lancement de l'appli, en arrière-plan) : la 1re lecture d'un dossier
+    ne paie plus leur démarrage. Sans effet sur Android ou avec un seul cœur."""
+    global _pool
+    n = n_workers()
+    if n > 1 and _pool is None:
+        try:
+            _pool = ProcessPoolExecutor(n, initializer=_worker_init)
+            list(_pool.map(time.sleep, [0.2] * n))  # force la création des n processus
+        except (BrokenExecutor, OSError):
+            _pool = None
+
+
 _headers_cache = {}  # {(dossier, nb de fichiers): [(chemin, en-tête)]} : dernier dossier lu seulement
 
 
@@ -72,7 +92,7 @@ def _headers(folder, progress=None):
     heads = None
     if n_workers() > 1 and len(files) >= 200:  # en dessous, le démarrage des processus ne vaut pas le coup
         try:
-            _pool = _pool or ProcessPoolExecutor(n_workers())
+            _pool = _pool or ProcessPoolExecutor(n_workers(), initializer=_worker_init)
             heads = []
             for k, h in enumerate(_pool.map(_header, files, chunksize=32)):
                 heads.append(h)
@@ -97,7 +117,7 @@ def _read_all(paths, progress=None):
     out = None
     if n_workers() > 1 and len(paths) >= 50:
         try:
-            _pool = _pool or ProcessPoolExecutor(n_workers())
+            _pool = _pool or ProcessPoolExecutor(n_workers(), initializer=_worker_init)
             out = []
             for k, d in enumerate(_pool.map(pydicom.dcmread, paths, chunksize=8)):
                 out.append(d)
@@ -203,17 +223,23 @@ def load_ct(folder, shape, spacing, origin, uid=None, series=None, progress=None
     offset = [(y0 - float(cts[0].ImagePositionPatient[1])) / dy,
               (x0 - float(cts[0].ImagePositionPatient[0])) / dx]
     out = np.full(shape, -1000, np.int16)
-    for k, z in enumerate(zs):
-        if progress and k % 10 == 0:
-            progress(0.6 + 0.4 * k / len(zs))
+
+    def one(k):
+        z = zs[k]
         if not ct_z[0] <= z <= ct_z[-1]:
-            continue
+            return
         f = np.interp(z, ct_z, np.arange(len(ct_z)))  # indice de coupe CT fractionnaire
         i0 = int(f)
         i1 = min(i0 + 1, len(ct_z) - 1)
         sl = (1 - (f - i0)) * vol[i0] + (f - i0) * vol[i1]
         out[k] = ndimage.affine_transform(sl, matrix, offset=offset, output_shape=shape[1:],
                                           order=1, mode="constant", cval=-1000)
+
+    # ndimage libère le GIL : coupes rééchantillonnées en parallèle (1 fil sur Android : pas de gain, pas de risque)
+    with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 8))) as ex:
+        for k, _ in enumerate(ex.map(one, range(len(zs)))):
+            if progress and k % 10 == 0:
+                progress(0.6 + 0.4 * k / len(zs))
     return out
 
 

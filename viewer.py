@@ -50,7 +50,7 @@ from method_recist import mark_node
 from nodes import detect_nodes, node_at
 from organs import ORGANS, segment_organs
 from patient import read_patient_info, read_sul
-from petscan import (_scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
+from petscan import (warm_pool, _scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
                      _seg_dist, HEAD_MM, excluder, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
 import relevance
 from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error  # pool de N séances (Cancelled, load_error : partagés)
@@ -1792,6 +1792,7 @@ def main():
         threading.Thread(target=state._organs, args=(state.vol, None), daemon=True).start()  # le suivi attend les organes
     elif a.folder:
         state.open(a.folder)
+    threading.Thread(target=warm_pool, daemon=True).start()  # processus de lecture prêts avant le 1er dossier
     # 127.0.0.1 : données patient, jamais exposées au réseau
     print(f"http://127.0.0.1:{a.port}", flush=True)
     if getattr(sys, "frozen", False):  # application packagée (double-clic) : on ouvre la page
