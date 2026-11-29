@@ -22,7 +22,7 @@ from scipy import ndimage
 
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid
 from patient import read_patient_info
-from petscan import _headers, ct_series, default_ct_uid, load_ct, load_suv
+from petscan import _headers, _headers_cache, ct_series, default_ct_uid, load_ct, load_suv
 from store import date_key
 
 SERIES_MAX = 16                     # séances au plus dans la liste
@@ -324,6 +324,7 @@ class Series:
                      suv=q, ct=c, suv_max=float(suv.max()), align=None)
             self.rev += 1
         del suv, ctv, pre  # volume complet libéré : seule la version réduite reste
+        _headers_cache.clear()  # en-têtes TEP complets du dossier lu : inutiles une fois la séance réduite
         if self.on_ready:
             self.on_ready(s)
 
