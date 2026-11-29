@@ -797,3 +797,15 @@ def test_restart_only_on_internal_build(monkeypatch):
     time.sleep(0.8)
     assert called == [1]
     assert _get(srv, "/info")  # le serveur de test répond toujours (la relance est simulée)
+
+
+def test_subdirs_lists_session_folders(tmp_path):
+    import viewer
+    (tmp_path / "a").mkdir(); (tmp_path / "a" / "f1").write_bytes(b"x")
+    (tmp_path / "b" / "sous").mkdir(parents=True); (tmp_path / "b" / "sous" / "f2").write_bytes(b"x")
+    (tmp_path / "vide").mkdir()
+    r = viewer.subdirs(str(tmp_path))
+    assert [d["name"] for d in r["dirs"]] == ["a", "b"] and r["own"] is False and r["dirs"][1]["n"] == 1  # vide ignoré, fichiers comptés au-dessous
+    (tmp_path / "loose").write_bytes(b"x")
+    assert viewer.subdirs(str(tmp_path))["own"] is True
+    assert "error" in viewer.subdirs(str(tmp_path / "absent")) and "error" in viewer.subdirs("")

@@ -22,6 +22,7 @@ import multiprocessing
 import importlib.util
 import io
 import json
+import itertools
 import os
 import re
 import subprocess
@@ -555,6 +556,27 @@ def browse():
         return None
 
 
+def subdirs(folder, cap=5000):
+    """Sous-dossiers de `folder` qui contiennent des fichiers (séances candidates : un dossier DICOM par séance) :
+    {folder, own (fichiers directement dedans), dirs: [{name, path, n}]} ; n = fichiers au-dessous (plafonné à `cap`).
+    Le dossier lui-même n'est pas dans `dirs` : la page le propose à part (`own`)."""
+    p = Path(folder) if folder else None
+    if not p or not p.is_dir():
+        return {"error": NOT_FOLDER}
+    dirs, own = [], False
+    try:
+        for e in sorted(p.iterdir(), key=lambda e: e.name.lower()):
+            if e.is_file():
+                own = True
+            elif e.is_dir():
+                n = sum(1 for _ in itertools.islice((f for f in e.rglob("*") if f.is_file()), cap))
+                if n:
+                    dirs.append({"name": e.name, "path": str(e), "n": n})
+    except OSError:
+        return {"error": "Dossier illisible : vérifiez les droits d'accès."}
+    return {"folder": str(p), "own": own, "dirs": dirs}
+
+
 class State:
     """Volume courant, remplaçable à chaud : `vol` est un tuple (suv, spacing, ctv, patient, folder) échangé d'un bloc,
     donc lisible sans verrou. Le chargement d'un dossier se fait en arrière-plan ; en cas d'erreur l'ancien volume reste."""
@@ -885,7 +907,7 @@ def make_handler(state):
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            if not self._allowed(u.path in ("/open", "/browse", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow",
+            if not self._allowed(u.path in ("/open", "/browse", "/subdirs", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow",
                                             "/cancel")):
                 return self.send_error(403)
             gen = state.gen  # avant vol (voir State.set)
@@ -980,6 +1002,9 @@ def make_handler(state):
                     if not Path(folder).is_dir():
                         return self._json({"error": NOT_FOLDER}, 400)
                     return self._json({"started": state.open(folder)})
+                if u.path == "/subdirs":
+                    r = subdirs(q.get("folder", ""))
+                    return self._json(r, 400 if "error" in r else 200)
                 if u.path == "/browse":
                     return self._json({"folder": browse() if BROWSE else None})
                 if u.path == "/ctseries":

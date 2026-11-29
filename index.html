@@ -496,7 +496,15 @@
   <div class="srs-add">
     <input id="sfolder" type="text" placeholder="Dossier DICOM d'une séance (TEP + CT)" aria-label="Dossier DICOM de la séance à ajouter">
     <button id="srs-add" type="button" class="primary">Ajouter un dossier DICOM…</button>
+    <button id="srs-multi" type="button" title="Choisir un dossier qui contient plusieurs séances (un sous-dossier par séance), puis cocher celles à ajouter">Ajouter plusieurs séances…</button>
   </div>
+  <!-- ajout groupé : sous-dossiers du dossier choisi, cochés par défaut -->
+  <fieldset id="srs-multibox" class="layers" hidden>
+    <legend>Séances à ajouter</legend>
+    <div id="srs-multilist"></div>
+    <div class="btns"><button id="srs-multigo" type="button" class="primary">Ajouter la sélection</button>
+      <button id="srs-multino" type="button">Annuler</button></div>
+  </fieldset>
   <p id="srs-msg" class="hint" role="status" aria-live="polite"></p>
   <ol id="srs-list" class="srs-list" aria-label="Séances, de la plus ancienne à la plus récente"></ol>
   <!-- mémoire du pool : versions réduites + volumes complets gardés (FIFO, jamais celui de la référence), sur le budget tiré de la RAM -->
@@ -3024,6 +3032,43 @@ async function srsAddFolder() {
 }
 $("srs-add").onclick = () => (browseOk || window.PetScanAndroid) && !$("sfolder").value.trim() ? $("sfolder").click() : srsAddFolder();
 $("sfolder").onkeydown = e => { if (e.key === "Enter") srsAddFolder(); };
+// Ajout groupé : on choisit le dossier PARENT (ex. un dossier par date d'examen), la page liste ses sous-dossiers à cocher
+async function srsMulti() {
+  let f = $("sfolder").value.trim();
+  if (!f && browseOk && !browsing) {
+    browsing = true; srsSay("Choisissez le dossier qui contient les séances dans la fenêtre qui s'ouvre…");
+    try { f = ((await (await fetch("/browse")).json()).folder || "").trim(); } catch { f = ""; } finally { browsing = false; }
+    if (!f) return srsSay("");
+  }
+  if (!f) return srsSay("Saisissez le chemin du dossier qui contient les séances (un sous-dossier par séance), puis « Ajouter plusieurs séances ».", true);
+  const r = await fetch("/subdirs?folder=" + encodeURIComponent(f)).then(x => x.json()).catch(() => ({ error: OFFLINE }));
+  if (r.error) return srsSay(r.error, true);
+  const items = [...(r.own ? [{ name: "(ce dossier)", path: r.folder, n: null }] : []), ...r.dirs];
+  if (!items.length) return srsSay("Aucun sous-dossier contenant des fichiers dans ce dossier : choisissez le dossier qui contient les séances.", true);
+  $("srs-multilist").replaceChildren(...items.map((it, i) => {
+    const l = document.createElement("label"), c = document.createElement("input");
+    c.type = "checkbox"; c.checked = true; c.value = it.path; l.className = "check";
+    l.append(c, " ", Object.assign(document.createElement("span"), { textContent: it.name + (it.n ? ` · ${it.n} fichiers` : "") }));
+    return l;
+  }));
+  $("srs-multibox").hidden = false; srsSay(`${items.length} dossier(s) trouvé(s) : décochez ceux à ignorer.`);
+}
+$("srs-multi").onclick = srsMulti;
+$("srs-multino").onclick = () => { $("srs-multibox").hidden = true; };
+$("srs-multigo").onclick = async () => {
+  const paths = [...$("srs-multilist").querySelectorAll("input:checked")].map(c => c.value);
+  if (!paths.length) return srsSay("Cochez au moins un dossier.", true);
+  $("srs-multigo").disabled = true;
+  let ok = 0, errs = [];
+  for (const folder of paths) {  // un par un : la lecture est séquentielle côté serveur de toute façon
+    const r = await fetch("/srs/add", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder }) })
+      .then(x => x.json()).catch(() => ({ error: OFFLINE }));
+    r.id ? ok++ : errs.push(r.error);
+  }
+  $("srs-multigo").disabled = false; $("srs-multibox").hidden = true; $("sfolder").value = "";
+  srsSay(`${ok} séance(s) ajoutée(s), lecture en arrière-plan.` + (errs.length ? ` ${errs.length} refusée(s) : ${[...new Set(errs)].join(" ")}` : ""), !!errs.length);
+  srsPoll();
+};
 $("srs-names").onchange = srsPoll;
 $("srs-cancel").onclick = async () => { await fetch("/cancel?what=series").catch(() => {}); srsSay("Annulation… (à la fin de l'étape en cours)"); };
 $("srs-autoref").onclick = async () => { if ((await srsPost("/srs/ref", { id: null })).ok) srsPoll(); };
