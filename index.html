@@ -53,7 +53,6 @@
   #toast.err { color: var(--warn); }
   @keyframes slide { from { margin-left: 0; } to { margin-left: 65%; } }
   @media (prefers-reduced-motion: reduce) { #toast .bar.indet i { animation: none; width: 100%; opacity: .5; } #toast .bar i { transition: none; } }
-  #folder, #cfolder { flex: 1 1 auto; min-width: 8rem; max-width: 34rem; }
   /* ux2 : une seule barre : outils à gauche (prennent la place restante et passent à la ligne entre eux), icônes groupées à droite, jamais séparées */
   .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; flex: 1 1 0; min-width: 0; }
   header .tb-trail { flex: none; align-self: flex-start; gap: 4px; }
@@ -297,7 +296,7 @@
   .ux2-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 4px 6px; }
   @media (pointer: coarse) { .ux2-icon { min-width: 44px; min-height: 44px; } }
   #fnew .navcur { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-text); padding-left: 8px; border-radius: 4px; }
-  /* ===== srs : liste des séances (modale « Séances ») et vue « Évolution temporelle » ===== */
+  /* ===== srs : pool de séances (modale « Séances ») ===== */
   .srs-add { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; } .srs-add input { flex: 1 1 220px; min-width: 0; }
   .srs-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; max-height: 46vh; overflow-y: auto; }
   .srs-list:empty { display: none; }
@@ -308,17 +307,9 @@
   .srs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
   .srs-list progress { display: block; width: 100%; height: 6px; margin: 4px 0 0; accent-color: var(--focus); }
   .srs-list p { margin: 2px 0 0; }
-  .srs-evodlg { width: min(920px, calc(100vw - 32px)); }
-  .srs-bar, .srs-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; }
-  .srs-bar .seg span { min-width: 0; }
-  .srs-ctrl input[type=range] { flex: 1 1 180px; min-width: 120px; }
-  .srs-fig { margin: 0 0 8px; }
-  .srs-wrap { position: relative; width: fit-content; max-width: 100%; min-height: 160px; margin: 0 auto; background: #000; border-radius: 8px; overflow: hidden; }   /* date sur le coin de l'image */
-  .srs-wrap img { display: block; max-width: 100%; max-height: min(58vh, 640px); }
-  .srs-date { position: absolute; left: 8px; top: 8px; padding: 2px 10px; border-radius: 6px; pointer-events: none;   /* #f5f5f7 sur ≈ #1c1c1e : 15:1 */
-              font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f5f5f7; background: rgba(28,28,30,.8); }
-  .srs-pos { margin: 0 0 2px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  @media (max-width: 600px) { .srs-evodlg, #ux2-sessions { padding: 16px; width: calc(100vw - 32px); } .srs-date { font-size: 18px; } }
+  .srs-mem { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; } .srs-mem meter { flex: 0 0 160px; }
+  #srs-ab select { min-width: 0; max-width: 100%; }
+  @media (max-width: 600px) { #ux2-sessions { padding: 16px; width: calc(100vw - 32px); } }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
   #patientgrid dt { color: var(--label-3); } #patientgrid dd { margin: 0; overflow-wrap: anywhere; }
 
@@ -467,63 +458,30 @@
   <div class="srs-add">
     <input id="sfolder" type="text" placeholder="Dossier DICOM d'une séance (TEP + CT)" aria-label="Dossier DICOM de la séance à ajouter">
     <button id="srs-add" type="button" class="primary">Ajouter un dossier DICOM…</button>
-    <button id="srs-addcur" type="button" title="Ajoute la séance déjà ouverte, sans la relire">Ajouter la séance affichée</button>
   </div>
   <p id="srs-msg" class="hint" role="status" aria-live="polite"></p>
   <ol id="srs-list" class="srs-list" aria-label="Séances, de la plus ancienne à la plus récente"></ol>
+  <!-- mémoire du pool : versions réduites + volumes complets gardés (FIFO, jamais celui de la référence), sur le budget tiré de la RAM -->
+  <div class="srs-mem"><meter id="srs-memm" min="0" max="1" value="0" aria-labelledby="srs-mem"></meter> <span id="srs-mem" class="hint"></span></div>
   <label class="check"><input type="checkbox" id="srs-names"> <span>Afficher le nom des dossiers (dernier segment)</span></label>
   <div class="btns">
-    <button id="srs-evo" type="button">Évolution…</button>
     <button id="srs-cancel" type="button" hidden>Annuler le chargement</button>
     <button id="srs-autoref" type="button" hidden>Référence : revenir à la plus ancienne</button>
     <button id="srs-reset" type="button">Tout retirer…</button>
   </div>
   <details class="subsec" id="srs-ab">
     <summary>Comparer deux séances (A/B)</summary>
+  <!-- A et B : choisies parmi les séances prêtes du pool ; #folder (caché) garde le dossier de A, clé des favoris du navigateur -->
+  <input id="folder" type="hidden">
   <div class="tb-lead">
-    <b>Séance A</b>
-    <input id="folder" type="text" placeholder="Cliquer pour choisir le dossier DICOM (TEP + CT)" aria-label="Dossier DICOM de la séance A">
-    <datalist id="recent"></datalist>
-    <button id="open" class="primary">Charger</button>
+    <label class="row"><b>Séance A</b> <select id="srs-a" aria-label="Séance A (affichée)"></select></label>
+    <button id="open" type="button">Afficher</button>
   </div>
-  <!-- secondaire : séance B (comparaison) -->
   <div class="tb-lead tb-sec">
-    <b>Séance B</b>
-    <input id="cfolder" type="text" placeholder="Dossier de la séance B (autre date, même patient)" aria-label="Dossier de la séance B">
-    <button id="cload">Comparer</button>
+    <label class="row"><b>Séance B</b> <select id="srs-b" aria-label="Séance B (comparée à A)"></select></label>
+    <button id="cload" type="button">Comparer</button>
   </div>
   </details>
-  <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
-</dialog>
-
-<!-- ===== srs : vue « Évolution temporelle » : une image à la fois, même point anatomique pour chaque séance alignée sur la référence ;
-     fenêtre SUV, palette et couches communes (réglages de l'onglet Image) ; curseur, précédent / suivant, lecture (boucle) ===== -->
-<dialog id="srs-evodlg" class="ux2-dlg srs-evodlg" aria-labelledby="srs-evoh">
-  <h2 id="srs-evoh">Évolution temporelle</h2>
-  <div class="srs-bar">
-    <div class="seg" role="radiogroup" aria-label="Coupe">
-      <label><input type="radio" name="srsview" value="axial" checked><span>Axiale</span></label>
-      <label><input type="radio" name="srsview" value="coronal"><span>Coronale</span></label>
-      <label><input type="radio" name="srsview" value="sagittal"><span>Sagittale</span></label>
-    </div>
-    <label class="row"><span>Zoom</span><select id="srs-zoom"><option value="1">× 1</option><option value="2">× 2</option><option value="4">× 4</option></select></label>
-  </div>
-  <figure class="srs-fig"><div class="srs-wrap"><img id="srs-img" alt=""><span id="srs-date" class="srs-date" aria-hidden="true"></span></div></figure>
-  <p id="srs-pos" class="srs-pos"></p>
-  <div id="srs-al" class="hint"></div>
-  <div class="srs-ctrl">
-    <button id="srs-prev" type="button" aria-label="Séance précédente" title="Séance précédente">◀</button>
-    <input type="range" id="srs-range" min="0" max="0" step="1" value="0" aria-label="Séance" aria-keyshortcuts="ArrowLeft ArrowRight">
-    <button id="srs-next" type="button" aria-label="Séance suivante" title="Séance suivante">▶</button>
-    <button id="srs-play" type="button" aria-pressed="false" aria-keyshortcuts="Space">Lecture</button>
-    <label class="row"><span>Vitesse</span><select id="srs-fps"><option value="0.5">0,5 image/s</option><option value="1" selected>1 image/s</option><option value="2">2 images/s</option><option value="4">4 images/s</option></select></label>
-  </div>
-  <p id="srs-rm" class="hint" hidden>Lecture automatique désactivée : le système demande de réduire les animations. Passez d'une séance à l'autre avec le curseur, les flèches ou ◀ ▶.</p>
-  <details class="subsec" id="srs-fine"><summary>Réglage fin de cette séance</summary>
-    <div id="srs-offs"></div>
-    <p class="hint">Décale l'image de cette séance (en voxels de la référence) par rapport à l'alignement automatique ; la référence ne se décale pas.</p>
-  </details>
-  <p class="hint">Images d'affichage : version réduite de chaque séance (± 0,05 SUV), coupe rééchantillonnée sur la grille de la référence. Mesurez sur la séance affichée (« Afficher » dans « Séances »). Pas de MIP rotatif dans cette vue.</p>
   <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
 </dialog>
 
@@ -645,8 +603,7 @@
 
     <details class="sec" id="cmpsec" open>
       <summary>Comparaison de séances</summary>
-      <div class="btns"><button id="srs-evobtn" type="button" title="Une image à la fois, même point pour chaque séance de la liste alignée sur la référence">Évolution temporelle…</button></div>
-      <p class="hint" id="cmphint">Ouvrez « Séances » (icône dossier en haut), indiquez le dossier de la séance B, puis « Comparer ».</p>
+      <p class="hint" id="cmphint">Ouvrez « Séances » (icône dossier en haut), choisissez la séance B parmi les séances chargées, puis « Comparer ». L'évolution dans le temps se suit par lésion (onglet Suivi).</p>
       <div id="cmpui" hidden>
         <div id="cinfo" class="hint"></div>
         <details id="offsec" class="subsec">
@@ -1417,14 +1374,6 @@ function drawRing(v, r, g, P, p, color) {
 }
 
 // --- dossier de travail : choix, chargement en arrière-plan, reconstruction de la page ---
-async function openFolder() {
-  const f = $("folder").value.trim();
-  if (!f) return;
-  const r = await (await fetch("/open?folder=" + encodeURIComponent(f))).json();
-  if (r.error) { toast(r.error); return; }
-  watch();
-}
-
 // Suit un chargement en cours ; à la fin, reconstruit la page (en cas d'erreur ou d'annulation l'ancien volume reste affiché).
 // Renvoie le statut final ("ready", "error", "cancelled", "idle"). Pendant le chargement, « Charger » est désactivé (pas de double clic).
 async function watch(rebuild = true) {
@@ -1440,9 +1389,8 @@ async function watch(rebuild = true) {
 async function start() {
   const info = await (await fetch("/info")).json();
   browseOk = !!info.browse;  // sélecteur de dossier natif disponible côté serveur (tkinter)
-  for (const id of ["folder", "cfolder", "sfolder"]) $(id).readOnly = browseOk || !!window.PetScanAndroid;
+  $("sfolder").readOnly = browseOk || !!window.PetScanAndroid;
   srsPoll();  // liste des séances (aussi pour l'export PDF)
-  $("recent").innerHTML = (info.recent || []).map(f => `<option value="${f.replace(/"/g, "&quot;")}">`).join("");
   if (!info.loaded) { showEmpty(info.recent || []); return watch(); }
   $("folder").value = info.folder || "";
   await build(info);
@@ -1502,7 +1450,7 @@ function showEmpty(recent) {
   $("erecent").replaceChildren(...recent.map(f => {
     const li = document.createElement("li"), b = document.createElement("button");
     b.type = "button"; b.textContent = f; b.title = "Ouvrir ce dossier";  // textContent : chemin affiché tel quel, jamais interprété
-    b.onclick = () => { $("folder").value = f; openFolder(); };
+    b.onclick = () => { $("sfolder").value = f; srsAddFolder(); };  // le pool est la seule entrée : la 1re séance prête s'affiche
     li.append(b); return li;
   }));
 }
@@ -1524,6 +1472,7 @@ async function build(info) {
   if ($("ux2-sessions").open) $("ux2-sessions").close();  // ux2 : séance A chargée, la modale « Séances » se referme
   $("glob").textContent = "SUVmax global : " + info.suv_max.toFixed(2);
   shape = info.shape; spacing = info.spacing;
+  rev++;  // autre séance : nouvelles URL d'images (même URL = le navigateur peut resservir l'image de la séance précédente, ex. MIP de face)
   ms.length = 0; pending = null; lastMove = null; marker = null; showRes(); zeroOffsets();
   if (playTimer) { clearInterval(playTimer); playTimer = 0; }
   // grille : une ligne par séance (curseur vertical de zoom + 3 vues), puis une seule série de curseurs de coupe par colonne
@@ -1575,7 +1524,6 @@ async function build(info) {
   loadRefs();
   watchOrgans();
   watchMips();
-  $("cfolder").value = $("cfolder").value || (info.recent || []).find(f => f !== info.folder) || "";
   watchCompare();
 }
 
@@ -1784,14 +1732,21 @@ function syncMip() {
   s.disabled = !mipsReady; $("play").disabled = !mipsReady;
 }
 
-// Comparaison de deux séances : B est chargée et recalée sur A par le serveur (quelques secondes) ; on suit sa progression.
+// Comparaison de deux séances : B, choisie dans le pool, est recalée sur A par le serveur (quelques secondes) ; on suit sa progression.
 async function openCompare() {
-  const f = $("cfolder").value.trim();
-  if (!f) return;
-  const r = await (await fetch("/compare?folder=" + encodeURIComponent(f))).json();
-  if (r.error) { toast(r.error); return; }
+  const id = $("srs-b").value;
+  if (!id) return srsSay("Aucune autre séance prête dans la liste : ajoutez le dossier de la séance B, puis « Comparer ».", true);
+  const r = await srsPost("/srs/compare", { id });
+  if (r.error) return;
+  if (r.started === false) return srsSay("Une comparaison est déjà en cours : attendez la fin ou annulez-la.", true);
   zeroOffsets("B");  // nouvelle séance B : son décalage manuel repart de zéro
   watchCompare();
+}
+// Séance A : celle du pool choisie devient la séance affichée (sans relecture si son volume complet est encore en mémoire)
+async function srsShowA(id) {
+  const r = await srsPost("/srs/show", { id });
+  if (r.started === false) srsSay("Un chargement est déjà en cours : attendez la fin ou annulez-le.", true);
+  else if (r.started) watch();  // build() referme la modale
 }
 async function watchCompare() {
   for (;;) {
@@ -1901,8 +1856,8 @@ $("src").onchange = syncSrc;
 $("orgs").onchange = refresh;
 $("mixmode").onchange = () => { syncMix(); refresh(); };
 $("cload").onclick = openCompare;
+$("open").onclick = () => $("srs-a").value && srsShowA($("srs-a").value);
 $("autoalign").onclick = autoAlign;
-$("cfolder").onkeydown = e => { if (e.key === "Enter") openCompare(); };
 // Couches : TEP (case) et CT (une série ou aucune). Le mode d'affichage s'en déduit : TEP + CT = fusion, TEP seul, CT seul.
 let curCt = "";  // série CT actuellement chargée par le serveur
 const ctChosen = () => document.querySelector("input[name=ctl]:checked")?.value || "";
@@ -1961,12 +1916,10 @@ $("thr").oninput = () => { $("thrmode").value = "manuel"; clearTimeout(lesTimer)
 $("thrmode").onchange = lesions;
 $("pct").oninput = () => { $("pctv").textContent = $("pct").value; remeasure(); };
 $("tol").oninput = () => { $("tolv").textContent = $("tol").value; remeasure(); };
-$("open").onclick = openFolder;
-$("folder").onkeydown = e => { if (e.key === "Enter") openFolder(); };
-// Un clic dans un champ dossier (A ou B, chacun son propre chemin) ouvre le sélecteur de dossier natif : celui du serveur sur PC,
-// celui d'Android dans l'application (le pont PetScanAndroid est fourni par la WebView). Au clavier (Tab), on peut toujours saisir un chemin.
+// Un clic dans le champ dossier du pool ouvre le sélecteur de dossier natif : celui du serveur sur PC, celui d'Android dans
+// l'application (le pont PetScanAndroid est fourni par la WebView). Au clavier (Tab), on peut toujours saisir un chemin.
 let browseOk = false, browsing = false;
-for (const [id, open] of [["folder", () => openFolder()], ["cfolder", () => openCompare()], ["sfolder", () => srsAddFolder()]]) {
+for (const [id, open] of [["sfolder", () => srsAddFolder()]]) {
   $(id).onclick = async () => {
     if (window.PetScanAndroid) return PetScanAndroid.pick(id);
     if (!browseOk) return;
@@ -1978,8 +1931,8 @@ for (const [id, open] of [["folder", () => openFolder()], ["cfolder", () => open
     finally { browsing = false; }
   };
 }
-if (window.PetScanAndroid) for (const id of ["folder", "cfolder", "sfolder"]) $(id).readOnly = true;
-for (const id of ["folder", "cfolder", "sfolder"]) $(id).title = "Cliquer pour choisir un dossier";
+if (window.PetScanAndroid) $("sfolder").readOnly = true;
+$("sfolder").title = "Cliquer pour choisir un dossier";
 // Enregistre un export (PDF, JSON). Navigateur : lien <a download>. Appli Android (WebView, où ce lien ne marche pas) :
 // pont NetScanAndroid.saveFile, qui écrit dans Téléchargements ; lève une erreur si l'appli refuse.
 async function saveBlob(blob, name) {
@@ -2785,7 +2738,7 @@ for (const ev of ["load", "error"]) document.addEventListener(ev, e => {
 
 // ===== srs : liste de N séances (modale « Séances ») et vue « Évolution temporelle » (series.py, routes /srs/*) =====
 // Liste suivie par /srs/status (toutes les 0,7 s tant que le serveur travaille) ; ni identité ni chemin : dates, états, alignements.
-let srsSt = { sessions: [], rev: 0 }, srsTimer = 0, srsWasBusy = false;
+let srsSt = { sessions: [], rev: 0 }, srsTimer = 0, srsWasBusy = false, srsAutoA = false;
 const srsFmt = s => s.date || "date inconnue";
 const srsN2 = v => String(v.toFixed(2)).replace(".", ",");
 function srsSay(t, err = false) { $("srs-msg").textContent = t; $("srs-msg").classList.toggle("warn", err); say(t, err); }
@@ -2800,7 +2753,8 @@ async function srsPoll() {
   clearTimeout(srsTimer);
   try { srsSt = await (await fetch("/srs/status" + ($("srs-names").checked ? "?names=1" : ""))).json(); } catch { return; }
   srsRender();
-  if ($("srs-evodlg").open) srsEvoSync();
+  // rien d'affiché et une séance prête : le serveur ouvre la 1re (State._series_ready) ; la page suit ce chargement
+  if (!shape && !srsAutoA && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; watch().finally(() => { srsAutoA = false; }); }
   if (srsSt.running) srsTimer = setTimeout(srsPoll, 700);
   else if (srsWasBusy) srsSay(`${srsSt.sessions.filter(s => s.status === "ready").length} séance(s) prête(s) sur ${srsSt.sessions.length}.`);
   srsWasBusy = srsSt.running;
@@ -2815,13 +2769,25 @@ function srsAlignText(s) {
     (a.rigid?.applied ? ` · rotation ${a.rigid.angles.map(v => String(v).replace(".", ",")).join(" ; ")}°` : "") + ".";
 }
 const SRS_STATE = { pending: "En attente", loading: "Lecture", ready: "Prête", error: "Erreur", cancelled: "Annulée" };
+// Options (date, « référence ») reconstruites seulement si la liste change (un menu ouvert ne se ferme pas, le choix en cours
+// reste) ; val : valeur posée à la reconstruction (A : la séance affichée)
+function srsOpts(sel, list, val) {
+  const sig = list.map(s => s.id + srsFmt(s) + s.ref + s.displayed).join("|"), keep = sel.value;
+  if (sel.dataset.sig === sig) return;
+  sel.dataset.sig = sig;
+  sel.replaceChildren(...list.map(s => Object.assign(document.createElement("option"), { value: s.id, textContent: srsFmt(s) + (s.ref ? " (référence)" : "") })));
+  if (!list.length) sel.append(Object.assign(document.createElement("option"), { value: "", textContent: "Aucune séance prête" }));
+  const v = [val, keep].find(x => list.some(s => s.id === x));
+  if (v) sel.value = v;
+  sel.disabled = !list.length;
+}
 function srsRender() {
   const list = $("srs-list"), act = document.activeElement, keep = list.contains(act) && act.dataset.k;  // focus gardé d'un rendu à l'autre
   const L = srsSt.sessions, el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
   list.replaceChildren(...L.map(s => {
     const li = el("li", null, s.ref ? "srs-isref" : ""), head = el("div", null, "srs-head"), d = srsFmt(s);
     head.append(el("b", d), el("span", (SRS_STATE[s.status] || s.status) + (s.status === "loading" && s.progress != null ? ` ${Math.round(s.progress * 100)} %` : "") +
-      (s.displayed ? " · affichée" : "")));
+      (s.displayed ? " · affichée" : "") + (s.full ? " · volume complet en mémoire" : "")));
     if (s.name) head.append(el("span", s.name));
     li.append(head);
     if (s.status === "loading") { const p = el("progress"); p.max = 1; if (s.progress != null) p.value = s.progress; p.setAttribute("aria-label", `Lecture de la séance du ${d}`); li.append(p); }
@@ -2846,9 +2812,18 @@ function srsRender() {
   $("srs-cancel").hidden = !srsSt.running;
   $("srs-autoref").hidden = srsSt.ref_auto !== false;
   $("srs-reset").disabled = !L.length;
-  $("srs-evo").disabled = $("srs-evobtn").disabled = !ready;
-  $("srs-evo").classList.toggle("primary", ready > 1); $("srs-add").classList.toggle("primary", ready < 2);  // une seule action primaire
-  $("srs-addcur").disabled = !shape;
+  // A et B : séances prêtes du pool (A : avec dossier, pour mesurer sur le volume natif ; B : toute autre que A)
+  const R = L.filter(s => s.status === "ready"), A = R.find(s => s.displayed);
+  srsOpts($("srs-a"), R.filter(s => s.can_show), A && A.id);
+  srsOpts($("srs-b"), R.filter(s => !s.displayed));
+  $("open").disabled = !$("srs-a").value || $("srs-a").value === (A && A.id);
+  $("cload").disabled = !$("srs-b").value || !shape;
+  // mémoire : versions réduites + volumes complets gardés, sur le budget (réduites + part de la RAM)
+  const mo = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1).replace(".", ",") + " Go" : Math.round(b / 2 ** 20) + " Mo";
+  const nf = L.filter(s => s.full).length;
+  $("srs-memm").value = srsSt.mem_budget ? Math.min(1, srsSt.mem_used / srsSt.mem_budget) : 0;
+  $("srs-mem").textContent = `Mémoire des séances : ${mo(srsSt.mem_used || 0)} sur ${mo(srsSt.mem_budget || 0)}` +
+    ` · ${nf} volume${nf > 1 ? "s" : ""} complet${nf > 1 ? "s" : ""} gardé${nf > 1 ? "s" : ""}` + (srsSt.full_budget ? "" : " (RAM inconnue : référence seule)");
   if (srsSt.running && t) $("srs-msg").textContent = t.step + (t.progress != null ? ` ${Math.round(t.progress * 100)} %` : "");
   else if (!L.length) $("srs-msg").textContent = "Aucune séance dans la liste : ajoutez les dossiers DICOM du patient, dans n'importe quel ordre (triés par date d'examen).";
 }
@@ -2860,7 +2835,6 @@ async function srsAddFolder() {
 }
 $("srs-add").onclick = () => (browseOk || window.PetScanAndroid) && !$("sfolder").value.trim() ? $("sfolder").click() : srsAddFolder();
 $("sfolder").onkeydown = e => { if (e.key === "Enter") srsAddFolder(); };
-$("srs-addcur").onclick = async () => { if ((await srsPost("/srs/add", { current: true })).id) { srsSay("Séance affichée ajoutée."); srsPoll(); } };
 $("srs-names").onchange = srsPoll;
 $("srs-cancel").onclick = async () => { await fetch("/cancel?what=series").catch(() => {}); srsSay("Annulation… (à la fin de l'étape en cours)"); };
 $("srs-autoref").onclick = async () => { if ((await srsPost("/srs/ref", { id: null })).ok) srsPoll(); };
@@ -2879,116 +2853,11 @@ $("srs-list").onclick = async e => {
     if ((await srsPost("/srs/remove", { id: b.dataset.id })).ok) { srsSay(`Séance du ${d} retirée.`); srsPoll(); }
   } else if (b.dataset.act === "retry") {
     if ((await srsPost("/srs/retry", { id: b.dataset.id })).ok) srsPoll();
-  } else if (b.dataset.act === "show") {
-    const r = await srsPost("/srs/show", { id: b.dataset.id });
-    if (r.started === false) srsSay("Un chargement est déjà en cours : attendez la fin ou annulez-le.", true);
-    else if (r.started) watch();  // séance affichée relue en entier (mesures sur le volume natif) ; build() referme la modale
-  }
+  } else if (b.dataset.act === "show") srsShowA(b.dataset.id);
 };
+$("srs-a").onchange = () => srsRender();  // « Afficher » s'active pour une autre séance que A
 $("ux2-sessbtn").addEventListener("click", srsPoll);
 $("eopen").addEventListener("click", srsPoll);
-
-// --- vue Évolution : une image à la fois (route /srs/img, rendu serveur), cache borné d'images côté page, préchargement des voisines ---
-const SRS_CACHE_MAX = 40;  // images gardées (URL de blob) : ~40 × 0,5 Mo au plus
-const srsCache = new Map();
-let srsCur = null, srsLoading = false, srsPlayT = 0, srsEvoKey = "";
-const srsReady = () => srsSt.sessions.filter(s => s.status === "ready");
-const srsView = () => document.querySelector("input[name=srsview]:checked").value;
-function srsUrl(s) {
-  const p = shape ? `&p=${cur("axial")},${cur("coronal")},${cur("sagittal")}` : "";  // point courant de la séance affichée
-  return `/srs/img?id=${s.id}&view=${srsView()}&zoom=${$("srs-zoom").value}&vmax=${$("vmax").value}&cmap=${$("cmap").value}` +
-    `&mode=${$("mode").value}&alpha=${$("alpha").value}${p}&r=${srsSt.rev}`;
-}
-function srsGet(url) {  // -> Promise<URL de blob | null>, partagée par les demandes de la même image
-  let pr = srsCache.get(url);
-  if (pr) { srsCache.delete(url); srsCache.set(url, pr); return pr; }  // la plus récemment utilisée en dernier
-  pr = fetch(url).then(r => r.ok ? r.blob() : null).then(b => b && URL.createObjectURL(b)).catch(() => null);
-  srsCache.set(url, pr);
-  while (srsCache.size > SRS_CACHE_MAX) {
-    const [k, old] = srsCache.entries().next().value;
-    srsCache.delete(k); old.then(u => u && URL.revokeObjectURL(u));
-  }
-  return pr;
-}
-async function srsShow(i, announce = false) {
-  const L = srsReady(), img = $("srs-img");
-  for (const id of ["srs-range", "srs-prev", "srs-next", "srs-zoom"]) $(id).disabled = !L.length;
-  $("srs-play").disabled = L.length < 2 || reduceMotion.matches;
-  $("srs-rm").hidden = !reduceMotion.matches;
-  if (!L.length) {
-    srsCur = null; img.removeAttribute("src"); img.alt = ""; $("srs-date").textContent = "";
-    $("srs-pos").textContent = "Aucune séance prête : ajoutez des dossiers dans « Séances » (icône dossier)."; $("srs-al").replaceChildren();
-    return;
-  }
-  const k = ((i % L.length) + L.length) % L.length, s = L[k], r = $("srs-range"), txt = `Séance ${k + 1} sur ${L.length} · ${srsFmt(s)}`;
-  srsCur = s.id;
-  r.max = L.length - 1; r.value = k; r.setAttribute("aria-valuetext", txt);
-  $("srs-pos").textContent = txt + (s.ref ? " · référence" : "");
-  $("srs-date").textContent = srsFmt(s);
-  $("srs-al").replaceChildren(...[srsAlignText(s), ...(s.warnings || []).map(w => "⚠ " + w)].map((t, j) =>
-    Object.assign(document.createElement("p"), { textContent: t, className: j ? "warn" : "hint" })));
-  srsFineSync(s);
-  if (announce) say(txt);
-  srsLoading = true;
-  const u = await srsGet(srsUrl(s));
-  srsLoading = false;
-  if (srsCur !== s.id) return;  // autre séance demandée entre-temps
-  if (u) { img.src = u; img.alt = `Coupe ${VNAME[srsView()]}, séance du ${srsFmt(s)}` + (s.ref ? " (référence)" : ", alignée sur la référence"); }
-  else $("srs-pos").textContent = txt + " · image indisponible : réessayez.";
-  for (const d of [1, 2, -1]) if (L.length > 1) srsGet(srsUrl(L[(k + d + L.length) % L.length]));  // lecture fluide
-}
-const srsIndex = () => Math.max(0, srsReady().findIndex(s => s.id === srsCur));
-function srsEvoSync() {  // liste ou alignements changés pendant que la vue est ouverte : même séance, nouvelle image
-  const key = srsReady().map(s => s.id).join() + "|" + srsSt.rev;
-  if (key !== srsEvoKey) { srsEvoKey = key; srsShow(srsIndex()); }
-}
-function srsPlay(on = !srsPlayT) {
-  clearInterval(srsPlayT); srsPlayT = 0;
-  if (on && !reduceMotion.matches && srsReady().length > 1)  // jamais automatique si le système demande moins d'animations
-    srsPlayT = setInterval(() => { if (!srsLoading) srsShow(srsIndex() + 1); }, 1000 / +$("srs-fps").value);
-  $("srs-play").textContent = srsPlayT ? "Pause" : "Lecture"; $("srs-play").setAttribute("aria-pressed", String(!!srsPlayT));
-}
-async function srsEvoOpen() {
-  if ($("ux2-sessions").open) $("ux2-sessions").close();  // une modale à la fois
-  ux2Open("srs-evodlg");
-  await srsPoll();
-  const d = srsReady().findIndex(s => s.displayed);
-  srsEvoKey = ""; srsCur = d >= 0 ? srsReady()[d].id : srsCur; srsEvoSync();
-  $("srs-range").focus();
-}
-$("srs-evo").onclick = $("srs-evobtn").onclick = srsEvoOpen;
-$("srs-range").oninput = () => srsShow(+$("srs-range").value);  // flèches, Début / Fin : natifs ; valeur lue par aria-valuetext
-$("srs-prev").onclick = () => srsShow(srsIndex() - 1, true);
-$("srs-next").onclick = () => srsShow(srsIndex() + 1, true);
-$("srs-play").onclick = () => srsPlay();
-$("srs-fps").onchange = () => { if (srsPlayT) srsPlay(true); };
-$("srs-zoom").onchange = () => srsShow(srsIndex());
-for (const r of document.querySelectorAll("input[name=srsview]")) r.onchange = () => srsShow(srsIndex());
-$("srs-evodlg").addEventListener("close", () => srsPlay(false));
-reduceMotion.addEventListener("change", () => { if (reduceMotion.matches) srsPlay(false); if ($("srs-evodlg").open) srsShow(srsIndex()); });
-// Espace = lecture / pause dans cette vue (sauf sur un bouton, une liste ou une case, qui gardent leur rôle) ; les raccourcis de la page dorment derrière la modale
-$("srs-evodlg").addEventListener("keydown", e => {
-  const t = e.target;
-  if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey || /^(BUTTON|SELECT|SUMMARY|TEXTAREA)$/.test(t.tagName) || t.tagName === "INPUT" && t.type !== "range") return;
-  e.preventDefault(); srsPlay();
-});
-// Réglage fin de la séance montrée : curseurs z, y, x (valeur affichée = déplacement visuel ; le serveur reçoit l'opposé, comme l'alignement fin A/B)
-$("srs-offs").innerHTML = AXES.map(([a, hint], k) => `<label class="row"><span>${a} · ${hint} <b id="srs-o${k}v">0</b></span>` +
-  `<input id="srs-o${k}" type="range" min="-20" max="20" step="1" value="0"></label>`).join("");
-let srsFineT = 0;
-function srsFineSync(s) {
-  for (let k = 0; k < 3; k++) {
-    const inp = $("srs-o" + k), v = -(s.manual || [0, 0, 0])[k];
-    if (document.activeElement !== inp) inp.value = v;
-    inp.disabled = s.ref; $(`srs-o${k}v`).textContent = `${+inp.value > 0 ? "+" : ""}${inp.value} vox`;
-  }
-}
-for (let k = 0; k < 3; k++) $("srs-o" + k).oninput = () => {
-  const id = srsCur;
-  $(`srs-o${k}v`).textContent = `${+$("srs-o" + k).value > 0 ? "+" : ""}${$("srs-o" + k).value} vox`;
-  clearTimeout(srsFineT);
-  srsFineT = setTimeout(async () => { if ((await srsPost("/srs/offset", { id, d: [0, 1, 2].map(j => -$("srs-o" + j).value) })).ok) srsPoll(); }, 300);
-};
 
 // ===== Raccourcis clavier de lecture : jamais pendant la saisie (champ, liste), ni avec Ctrl / Alt / Cmd (navigateur, lecteur d'écran) =====
 const typing = t => t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT" ||
@@ -3002,7 +2871,6 @@ const KEYS = [
   ["Lésions", [["J / K", "Point suivant / précédent dans l'ordre du tableau (aussi ganglions et nouvelles fixations : dernier tableau utilisé)"],
                ["Entrée", "Sur une ligne du tableau : y amener les trois coupes"]]],
   ["Comparaison", [["B", "Alterner A / B sur la ligne du bas (contrôle du recalage)"]]],
-  ["Évolution", [["← / →", "Séance précédente / suivante (curseur des séances de la vue Évolution)"], ["Espace", "Lecture / pause de la vue Évolution"]]],
   ["Souris", [["Molette", "Coupe suivante / précédente (Maj : ×10)"], ["Ctrl + Molette", "Zoom sous la souris"]]],
   ["Aide", [["?", "Afficher cet onglet (Raccourcis)"]]],
 ];

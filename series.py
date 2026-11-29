@@ -1,4 +1,4 @@
-"""Liste de N séances TEP/CT d'un même patient, pour la vue « Évolution temporelle ».
+"""Pool de N séances TEP/CT d'un même patient : seule façon d'ouvrir des séances (affichée = A, comparée = B, PDF).
 
 Chaque séance ajoutée est lue en arrière-plan (une à la fois : un seul volume complet en mémoire en plus de la séance
 affichée), puis RÉDUITE et le volume complet est libéré. Version réduite, sur la grille native de la séance :
@@ -6,28 +6,35 @@ affichée), puis RÉDUITE et le volume complet est libéré. Version réduite, s
   - CT : un voxel sur k, quantifié en uint8 de -1000 à +1000 HU (pas ≈ 7,8 HU) : affichage et recalage.
 k est le plus petit facteur tel que la séance tienne dans SESSION_BYTES = SERIES_BUDGET / SERIES_MAX : la somme des octets
 de toutes les séances ne dépasse jamais SERIES_BUDGET (examen réel 420 × 384 × 384 : k = 2, ≈ 15 Mo par séance).
-Ces valeurs ne servent qu'à l'affichage (vue d'évolution, vignettes du PDF) : toute mesure se fait sur le volume natif de
-la séance affichée (viewer.State.vol), relue depuis son dossier par « Afficher ».
+Ces valeurs ne servent qu'à l'affichage (vignettes par lésion, PDF) : toute mesure se fait sur le volume natif de la séance
+affichée (viewer.State.vol).
+
+Volumes complets : si la RAM le permet, le volume complet de chaque séance (TEP, CT, en-têtes utiles) reste aussi en mémoire
+(`full`), pour afficher la séance ou la comparer (A/B) sans relire son dossier. Budget = FULL_SHARE × (RAM disponible + ce
+que le pool garde déjà), RAM lue sans dépendance (Windows : GlobalMemoryStatusEx ; Linux, Android : /proc/meminfo) ; au-delà,
+les volumes complets les plus anciennement lus sont lâchés d'abord (FIFO), jamais celui de la référence. RAM inconnue : seul
+celui de la référence est gardé.
 
 Alignement : chaque séance est recalée sur la référence (par défaut la plus ancienne) par `compare.estimate_shift`
 (translation entière, squelette au CT) puis `refine_rigid` s'il gagne au moins 0,03, sur les CT réduits ; grilles
 différentes : CT de la séance rééchantillonné à l'espacement de la référence (jamais le TEP). Le résultat est une
-transformation affine (A, b) du voxel p de la référence (pleine résolution) vers le voxel q = A (p + m) + b de la séance
-(pleine résolution, m = réglage fin manuel) : elle ne s'applique qu'à l'affichage, en rééchantillonnant la seule coupe
-montrée. Rien n'est écrit sur disque : nombres et versions réduites restent en mémoire."""
+transformation affine (A, b) du voxel p de la référence (pleine résolution) vers le voxel q = A p + b de la séance
+(pleine résolution), qui place chaque lésion de la séance affichée dans les autres (vignettes du PDF). Rien n'est écrit
+sur disque : nombres et volumes restent en mémoire."""
+import sys
 import threading
 
 import numpy as np
-from scipy import ndimage
 
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid
-from patient import read_patient_info
+from patient import read_patient_info, read_sul
 from petscan import _headers, _headers_cache, ct_series, default_ct_uid, load_ct, load_suv
 from store import date_key
 
 SERIES_MAX = 16                     # séances au plus dans la liste
 SERIES_BUDGET = 256 * 2 ** 20       # octets de toutes les versions réduites (TEP + CT)
 SESSION_BYTES = SERIES_BUDGET // SERIES_MAX
+FULL_SHARE = 0.4                    # part de la RAM (disponible + déjà gardée) accordée aux volumes complets
 SUV_STEP = 0.1                      # pas de quantification du TEP réduit (SUV)
 CT_LO, CT_HI = -1000.0, 1000.0      # plage du CT réduit (HU)
 CT_STEP = (CT_HI - CT_LO) / 255
@@ -44,6 +51,31 @@ def load_error(e):
     if isinstance(e, SystemExit):
         return str(e)
     return "Lecture du dossier impossible : des fichiers DICOM sont illisibles ou incomplets. Vérifiez le dossier (copie terminée ?), puis réessayez."
+
+
+def avail_ram():
+    """Octets de mémoire physique disponibles, sans dépendance (Windows, Linux, Android) ; None si inconnu (macOS…)."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class M(ctypes.Structure):
+                _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                    (n, ctypes.c_ulonglong) for n in ("total", "avail", "tpage", "apage", "tvirt", "avirt", "aext")]
+            m = M()
+            m.len = ctypes.sizeof(M)
+            return int(m.avail) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else None
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _full_bytes(f):
+    return sum(f[k].nbytes for k in ("suv", "ct") if f.get(k) is not None) if f else 0
 
 
 def factor(shape, has_ct, cap=None):
@@ -131,7 +163,7 @@ class Series:
         self.items, self.ref_id = [], None  # ref_id : référence choisie, None = la plus ancienne (par défaut)
         self.task = None                    # {"step", "progress"} du calcul en cours
         self.rev = 0                        # change à chaque résultat nouveau : URL des images d'évolution
-        self._lock, self._thread, self._n = threading.RLock(), None, 0
+        self._lock, self._thread, self._n, self._loads = threading.RLock(), None, 0, 0  # _loads : ordre de lecture (FIFO)
 
     # --- liste ---
     def sorted(self):
@@ -151,14 +183,32 @@ class Series:
     def nbytes(self):
         return sum(a.nbytes for s in self.items for a in (s.get("suv"), s.get("ct")) if a is not None)
 
+    def full_bytes(self):
+        return sum(_full_bytes(s.get("full")) for s in self.items)
+
+    def full_budget(self):
+        """Octets permis aux volumes complets : FULL_SHARE × (RAM disponible + volumes complets déjà gardés) ; 0 si inconnue."""
+        a = avail_ram()
+        return 0 if a is None else int(FULL_SHARE * (a + self.full_bytes()))
+
+    def _evict(self):
+        """FIFO : volumes complets lâchés du plus anciennement lu au plus récent tant que le budget est dépassé, sauf la référence."""
+        with self._lock:
+            budget, ref = self.full_budget(), self.ref()
+            for s in sorted((s for s in self.items if s.get("full")), key=lambda s: s["loaded"]):
+                if self.full_bytes() <= budget:
+                    break
+                if s is not ref:
+                    s["full"] = None
+
     @property
     def busy(self):
         return self._thread is not None
 
     def add(self, folder, pre=None):
         """Ajoute un dossier (lu en arrière-plan) ou, avec pre = (suv, spacing, ctv, patient), un volume déjà en mémoire
-        (séance affichée : pas de relecture). Retourne l'id ; ValueError (phrase pour la page) si la liste est pleine ou si
-        le dossier y est déjà."""
+        (tests, démo : pas de lecture). Retourne l'id ; ValueError (phrase pour la page) si la liste est pleine ou si le
+        dossier y est déjà."""
         with self._lock:
             if len(self.items) >= SERIES_MAX:
                 raise ValueError(f"{SERIES_MAX} séances au plus : retirez-en une avant d'en ajouter une autre.")
@@ -167,8 +217,8 @@ class Series:
             self._n += 1
             pat = pre[3] if pre else {}
             s = {"id": str(self._n), "order": self._n, "folder": folder or None, "date": pat.get("Date de l'examen"),
-                 "pid": _pid(pat), "status": "pending", "progress": None, "message": "", "align": None, "manual": [0, 0, 0],
-                 "removed": False, "pre": pre}
+                 "pid": _pid(pat), "status": "pending", "progress": None, "message": "", "align": None,
+                 "removed": False, "pre": pre, "full": None, "loaded": 0}
             self.items.append(s)
             self.rev += 1
         self._kick()
@@ -205,15 +255,6 @@ class Series:
             self.rev += 1
         self._kick()
         return True
-
-    def set_offset(self, sid, m):
-        with self._lock:
-            s = self.get(sid)
-            if s is None:
-                return False
-            s["manual"] = [int(v) for v in m]
-            self.rev += 1
-            return True
 
     def retry(self, sid):
         """Relance la lecture (erreur, annulée) ou l'alignement (annulé, en erreur) d'une séance."""
@@ -302,6 +343,7 @@ class Series:
         pre, s["pre"] = s.get("pre"), None
         if pre:
             suv, sp, ctv = pre[:3]
+            full = {"suv": suv, "spacing": sp, "ct": ctv, "patient": pre[3], "sul": None, "origin": None, "cts": None, "uid": None}
             prog(0, 1, "Réduction")(0.5)
         else:
             folder = s["folder"]
@@ -312,18 +354,22 @@ class Series:
                 self.rev += 1
             suv, sp, origin = load_suv(folder, prog(0.25, 0.7, "Lecture du TEP"))
             cts = ct_series(folder)
-            ctv = load_ct(folder, suv.shape, sp, origin, default_ct_uid(cts, origin) if cts else None, cts,
-                          prog(0.7, 0.95, "Lecture du CT"))
+            uid = default_ct_uid(cts, origin) if cts else None
+            ctv = load_ct(folder, suv.shape, sp, origin, uid, cts, prog(0.7, 0.95, "Lecture du CT"))
+            # tout ce que viewer.State._load lirait : la séance s'affiche ou se compare ensuite sans relire le dossier
+            full = {"suv": suv, "spacing": sp, "ct": ctv, "patient": pat, "sul": read_sul(folder), "origin": origin, "cts": cts, "uid": uid}
         self._check(s)
         k = factor(suv.shape, ctv is not None)
         q, c = reduce(suv, ctv, k)
         with self._lock:
             if s["removed"]:
                 return
+            self._loads += 1
             s.update(status="ready", progress=None, message="", spacing=tuple(float(v) for v in sp), shape=tuple(suv.shape), k=k,
-                     suv=q, ct=c, suv_max=float(suv.max()), align=None)
+                     suv=q, ct=c, suv_max=float(suv.max()), align=None, full=full, loaded=self._loads)
             self.rev += 1
-        del suv, ctv, pre  # volume complet libéré : seule la version réduite reste
+        del suv, ctv, pre, full  # ne reste que la version réduite et, si le budget le permet, `s["full"]`
+        self._evict()
         _headers_cache.clear()  # en-têtes TEP complets du dossier lu : inutiles une fois la séance réduite
         if self.on_ready:
             self.on_ready(s)
@@ -346,16 +392,14 @@ class Series:
 
     # --- affichage ---
     def transform(self, s):
-        """(A, b) : voxel p de la référence -> voxel A p + b de s (pleine résolution), réglage fin manuel compris. Séance pas
-        encore alignée ou non alignable : grilles superposées (même origine)."""
+        """(A, b) : voxel p de la référence -> voxel A p + b de s (pleine résolution). Séance pas encore alignée ou non
+        alignable : grilles superposées (même origine)."""
         r = self.ref()
         if s is r:
-            A, b = np.eye(3), np.zeros(3)
-        elif s.get("T") and s["T"][0] == r["id"]:  # transformation calculée pour CETTE référence
-            A, b = s["T"][1], s["T"][2]
-        else:
-            A, b = np.diag(np.asarray(r["spacing"], float) / np.asarray(s["spacing"], float)), np.zeros(3)
-        return A, b + A @ np.asarray(s["manual"], float)
+            return np.eye(3), np.zeros(3)
+        if s.get("T") and s["T"][0] == r["id"]:  # transformation calculée pour CETTE référence
+            return s["T"][1], s["T"][2]
+        return np.diag(np.asarray(r["spacing"], float) / np.asarray(s["spacing"], float)), np.zeros(3)
 
     def displayed(self, folder):
         """Séance de la liste ouverte dans la visionneuse (même dossier), sinon None."""
@@ -371,30 +415,6 @@ class Series:
             A, b = self.transform(d)
             p = np.linalg.solve(A, p - b)
         return [int(min(max(round(v), 0), n - 1)) for v, n in zip(p, r["shape"])], exact
-
-    def plane(self, s, view, p):
-        """Coupe (axiale, coronale ou sagittale, tête en haut) de la séance s sur la grille de la référence, passant par le
-        voxel p de la référence. Retourne (TEP en SUV, CT en HU ou None, (espacement ligne, colonne) mm, (fraction ligne,
-        colonne) du point p dans la coupe). Seule cette coupe est rééchantillonnée (linéaire) ; hors de s : SUV 0, -1000 HU."""
-        r = self.ref()
-        nz, ny, nx = r["shape"]
-        sp = r["spacing"]
-        R = lambda n: np.arange(n, dtype=np.float32)
-        if view == "axial":
-            g = np.meshgrid(R(ny), R(nx), indexing="ij")
-            pts, rs, fr = (np.full_like(g[0], p[0]), g[0], g[1]), (sp[1], sp[2]), ((p[1] + .5) / ny, (p[2] + .5) / nx)
-        elif view == "coronal":
-            g = np.meshgrid(R(nz)[::-1], R(nx), indexing="ij")
-            pts, rs, fr = (g[0], np.full_like(g[0], p[1]), g[1]), (sp[0], sp[2]), ((nz - p[0] - .5) / nz, (p[2] + .5) / nx)
-        else:
-            g = np.meshgrid(R(nz)[::-1], R(ny), indexing="ij")
-            pts, rs, fr = (g[0], g[1], np.full_like(g[0], p[2])), (sp[0], sp[1]), ((nz - p[0] - .5) / nz, (p[1] + .5) / ny)
-        A, b = self.transform(s)
-        q = np.tensordot(A.astype(np.float32), np.stack(pts), 1) + b.astype(np.float32)[:, None, None]
-        k = s["k"]
-        suv = ndimage.map_coordinates(s["suv"], (q - (k - 1) / 2) / k, output=np.float32, order=1, cval=0) * SUV_STEP
-        ct = None if s["ct"] is None else ndimage.map_coordinates(s["ct"], q / k, output=np.float32, order=1, cval=0) * CT_STEP + CT_LO
-        return suv, ct, rs, fr
 
     def max_at(self, s, q, radius_mm=12):
         """(SUVmax d'affichage à ≤ radius_mm du voxel q de s, voxel réduit le plus proche de q) ; (None, None) hors du volume."""
@@ -423,10 +443,13 @@ class Series:
                 out.append({"id": s["id"], "date": s["date"], "status": s["status"], "progress": s["progress"],
                             "message": s["message"], "ref": s is ref, "ref_default": s is oldest, "displayed": s is disp,
                             "can_show": bool(s["folder"]), "has_ct": s.get("ct") is not None if s["status"] == "ready" else None,
-                            "manual": s["manual"], "align": a and {k: v for k, v in a.items() if k not in ("warnings", "ref")},
+                            "full": bool(s.get("full")), "align": a and {k: v for k, v in a.items() if k not in ("warnings", "ref")},
                             "warnings": warn, **({"name": _name(s["folder"])} if names else {})})
+            # mémoire : bytes / budget = versions réduites seules ; mem_* = réduites + volumes complets (indicateur de la page)
+            fb, fbud = self.full_bytes(), self.full_budget()
             return {"sessions": out, "ref": ref["id"] if ref else None, "ref_auto": self.ref_id is None, "running": self.busy,
-                    "task": self.task, "bytes": self.nbytes(), "budget": SERIES_BUDGET, "max": SERIES_MAX, "rev": self.rev}
+                    "task": self.task, "bytes": self.nbytes(), "budget": SERIES_BUDGET, "max": SERIES_MAX, "rev": self.rev,
+                    "full_bytes": fb, "full_budget": fbud, "mem_used": self.nbytes() + fb, "mem_budget": SERIES_BUDGET + fbud}
 
 
 def _pid(pat):

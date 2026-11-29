@@ -1,4 +1,21 @@
 """Visionneuse web TEP : python viewer.py [dossier_dicom]  (ou --demo)."""
+import sys
+
+
+def _ask_folder():
+    """Sous-processus de `browse` : boîte native de choix de dossier ; le chemin choisi part sur la sortie standard."""
+    import tkinter as tk
+    from tkinter import filedialog
+    r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
+    print(filedialog.askdirectory(title="Dossier DICOM"))
+
+
+# Avant les imports lourds (numpy, scipy, matplotlib, pydicom : ≈ 2 s, bien plus pour l'appli packagée sous Windows) : sans
+# cela, chaque ouverture du sélecteur attendait le chargement complet de la visionneuse dans le sous-processus.
+if __name__ == "__main__" and "--browse" in sys.argv:
+    _ask_folder()
+    sys.exit()
+
 import argparse
 import multiprocessing
 import importlib.util
@@ -7,7 +24,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import threading
 import webbrowser
 from collections import OrderedDict
@@ -35,7 +51,7 @@ from patient import read_patient_info, read_sul
 from petscan import (_scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
                      _seg_dist, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
 import relevance
-from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error  # liste de N séances, vue « Évolution » (Cancelled, load_error : partagés)
+from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error  # pool de N séances (Cancelled, load_error : partagés)
 from store import recent, remember  # dossiers récents : désactivés par défaut, dans le dossier de données unique
 
 AXIS = {"axial": 0, "coronal": 1, "sagittal": 2}
@@ -447,18 +463,7 @@ def _cross(rgb, cy, cx, g, n):
     return rgb
 
 
-def render_series(series, s, view, p, vmax, cmap, mode, alpha, zoom=1.0):
-    """PNG de la séance s de la liste (`series.Series`) sur la grille de la référence : coupe passant par le voxel p de la
-    référence, recadrée (zoom) autour de ce point, croix de repère dessus. Même rendu que les coupes (`render_rgb`)."""
-    suv, ct, sp, (fr, fc) = series.plane(s, view, p)
-    w = 1 / zoom
-    box = (min(max(fc - w / 2, 0), 1 - w), min(max(fr - w / 2, 0), 1 - w), w)
-    rgb = render_rgb(suv[None], "axial", 0, vmax, cmap, (1.0, *sp), None if ct is None else ct[None], mode, alpha, box)
-    h, wd = rgb.shape[:2]
-    return _png(_cross(rgb, int((fr - box[1]) / w * h), int((fc - box[0]) / w * wd), max(4, h // 40), max(8, h // 14)))
-
-
-_SEANCE = re.compile(r"^(a|b|d:\d{4}-\d{2}-\d{2}|s:\d{1,6})$")  # s:<id> : séance de la liste (vue Évolution)
+_SEANCE = re.compile(r"^(a|b|d:\d{4}-\d{2}-\d{2}|s:\d{1,6})$")  # s:<id> : séance du pool (series.py)
 LESION_MODES = ("aucune", "cochees", "favoris", "toutes")
 
 
@@ -477,13 +482,6 @@ def pdf_options(req):
             isinstance(p, list) and len(p) == 3 and all(type(c) is int and 0 <= c < 100_000 for c in p) for p in ids):
         raise ValueError("ids")
     return list(dict.fromkeys(se)), le["mode"], ids
-
-
-def _ask_folder():
-    import tkinter as tk
-    from tkinter import filedialog
-    r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
-    print(filedialog.askdirectory(title="Dossier DICOM"))
 
 
 def browse():
@@ -518,12 +516,14 @@ class State:
         # fichiers, lésion suivante) ; jamais pendant l'écriture du résultat, donc l'état reste celui d'avant l'annulation ---
         self.cancel = {w: threading.Event() for w in ("load", "compare", "follow", "series")}
         self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
-        self.series = Series(self.cancel["series"], self._series_ready)  # liste de N séances (vue Évolution), indépendante de A
+        self.series = Series(self.cancel["series"], self._series_ready)  # pool de N séances : A et B y sont choisies
+        self.gen = 0  # change à chaque volume affiché : clé du cache d'images (un id() d'array peut resservir après libération)
 
     def _series_ready(self, s):
-        """Première séance de la liste prête alors que rien n'est affiché : elle devient la séance affichée (relue en entier)."""
+        """Première séance du pool prête alors que rien n'est affiché : elle devient la séance affichée (volume complet du
+        pool s'il est gardé, sinon relu)."""
         if self.vol is None and s["folder"] and self.status != "loading":
-            self.open(s["folder"])
+            self.open(s["folder"], s.get("full"))
 
     def check(self, what):
         """Lève Cancelled si l'annulation de `what` a été demandée."""
@@ -540,6 +540,7 @@ class State:
         self.cmp_status, self.cmp_message = "idle", ""
         self._ctcache, self._orgcache, self._nodecache = {}, {}, {}
         self.vol = (suv, spacing, ctv, patient or {}, folder)
+        self.gen += 1  # après vol, et la requête lit gen avant vol : jamais l'ancienne image rangée sous la nouvelle clé
         self.status, self.message = "ready", ""
         threading.Thread(target=self._mips, args=(self.vol,), daemon=True).start()
 
@@ -673,8 +674,9 @@ class State:
                 except Exception:
                     pass
 
-    def open_compare(self, folder):
+    def open_compare(self, folder, pre=None):
         """Charge une 2e séance du même patient et la recale sur la grille de la séance courante (en arrière-plan).
+        pre : volume complet gardé par le pool (`series`, clés suv, spacing, ct, patient) : pas de relecture du dossier.
         False s'il n'y a pas de volume ou si un chargement de séance B est déjà en cours."""
         with self._lock:
             if self.vol is None or self.cmp_status == "loading":
@@ -682,19 +684,22 @@ class State:
             self.cmp_status, self.cmp_message = "loading", "Chargement de la séance B…"
             self.cmp_progress = None
             self.cancel["compare"].clear()
-        threading.Thread(target=self._load_compare, args=(folder, self.vol), daemon=True).start()
+        threading.Thread(target=self._load_compare, args=(folder, self.vol, pre), daemon=True).start()
         return True
 
-    def _load_compare(self, folder, vol):
+    def _load_compare(self, folder, vol, pre=None):
         try:
             def prog(f):
                 self.check("compare")
                 self.cmp_progress = f
-            suv, spacing, origin = load_suv(folder, _scaled(prog, 0, 0.35))
-            series = ct_series(folder, _scaled(prog, 0.35, 0.45))
-            ctb = load_ct(folder, suv.shape, spacing, origin, default_ct_uid(series, origin) if series else None, series,
-                          _scaled(prog, 0.45, 0.8))
-            patient = read_patient_info(folder)
+            if pre:
+                suv, spacing, ctb, patient = pre["suv"], pre["spacing"], pre["ct"], pre["patient"]
+            else:
+                suv, spacing, origin = load_suv(folder, _scaled(prog, 0, 0.35))
+                series = ct_series(folder, _scaled(prog, 0.35, 0.45))
+                ctb = load_ct(folder, suv.shape, spacing, origin, default_ct_uid(series, origin) if series else None, series,
+                              _scaled(prog, 0.45, 0.8))
+                patient = read_patient_info(folder)
             warning, native_suv = None, suv
             if not same_grid(vol[1], spacing):  # B ramenée à l'espacement de A (même origine) pour l'affichage et le recalage
                 mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
@@ -727,28 +732,33 @@ class State:
                 self.cmp_status, self.cmp_message = "ready", ""
         self.cmp_progress = None
 
-    def open(self, folder):
-        """Lance le chargement ; False si un chargement est déjà en cours."""
+    def open(self, folder, pre=None):
+        """Lance le chargement ; False si un chargement est déjà en cours. pre : volume complet gardé par le pool
+        (`series`, mêmes données que la lecture du dossier) : affiché sans relecture."""
         with self._lock:
             if self.status == "loading":
                 return False
             self.status, self.message = "loading", f"Chargement de {folder}…"
             self.progress = None  # sinon la barre repartirait de la valeur finale du chargement précédent (100 %)
             self.cancel["load"].clear()
-        threading.Thread(target=self._load, args=(folder,), daemon=True).start()
+        threading.Thread(target=self._load, args=(folder, pre), daemon=True).start()
         return True
 
     def _set_progress(self, f):
         self.check("load")  # appelé entre deux lots de fichiers lus : point d'annulation
         self.progress = f
 
-    def _load(self, folder):
+    def _load(self, folder, pre=None):
         try:
-            suv, spacing, origin = load_suv(folder, _scaled(self._set_progress, 0, 0.45))
-            series = ct_series(folder, _scaled(self._set_progress, 0.45, 0.6))
-            uid = default_ct_uid(series, origin) if series else None
-            ctv = load_ct(folder, suv.shape, spacing, origin, uid, series, _scaled(self._set_progress, 0.6, 1))
-            patient, sul = read_patient_info(folder), read_sul(folder)
+            if pre:
+                suv, spacing, origin, series, uid, ctv = (pre[k] for k in ("suv", "spacing", "origin", "cts", "uid", "ct"))
+                patient, sul = pre["patient"], pre["sul"]
+            else:
+                suv, spacing, origin = load_suv(folder, _scaled(self._set_progress, 0, 0.45))
+                series = ct_series(folder, _scaled(self._set_progress, 0.45, 0.6))
+                uid = default_ct_uid(series, origin) if series else None
+                ctv = load_ct(folder, suv.shape, spacing, origin, uid, series, _scaled(self._set_progress, 0.6, 1))
+                patient, sul = read_patient_info(folder), read_sul(folder)
             self.check("load")  # dernière chance avant de remplacer la séance affichée
         except Cancelled:
             self.status = "cancelled"
@@ -758,7 +768,7 @@ class State:
         except Exception as e:
             self.status, self.message = "error", load_error(e)
         else:
-            self.set(suv, spacing, ctv, patient, folder, sul, (float(origin[0][0]), origin[1], origin[2]))
+            self.set(suv, spacing, ctv, patient, folder, sul, origin and (float(origin[0][0]), origin[1], origin[2]))  # pool sans dossier : None
             if series:
                 self.cts = {"series": series, "origin": origin, "choices": ct_choices(series, origin), "uid": uid}
                 self._ctcache[uid] = ctv
@@ -831,6 +841,7 @@ def make_handler(state):
             if not self._allowed(u.path in ("/open", "/browse", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow",
                                             "/cancel")):
                 return self.send_error(403)
+            gen = state.gen  # avant vol (voir State.set)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps
             if u.path == "/secu":  # état du verrou et du chiffrement (jamais de donnée)
                 return self._json(store.status(self._token()))
@@ -903,11 +914,9 @@ def make_handler(state):
                 if u.path == "/fstatus":  # étape et avancement du suivi en cours (progress None : durée inconnue)
                     t = state.ftask
                     return self._json({"running": t is not None, **(t or {"step": "", "progress": None})})
-                # --- liste de N séances (series.py) : état, image d'évolution ; ajout, retrait… en POST /srs/* ---
+                # --- pool de N séances (series.py) : état (dont mémoire) ; ajout, retrait, A, B… en POST /srs/* ---
                 if u.path == "/srs/status":
                     return self._json(state.series.status(q.get("names") == "1", vol[4] if vol else None))
-                if u.path == "/srs/img":
-                    return self._srs_img(q, vol)
                 if u.path == "/open":
                     folder = q["folder"]
                     if not Path(folder).is_dir():
@@ -1021,7 +1030,7 @@ def make_handler(state):
                     labels = org[0] if q.get("organs") == "1" and org else None
                     i = (_angle(int(q["i"])) if cmpmode == "a" else 0) if q["view"] == "mip" else int(q["i"])
                     oa, ob = self._off(q, "oa"), self._off(q, "ob")  # décalages manuels de A et de B
-                    key = (q["view"], i, float(q["vmax"]), cmap, mode, float(q.get("alpha", 0.6)), box, id(suv), id(ctv),
+                    key = (q["view"], i, float(q["vmax"]), cmap, mode, float(q.get("alpha", 0.6)), box, gen, id(suv), id(ctv),
                            id(labels), cmpmode, split if cmpmode == "swipe" else 0, id(b[0]) if b else 0, oa, ob)
                     return self._send(cached(key, lambda: render_study(
                         (suv, ctv), b, cmpmode, split, q["view"], int(q["i"]), float(q["vmax"]), cmap, sp, mode,
@@ -1063,26 +1072,11 @@ def make_handler(state):
             except Exception:  # pas de trace (ni chemin) dans la console ni dans la page : une phrase lisible
                 return self._json({"error": "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."}, 500)
 
-        # --- liste de N séances (series.py) ---
-        def _srs_img(self, q, vol):
-            """Image de la vue Évolution : séance `id` de la liste, coupe `view` passant par p (voxel « z,y,x » de la séance
-            affichée, ramené sur la référence ; absent : centre de la référence). Fenêtre et palette communes à toutes."""
-            se = state.series
-            s, ref = se.get(q.get("id", "")), se.ref()
-            cmap, mode, view = q.get("cmap", "jet"), q.get("mode", "pet"), q.get("view", "axial")
-            zoom, vmax, alpha = float(q.get("zoom", 1)), float(q["vmax"]), float(q.get("alpha", 0.6))
-            if (cmap not in CMAPS or mode not in ("pet", "fusion", "ct") or view not in ("axial", "coronal", "sagittal")
-                    or not 1 <= zoom <= 8 or not 0 < vmax <= 100 or not 0 <= alpha <= 1):
-                return self._json({"error": BAD_REQUEST}, 400)
-            if s is None or s["status"] != "ready" or ref is None or ref["status"] != "ready":
-                return self._json({"error": "Séance pas encore prête : attendez la fin de son chargement (icône dossier), puis réessayez."}, 404)
-            p = se.to_ref(self._off(q, "p", 100_000), vol[4] if vol else None)[0] if q.get("p") else [n // 2 for n in ref["shape"]]
-            key = ("srs", s["id"], se.rev, view, tuple(p), vmax, cmap, mode, alpha, zoom)
-            return self._send(cached(key, lambda: render_series(se, s, view, p, vmax, cmap, mode, alpha, zoom)), "image/png")
-
+        # --- pool de N séances (series.py) ---
         def _srs_post(self, path):
-            """POST /srs/add {folder} ou {current: true}, /srs/remove {id}, /srs/reset, /srs/ref {id ou null : la plus ancienne},
-            /srs/offset {id, d: [dz, dy, dx]}, /srs/retry {id}, /srs/show {id} (la séance devient la séance affichée)."""
+            """POST /srs/add {folder}, /srs/remove {id}, /srs/reset, /srs/ref {id ou null : la plus ancienne}, /srs/retry {id},
+            /srs/show {id} (la séance devient A, la séance affichée), /srs/compare {id} (la séance devient B, recalée sur A).
+            A et B viennent du volume complet gardé par le pool s'il l'est encore, sinon de leur dossier."""
             se, gone = state.series, "Séance introuvable dans la liste : rouvrez la liste des séances (icône dossier), puis réessayez."
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -1091,33 +1085,27 @@ def make_handler(state):
                     raise ValueError("corps")
                 sid = None if req.get("id") is None else str(req["id"])
                 if path == "/srs/add":
-                    vol = state.vol
-                    if req.get("current") is True:  # séance affichée : réduite depuis la mémoire, sans relecture
-                        if vol is None:
-                            return self._json({"error": NO_VOLUME}, 400)
-                        folder, pre = vol[4] or None, vol[:4]
-                    else:
-                        folder, pre = str(req["folder"]).strip(), None
-                        if not folder or not Path(folder).is_dir():
-                            return self._json({"error": NOT_FOLDER}, 400)
+                    folder = str(req["folder"]).strip()
+                    if not folder or not Path(folder).is_dir():
+                        return self._json({"error": NOT_FOLDER}, 400)
                     try:
-                        return self._json({"id": se.add(folder, pre)})
+                        return self._json({"id": se.add(folder)})
                     except ValueError as e:  # liste pleine, dossier déjà présent : phrase pour la page
                         return self._json({"error": str(e)}, 409)
                 if path == "/srs/reset":
                     se.reset()
                     return self._json({"ok": True})
-                if path == "/srs/show":
+                if path in ("/srs/show", "/srs/compare"):
                     s = se.get(sid)
-                    if s is None or not s["folder"]:
-                        return self._json({"error": gone if s is None else "Séance sans dossier connu : ouvrez son dossier avec « Ajouter un dossier DICOM… »."}, 404)
-                    return self._json({"started": state.open(s["folder"])})
-                if path == "/srs/offset":
-                    d = req["d"]
-                    if not (isinstance(d, list) and len(d) == 3 and all(type(v) is int and abs(v) <= 100 for v in d)):
-                        raise ValueError("décalage")
-                    ok = se.set_offset(sid, d)
-                elif path in ("/srs/ref", "/srs/remove", "/srs/retry"):
+                    full = s and s.get("full")  # lu une fois : le pool peut le lâcher entre-temps
+                    if s is None or s["status"] != "ready" or not (s["folder"] or full) or (path == "/srs/show" and not s["folder"]):
+                        return self._json({"error": gone if s is None else "Séance pas encore prête ou sans dossier connu : attendez la fin de sa lecture ou ajoutez son dossier."}, 404)
+                    if path == "/srs/show":
+                        return self._json({"started": state.open(s["folder"], full)})
+                    if state.vol is None:
+                        return self._json({"error": NO_VOLUME}, 400)
+                    return self._json({"started": state.open_compare(s["folder"], full)})
+                if path in ("/srs/ref", "/srs/remove", "/srs/retry"):
                     ok = {"/srs/ref": se.set_ref, "/srs/remove": se.remove, "/srs/retry": se.retry}[path](sid)
                 else:
                     return self._json({"error": HTTP_ERRORS[404]}, 404)
@@ -1640,9 +1628,7 @@ def make_handler(state):
 
 
 def main():
-    if "--browse" in sys.argv:
-        return _ask_folder()
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap =argparse.ArgumentParser(description=__doc__)
     ap.add_argument("folder", nargs="?", help="dossier de la série PET DICOM (sinon, à choisir dans la page)")
     ap.add_argument("--demo", action="store_true", help="volume synthétique")
     ap.add_argument("--port", type=int, default=8000)

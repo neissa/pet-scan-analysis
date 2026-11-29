@@ -1,7 +1,10 @@
-"""Liste de N séances (series.py), vue « Évolution » et garde-fous de la page. Fantômes synthétiques seulement."""
+"""Pool de N séances (series.py), choix de A et B, mémoire et garde-fous de la page. Fantômes synthétiques seulement."""
 import http.client
 import json
+import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -115,7 +118,7 @@ def test_patient_warning_grid_difference_and_coverage():
     assert max(abs(a * 2.5 - (m + d)) for a, m, d in zip(q, c, (10.0, -10.0, 5.0))) <= 5, q   # ±5 mm (précision du recalage entier ≈ 2 voxels)
 
 
-def test_evolution_images_coherent_at_current_point_and_routes(tmp_path):
+def test_aligned_point_and_routes(tmp_path):
     state = State()
     se = state.series
     sp = (2.0, 2.0, 2.0)
@@ -124,36 +127,25 @@ def test_evolution_images_coherent_at_current_point_and_routes(tmp_path):
         suv, ct = _sess(dd, v)
         se.add(None, (suv, sp, ct, _pat(date)))
     _idle(se)
-    for s, v in zip(se.ready(), (9.0, 4.0)):                            # même point anatomique : la lésion au point courant
-        for view in ("axial", "coronal", "sagittal"):
-            img, ct, _, (fr, fc) = se.plane(s, view, list(LES))
-            r, c = int(fr * img.shape[0]), int(fc * img.shape[1])
-            assert img[r - 1:r + 2, c - 1:c + 2].max() == pytest.approx(v, abs=0.06), (s["date"], view)
-            assert ct is not None and ct.shape == img.shape
+    for s, v in zip(se.ready(), (9.0, 4.0)):                            # même point anatomique : la lésion de chaque séance
+        assert se.max_at(s, _q(se, s, LES), 4)[0] == pytest.approx(v, abs=0.06), s["date"]
     srv = _server(state)
     try:
         sid = se.ready()[1]["id"]
-        ok = f"/srs/img?id={sid}&view=coronal&vmax=10&cmap=hot&mode=fusion&zoom=2&p=40,45,30"
-        st, body = _get(srv, ok)
-        assert st == 200 and body.startswith(PNG)
-        assert _get(srv, ok.replace("view=coronal", "view=mip"))[0] == 400
-        assert _get(srv, ok.replace("zoom=2", "zoom=99"))[0] == 400
-        assert _get(srv, ok.replace("p=40,45,30", "p=1,2"))[0] == 400
-        st, body = _get(srv, ok.replace(f"id={sid}", "id=999"))
-        assert st == 404 and "error" in json.loads(body)
         st = json.loads(_get(srv, "/srs/status")[1])
         assert len(st["sessions"]) == 2 and st["bytes"] <= st["budget"] and "name" not in st["sessions"][0]
+        assert st["mem_used"] == st["bytes"] + st["full_bytes"] and st["mem_budget"] == st["budget"] + st["full_budget"]
+        # vue Évolution globale et ajout de la séance affichée retirés : le pool est la seule entrée
+        assert _get(srv, f"/srs/img?id={sid}&view=axial&vmax=10")[0] != 200
+        assert _post(srv, "/srs/add", {"current": True})["error"] and _post(srv, "/srs/offset", {"id": sid, "d": [0, 0, 1]})["error"]
         # routes qui changent l'état : POST, garde inter-sites, erreurs JSON en une phrase
         assert _post(srv, "/srs/add", {"folder": str(tmp_path)}, site="cross-site") == 403
         assert "Dossier introuvable" in _post(srv, "/srs/add", {"folder": str(tmp_path / "absent")})["error"]
         assert _post(srv, "/srs/add", {"nimporte": 1})["error"] and _post(srv, "/srs/add", [1])["error"]
-        assert "Aucune séance ouverte" in _post(srv, "/srs/add", {"current": True})["error"]
         assert "introuvable" in _post(srv, "/srs/remove", {"id": "999"})["error"]
-        assert _post(srv, "/srs/offset", {"id": sid, "d": [1, 2]})["error"] and _post(srv, "/srs/offset", {"id": sid, "d": [1, 2, 300]})["error"]
-        rev = se.rev
-        assert _post(srv, "/srs/offset", {"id": sid, "d": [0, 0, 1]}) == {"ok": True} and se.rev > rev
-        assert se.transform(se.get(sid))[1][2] - se.get(sid)["T"][2][2] == pytest.approx(1.0, abs=0.05)   # q = A (p + m) + b
         assert "sans dossier" in _post(srv, "/srs/show", {"id": sid})["error"]
+        assert "introuvable" in _post(srv, "/srs/compare", {"id": "999"})["error"]
+        assert "Aucune séance ouverte" in _post(srv, "/srs/compare", {"id": sid})["error"]   # B demande une séance A affichée
         assert _post(srv, "/srs/nimporte", {})["error"]
         assert _post(srv, "/srs/remove", {"id": sid}) == {"ok": True} and len(se.items) == 1
         assert _post(srv, "/srs/reset", {}) == {"ok": True} and se.items == []
@@ -191,13 +183,112 @@ def test_add_folder_reads_headers_then_cancel_and_retry(tmp_path, monkeypatch):
         monkeypatch.setattr(series, "ct_series", lambda folder: None)
         monkeypatch.setattr(series, "load_ct", lambda *a, **k: ct)
         opened = []
-        monkeypatch.setattr(state, "open", lambda folder: opened.append(folder) or True)
+        monkeypatch.setattr(state, "open", lambda folder, pre=None: opened.append(folder) or True)
         assert _post(srv, "/srs/retry", {"id": "1"}) == {"ok": True}
         st = _idle(state.series)
         assert st["sessions"][0]["status"] == "ready" and st["sessions"][0]["align"]["status"] == "ref"
         assert opened == [str(tmp_path)]                                  # rien d'affiché : la 1re séance prête devient A
     finally:
         srv.shutdown()
+
+
+def _fake_folders(monkeypatch, vols):
+    """Lecture de dossier simulée (series.py) : vols = {dossier: (suv, ct, date)} ; aucun DICOM."""
+    monkeypatch.setattr(series, "_headers", lambda folder, progress=None: None)
+    monkeypatch.setattr(series, "read_patient_info", lambda folder: _pat(vols[folder][2]))
+    monkeypatch.setattr(series, "read_sul", lambda folder: None)
+    monkeypatch.setattr(series, "load_suv", lambda folder, progress=None: (vols[folder][0], (2.0, 2.0, 2.0), (np.zeros(80), 0.0, 0.0)))
+    monkeypatch.setattr(series, "ct_series", lambda folder: None)
+    monkeypatch.setattr(series, "load_ct", lambda folder, *a, **k: vols[folder][1])
+
+
+def test_full_volumes_fifo_keep_reference_and_ram_budget(monkeypatch):
+    vols = {f"/f{i}": (*_sess((i, 0, 0)), f"0{i + 1}/01/2026") for i in range(4)}
+    one = vols["/f0"][0].nbytes + vols["/f0"][1].nbytes
+    _fake_folders(monkeypatch, vols)
+    state = State()
+    se = state.series
+    monkeypatch.setattr(series, "avail_ram", lambda: int(3.5 * one / series.FULL_SHARE) - se.full_bytes())  # place pour 3,5 volumes
+    for f in vols:
+        se.add(f)
+    st = _idle(se)
+    # FIFO : les plus anciennement lus lâchés d'abord, sauf la référence (la plus ancienne : /f0)
+    assert [s["full"] for s in st["sessions"]] == [True, False, True, True], st["sessions"]
+    assert st["full_bytes"] == 3 * one and st["mem_used"] == st["bytes"] + 3 * one
+    assert se.ref()["folder"] == "/f0" and se.ref()["full"]["suv"] is vols["/f0"][0]
+    monkeypatch.setattr(series, "avail_ram", lambda: None)              # RAM inconnue : seule la référence reste
+    se._evict()
+    assert [bool(s["full"]) for s in se.sorted()] == [True, False, False, False] and se.full_budget() == 0
+
+
+def test_avail_ram_reads_this_system():
+    a = series.avail_ram()
+    assert a is None or (isinstance(a, int) and a > 0)
+    if sys.platform == "win32" or Path("/proc/meminfo").exists():
+        assert a and a > 2 ** 20
+
+
+def test_show_and_compare_from_pool_without_rereading(monkeypatch, tmp_path):
+    import viewer
+    f0, f1 = str(tmp_path / "f0"), str(tmp_path / "f1")
+    for f in (f0, f1):
+        Path(f).mkdir()
+    vols = {f0: (*_sess((0, 0, 0), 9.0), "01/01/2026"), f1: (*_sess((2, -2, 3), 4.0), "01/05/2026")}
+    _fake_folders(monkeypatch, vols)
+    monkeypatch.setattr(series, "avail_ram", lambda: 2 ** 34)
+    reread = lambda *a, **k: (_ for _ in ()).throw(AssertionError("dossier relu"))
+    for f in ("load_suv", "load_ct", "ct_series", "read_patient_info", "read_sul"):
+        monkeypatch.setattr(viewer, f, reread)
+    state = State()
+    srv = _server(state)
+    try:
+        for f in vols:
+            assert _post(srv, "/srs/add", {"folder": f})["id"]
+        _idle(state.series)
+        assert _wait(lambda: state.vol is not None and state.status == "ready")      # 1re séance prête affichée, sans relecture
+        assert state.vol[0] is vols[f0][0] and state.vol[4] == f0
+        s1 = next(s for s in state.series.ready() if s["folder"] == f1)
+        assert _post(srv, "/srs/compare", {"id": s1["id"]}) == {"started": True}        # B choisie dans le pool
+        assert _wait(lambda: state.cmp_status == "ready"), state.cmp_message
+        assert state.cmp["patient"]["Date de l'examen"] == "01/05/2026" and state.cmp["suv"].max() == pytest.approx(4.0)
+        assert _post(srv, "/srs/show", {"id": s1["id"]}) == {"started": True}           # A changée : volume du pool
+        assert _wait(lambda: state.vol[4] == f1 and state.status == "ready")
+        assert state.vol[0] is vols[f1][0]
+    finally:
+        srv.shutdown()
+
+
+def test_image_cache_follows_displayed_volume():
+    """MIP de face (même URL d'une séance à l'autre) : nouvelle image au changement de séance, même si l'array réutilise
+    l'adresse (id) de l'ancien."""
+    state = State()
+    suv, ct = _sess((0, 0, 0), 9.0)
+    state.set(suv, (2.0, 2.0, 2.0), ct, _pat("01/01/2026"), "/a")
+    srv = _server(state)
+    try:
+        url = "/img?view=mip&i=0&vmax=10&cmap=hot&mode=pet"
+        a = _get(srv, url)[1]
+        suv[:] = 1.0                                                          # même objet (même id), autre contenu
+        state.set(suv, (2.0, 2.0, 2.0), ct, _pat("01/02/2026"), "/b")
+        b = _get(srv, url)[1]
+        assert a.startswith(PNG) and b.startswith(PNG) and a != b
+    finally:
+        srv.shutdown()
+    assert "rev++;  // autre séance" in PAGE[PAGE.index("async function build"):]  # URL des images changée par la page aussi
+
+
+def test_browse_subprocess_skips_heavy_imports(tmp_path):
+    """Sélecteur de dossier : le sous-processus `--browse` n'importe ni numpy, ni scipy, ni matplotlib (≈ 2 s de moins)."""
+    fake = tmp_path / "tkinter"
+    fake.mkdir()
+    (fake / "__init__.py").write_text("class Tk:\n    def withdraw(self): pass\n    def attributes(self, *a): pass\n", encoding="utf-8")
+    (fake / "filedialog.py").write_text(
+        "import sys\ndef askdirectory(**k):\n    return ','.join(m for m in ('numpy', 'scipy', 'matplotlib', 'pydicom') if m in sys.modules) or 'leger'\n",
+        encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    out = subprocess.run([sys.executable, str(Path(__file__).with_name("viewer.py")), "--browse"], capture_output=True, text=True,
+                         timeout=60, env=env)
+    assert out.stdout.strip() == "leger", (out.stdout, out.stderr[-500:])
 
 
 def test_budget_respected_with_many_sessions(monkeypatch):
@@ -246,23 +337,19 @@ def _between(a, b):
     return s[:s.index(b)]
 
 
-def test_page_sessions_modal_and_evolution_view():
+def test_page_sessions_modal_pool_only_ab_selectors_and_memory():
     m = _between('<dialog id="ux2-sessions"', "</dialog>")
-    for i in ("sfolder", "srs-add", "srs-addcur", "srs-list", "srs-msg", "srs-evo", "srs-reset", "srs-cancel", "srs-names",
-              "folder", "recent", "open", "cfolder", "cload"):
+    for i in ("sfolder", "srs-add", "srs-list", "srs-msg", "srs-reset", "srs-cancel", "srs-names", "srs-mem", "srs-memm",
+              "folder", "open", "srs-a", "srs-b", "cload"):
         assert f'id="{i}"' in m, i
-    assert "Comparer deux séances (A/B)" in m and m.index('id="srs-list"') < m.index('id="cfolder"')
-    e = _between('<dialog id="srs-evodlg"', "</dialog>")
-    for i in ("srs-range", "srs-prev", "srs-next", "srs-play", "srs-fps", "srs-img", "srs-date", "srs-al", "srs-pos"):
-        assert f'id="{i}"' in e, i
-    assert 'type="range" id="srs-range"' in e and "aria-valuetext" in PAGE
-    for f in ("0.5", "1", "2", "4"):
-        assert f'<option value="{f}"' in e, f
-    assert "reduceMotion.matches" in PAGE[PAGE.index("function srsPlay"):] and "/srs/img?" in PAGE
-    assert 'id="srs-evobtn"' in _between('id="pane-image"', "</section>")        # bouton dans l'onglet Image aussi
-    assert '["sfolder", () => srsAddFolder()]' in PAGE                          # même sélecteur natif que A et B
+    assert '<select id="srs-a"' in m and '<select id="srs-b"' in m and '<input id="folder" type="hidden">' in m   # A et B : pool
+    assert "Comparer deux séances (A/B)" in m and m.index('id="srs-list"') < m.index('id="srs-b"')
+    for gone in ("srs-addcur", "cfolder", "srs-evodlg", "srs-evobtn", 'id="srs-evo"', "/srs/img", "/compare?folder", "openFolder"):
+        assert gone not in PAGE, gone                                            # ajout de la séance affichée, Évolution globale
+    assert '"/srs/compare", { id }' in PAGE and 'srsPost("/srs/show", { id })' in PAGE
+    assert "mem_used" in PAGE and "mem_budget" in PAGE                           # indicateur de mémoire
+    assert '["sfolder", () => srsAddFolder()]' in PAGE                          # sélecteur natif : champ du pool
     assert '"s:" + s.id' in PAGE                                                 # séances de la liste dans l'export PDF
-    assert '["Évolution", [' in PAGE and '"Espace"' in PAGE                      # onglet Raccourcis
     java = (Path(__file__).parent / "android/app/src/main/java/fr/petscan/MainActivity.java").read_text(encoding="utf-8")
     assert '"sfolder".equals(field)' in java and "srsAddFolder" in java
 
