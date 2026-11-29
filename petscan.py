@@ -359,6 +359,46 @@ def analyze(suv, voxel_ml, thr=2.5, spacing=None, factor=1.0, organs=None, margi
     return sorted(out, key=lambda r: -r["suv_max"])
 
 
+# Zones exclues de l'analyse des lésions (réglages de la page) : la lésion est signalée (raison), jamais supprimée
+EXCL_EDGE, EXCL_HEAD, EXCL_PEG = "bord du champ", "tête", "moelle/rate (pegfilgrastim)"
+EXCL_ZONES = (EXCL_EDGE, EXCL_HEAD, EXCL_PEG)
+HEAD_MM = 200  # tête sans cerveau segmenté : hauteur comptée depuis le haut du volume (tête vers les z croissants)
+
+
+def excluder(shape, spacing, labels=None, edge_mm=5.0, head=False, peg=False, head_mm=HEAD_MM):
+    """Fonction pic (z, y, x) -> raison d'exclusion (EXCL_*) ou None. edge_mm : pic à ≤ edge_mm du bord du volume TEP
+    (0 = désactivé). head : tête = au-dessus du bas du cerveau segmenté (étiquette 9), sinon les head_mm du haut du volume
+    (au moins 100 mm au-dessus du sommet des poumons s'ils sont segmentés). peg : moelle osseuse et rate (hyperplasie sous
+    G-CSF) : pic dans la rate (5), l'os (10) ou une cavité de l'os dans sa coupe (≤ 60 mm) ; sans organes, rien.
+    Heuristique non validée cliniquement."""
+    hz = None
+    if head:
+        zb = np.flatnonzero((labels == 9).any(axis=(1, 2))) if labels is not None else np.array([], int)
+        if zb.size:
+            hz = int(zb[0])
+        else:
+            hz = shape[0] - round(head_mm / spacing[0])
+            zl = np.flatnonzero(np.isin(labels, (1, 2)).any(axis=(1, 2))) if labels is not None else zb
+            if zl.size:
+                hz = max(hz, int(zl[-1]) + round(100 / spacing[0]))
+    h = [round(30 / s) for s in spacing[1:]]
+
+    def why(p):
+        p = [int(v) for v in p]
+        if edge_mm > 0 and min((min(v, n - 1 - v) + 0.5) * s for v, n, s in zip(p, shape, spacing)) <= edge_mm:
+            return EXCL_EDGE
+        if hz is not None and p[0] >= hz:
+            return EXCL_HEAD
+        if peg and labels is not None:
+            if labels[tuple(p)] in (5, 10):
+                return EXCL_PEG
+            y0, x0 = max(0, p[1] - h[0]), max(0, p[2] - h[1])
+            if ndimage.binary_fill_holes(labels[p[0], y0:p[1] + h[0] + 1, x0:p[2] + h[1] + 1] == 10)[p[1] - y0, p[2] - x0]:
+                return EXCL_PEG
+        return None
+    return why
+
+
 def measure_region(img, sr, sc, r, c, pct=50, radius_mm=8):
     """Mesure automatique sur une coupe 2D autour du pixel (r, c).
     Graine = max local (rayon radius_mm) ; région = pixels connexes >= pct % de ce max.

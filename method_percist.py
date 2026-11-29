@@ -1,8 +1,10 @@
 """PERCIST 1.0 sur les lésions SUIVIES (carte de référence mesurée à chaque date par `petscan.measure_at`), jamais sur un
 MTV/TLG à seuil global (un seuil relatif au foie tronque les lésions peu avides et fait s'effondrer le MTV à tort).
 Cible = lésion retenue la plus active à chaque date (SULpeak ; SULmax si la cible fait moins de 1 ml, le SULpeak de 1 cm³
-la diluant). Lésions « excrétion possible » ou au contact d'un organe physiologique : exclues du calcul et signalées."""
+la diluant). Lésions « excrétion possible », au contact d'un organe physiologique ou en zone exclue dans la page
+(`petscan.EXCL_ZONES` : bord, tête, pegfilgrastim) : exclues du calcul et signalées."""
 from organs import ORGANS, PHYSIO
+from petscan import EXCL_ZONES
 from store import date_key
 
 PHYSIO_NOMS = {ORGANS[k][0] for k in PHYSIO}
@@ -25,6 +27,9 @@ def _why(v):
         return None
     if EXCR in v["flags"]:
         return EXCR
+    z = next((f for f in v["flags"] if f in EXCL_ZONES), None)  # zone exclue dans la page (bord, tête, pegfilgrastim)
+    if z:
+        return z
     c = PHYSIO_NOMS & set(v["contact"])
     return "au contact : " + ", ".join(sorted(c)) if c else ""
 
