@@ -870,3 +870,11 @@ def test_subdirs_single_session_vs_batch(tmp_path):
     lot = tmp_path / "lot"            # un sous-dossier par examen : un lot de séances
     dcm(lot / "a" / "1", "1.1", "20260101"); dcm(lot / "b" / "1", "1.2", "20260401")
     assert viewer.subdirs(str(lot))["single"] is False
+
+
+def test_get_routes_table_covers_data_and_mutating_routes():
+    """Table de routes GET : toute route de données et toute route qui change l'état y figure (sinon 404 silencieux)."""
+    import viewer
+    h = make_handler(State())
+    assert set(viewer.DATA_ROUTES) <= set(h.routes) and set(viewer.MUTATING_GET) <= set(h.routes)
+    assert h.routes["/img"][1] and not h.routes["/status"][1]  # /img exige un volume, /status non

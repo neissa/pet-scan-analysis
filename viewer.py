@@ -55,6 +55,8 @@ from patient import pet_files_of, read_patient_info, read_patient_sul, read_sul
 from petscan import (warm_pool, _scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
                      _seg_dist, HEAD_MM, excluder, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
 import relevance
+from thumbs import (THUMB_MM, _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, thumb_crop)
+from tracking import NEW_MAX, NEW_SCAN, _hu_at, _vals, _with_ct, local_shift, origin_of, rigid_shift, track
 from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error  # pool de N séances (Cancelled, load_error : partagés)
 from store import recent, remember  # dossiers récents : désactivés par défaut, dans le dossier de données unique
 
@@ -62,6 +64,8 @@ AXIS = {"axial": 0, "coronal": 1, "sagittal": 2}
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
 DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis")
+# routes GET qui changent l'état : refusées si la requête vient d'un autre site (Sec-Fetch-Site)
+MUTATING_GET = ("/open", "/browse", "/subdirs", "/ctseries", "/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow", "/cancel")
 _STARTED = time.time()
 # build interne : lancé depuis le source (python viewer.py), ni application packagée ni Android ; seul build à offrir « Relancer le serveur »
 DEV = not getattr(sys, "frozen", False) and not (hasattr(sys, "getandroidapilevel") or "ANDROID_DATA" in os.environ)
@@ -374,28 +378,6 @@ def to_mm(vox, origin, spacing):
     return [o[2] + vox[2] * spacing[2], o[1] + vox[1] * spacing[1], o[0] + vox[0] * spacing[0]]
 
 
-def _vals(r):
-    """Ce qui est enregistré d'une mesure : des nombres et des drapeaux, jamais d'image. "ct" : diamètres au CT (RECIST),
-    None sans CT ; absent des dates enregistrées avant leur mesure (« diamètre non enregistré »)."""
-    return None if r is None else {k: r[k] for k in ("suv_max", "sul_max", "sul_peak", "vol_ml", "dist_mm", "flags", "contact", "ct")
-                                   if k in r}
-
-
-def _with_ct(r, ctv, spacing):
-    """Ajoute à la mesure TEP r le diamètre au CT à son pic (`ct_diameter`)."""
-    if r is not None:
-        r["ct"] = ct_diameter(ctv, spacing, r["peak"], r.get("vol_ml"))
-    return r
-
-
-def _hu_at(ctv, peak):
-    """Densité CT médiane (3 × 3 × 3 voxels) au pic, pour l'indice de pertinence ; None sans CT."""
-    return None if ctv is None else float(np.median(ctv[tuple(slice(max(0, p - 1), p + 2) for p in peak)]))
-
-
-NEW_SCAN, NEW_MAX = 100, 30  # nouvelles fixations : mesurées (par SUVmax décroissant), puis affichées (par pertinence)
-
-
 # Messages d'erreur renvoyés à la page (_json({"error": …})) : une phrase, ce qui ne va pas puis que faire
 NO_VOLUME = "Aucune séance ouverte : ouvrez d'abord un dossier DICOM."
 NO_REF = "Référence introuvable : elle a peut-être été supprimée. Choisissez-en une autre dans la liste de l'onglet Suivi."
@@ -407,123 +389,11 @@ HTTP_ERRORS = {403: "Requête refusée : ouvrez NETScan depuis son adresse local
                413: "Envoi trop volumineux : effacez quelques mesures, puis réessayez."}
 
 
-def local_shift(ct_ref, ctv, shift, vox, spacing):
-    """Décalage global raffiné autour du point vox (repère de référence) : squelette du CT dans ±80 mm (au-delà, trop loin pour
-    guider la lésion), recherche à ±15 mm. Pas d'os assez proche (score < 0,5) ou pas de CT : décalage global inchangé."""
-    d = tuple(int(s) for s in shift)
-    if ct_ref is None or ctv is None:
-        return d
-    c = tuple(min(max(int(v), 0), n - 1) for v, n in zip(vox, ct_ref.shape))
-    e, sc = refine_shift(ct_ref, ctv, (0, 0, 0), d, c, tuple(max(8, round(80 / s)) for s in spacing), step=1,
-                         margin=max(1, round(15 / min(spacing))))
-    return tuple(a + b for a, b in zip(d, e)) if sc >= 0.5 else d
-
-
-def rigid_shift(rigid, shift, vox):
-    """Décalage entier au point vox (repère de référence) : celui de la transformation rigide (M, off) de `refine_rigid`
-    appliquée à ce point (p -> M p + off) si elle est retenue, sinon le décalage global `shift`."""
-    if rigid is None:
-        return tuple(int(s) for s in shift)
-    v = np.asarray(vox, float)
-    return tuple(int(round(d)) for d in rigid[0] @ v + rigid[1] - v)
-
-
-def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
-          ref_spacing=None, liver=None, rigid=None, tick=None, why=None, date=None):
-    """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
-    par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
-    thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
-    cache : {id: décalage raffiné}, réutilisé d'un appel à l'autre. ref_spacing : espacement de la grille de la référence s'il
-    diffère (positions converties en mm sur l'espacement de cette séance, ct_ref déjà `resample`-é ; SUV mesurées sur la
-    grille native, jamais interpolées). liver : SUL moyen de la référence foie (indice de pertinence des nouvelles).
-    rigid : (M, off) de `refine_rigid` si retenue, appliquée aux positions mémorisées (`rigid_shift`) : TEP jamais rééchantillonné.
-    Retourne ({id: mesure ou None hors champ}, [nouvelles, par pertinence décroissante], nombre de nouvelles détectées) ;
-    seules les NEW_SCAN plus intenses (SUVmax) sont mesurées et triées.
-    tick(étape, fraction) : appelé entre deux lésions (progression ; peut lever Cancelled pour arrêter).
-    date : date de cette séance : une lésion DÉCOUVERTE à cette date (champ `seen`, voxel exact de l'ajout ; ou voxel mémorisé pour les lésions
-    de la 1re séance) est mesurée et placée à son point d'origine tel quel, sans décalage ; les autres sont recentrées depuis leur origine.
-    why : `petscan.excluder` ; lésion suivie en zone exclue : raison ajoutée à ses drapeaux ; nouvelle fixation : champ
-    « exclu », placée après les autres (signalée, jamais supprimée)."""
-    tick = tick or (lambda step, f: None)
-    why = why or (lambda p: None)
-    ure = ureter_paths(labels, spacing) if labels is not None else []
-    cache = {} if cache is None else cache
-    rows = {}
-    k = [a / b for a, b in zip(ref_spacing or spacing, spacing)]
-    n = len(m["lesions"])
-    for j, les in enumerate(m["lesions"]):
-        tick(f"Mesure des lésions ({j + 1} sur {n})…", j / max(n, 1))
-        origin = (les.get("seen") or {}).get(date) or (les["vox"] if date and date == m.get("ref_date") else None)
-        if origin is not None:  # séance d'origine : le point découvert, exactement
-            r = _with_ct(measure_at(suv, spacing, [int(v) for v in origin], factor, labels, ure), ctv, spacing)
-            if r:
-                r["peak"], r["shift"], r["dist_mm"] = [int(v) for v in origin], [0, 0, 0], 0.0
-                r["flags"] += [w for w in [why(r["peak"])] if w]
-            rows[les["id"]] = r
-            continue
-        vox = [v * s for v, s in zip(les["vox"], k)]
-        if les["id"] not in cache:
-            cache[les["id"]] = local_shift(ct_ref, ctv, rigid_shift(rigid, shift, vox), vox, spacing)
-        r = _with_ct(measure_at(suv, spacing, [v + d for v, d in zip(vox, cache[les["id"]])], factor, labels, ure), ctv, spacing)
-        if r:
-            r["shift"] = [int(v) for v in cache[les["id"]]]
-            r["flags"] += [w for w in [why(r["peak"])] if w]
-        rows[les["id"]] = r
-    new, total = [], 0
-    if thr is not None:
-        tick("Recherche des nouvelles fixations…", None)
-        sp = np.array(spacing)
-        # une lésion suivie couvre au moins 20 mm autour de son pic (davantage si elle est grosse)
-        found = [(np.array(r["peak"]), max(20.0, 10 * (3 * r["vol_ml"] / (4 * np.pi)) ** (1 / 3) + 10)) for r in rows.values() if r]
-        for les in analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels):
-            p = np.array(les["peak"])
-            if les["mtv_ml"] < vmin or any(np.linalg.norm((p - f) * sp) < rad for f, rad in found):
-                continue
-            total += 1
-            if len(new) >= NEW_SCAN:  # shortcut: au-delà, comptées sans être mesurées ni dédoublonnées entre elles
-                continue
-            r = measure_at(suv, spacing, p, factor, labels, ure)
-            new.append(relevance.annotate({**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}, {"foie": liver, "hu": _hu_at(ctv, r["peak"])}))
-            found.append((np.array(r["peak"]), 20.0))
-    return rows, sorted(new, key=lambda n: (bool(n["exclu"]), -n["pertinence"])), total
-
 
 # --- vignettes par lésion : coupes TEP/CT recadrées autour de chaque lésion suivie, une par date ---
 # Captées quand le suivi est appliqué à la séance affichée (pics déjà recalés par /follow, aucun recalage refait), quand la
 # référence est créée ou complétée depuis la séance affichée, et tirées des séances de la liste (version réduite) pour les
 # dates de la carte qui y figurent. En mémoire seulement, jamais sur disque.
-THUMB_MM = 40  # demi-côté du recadrage, en mm
-_THUMBS, _THUMBS_LOCK = OrderedDict(), threading.RLock()  # {(clé, date): (repère de capture, {lésion: recadrage})}
-
-
-def _thumb_put(key, date, crops, mark=None, reset=False):
-    """Range des recadrages captés pour (key, date). mark : repère de la capture (lignes du suivi, "ref"), qui remplace ce qui
-    était capté ; None : ajoutés à la capture existante. reset : oublie d'abord toutes les vignettes de key (carte recréée)."""
-    with _THUMBS_LOCK:
-        if reset:
-            for k in [k for k in _THUMBS if k[0] == key]:
-                del _THUMBS[k]
-        cur = _THUMBS.get((key, date))
-        _THUMBS[(key, date)] = (cur[0], {**cur[1], **crops}) if cur and mark is None else (mark, crops)
-        _THUMBS.move_to_end((key, date))
-        while len(_THUMBS) > 60:  # shortcut: ~60 séances × lésions de quelques dizaines de ko ; au-delà, les plus anciennes sont oubliées
-            _THUMBS.popitem(last=False)
-
-
-def thumb_crop(suv, ctv, spacing, peak, suv_max):
-    """Coupes axiale et coronale (1 voxel d'épaisseur) d'un cube de ±THUMB_MM centré sur le pic, complété hors du volume
-    (TEP 0, CT −1000) : le pic reste au centre. Quelques dizaines de ko."""
-    n = [max(1, round(THUMB_MM / s)) for s in spacing]
-
-    def cut(v, axis, fill):
-        if v is None:
-            return None
-        sl = tuple(slice(p, p + 1) if a == axis else slice(max(0, p - k), p + k + 1) for a, (p, k) in enumerate(zip(peak, n)))
-        pad = [(0, 0) if a == axis else (max(0, k - p), max(0, p + k + 1 - v.shape[a])) for a, (p, k) in enumerate(zip(peak, n))]
-        return np.pad(v[sl], pad, constant_values=fill)
-
-    return {"axial": (cut(suv, 0, 0), cut(ctv, 0, -1000)), "coronal": (cut(suv, 1, 0), cut(ctv, 1, -1000)),
-            "spacing": tuple(spacing), "suv_max": float(suv_max), "pos": [int(v) for v in peak]}  # pos : centre, voxel de la séance
 
 
 def _vmax(req):
@@ -559,45 +429,6 @@ def thumb_png(crop, view, vmax, cmap="hot"):
     h, w = rgb.shape[:2]
     return _png(_cross(rgb, h // 2, w // 2, max(3, h // 12), max(4, h // 8)))
 
-
-def _same_folder(a, b):
-    """Deux chemins de dossier désignent le même (casse et séparateurs normalisés) ; False si l'un manque."""
-    return bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
-
-
-def _full_crop(s, q, search_mm=6):
-    """Recadrage (`thumb_crop`) au pic de SUV à ≤ search_mm du voxel q (pleine résolution) de la séance `s`, lu dans le volume complet du cache
-    disque : même résolution et mêmes valeurs que l'image affichée de cette séance. search_mm = 0 : position exacte, centrée telle quelle
-    (jamais décalée sur un pic voisin plus chaud : vessie, uretère). Alignement approché : 6 mm seulement. None sans cache (réduite alors utilisée)."""
-    z = calc_cache.open_full(s["folder"], s.get("fp")) if s.get("folder") else None
-    if z is None:
-        return None
-    try:
-        suv, sp = z["suv"], z["spacing"]
-        c = [min(max(int(round(v)), 0), n - 1) for v, n in zip(q, suv.shape)]
-        n = [int(np.ceil(search_mm / v)) if search_mm else 0 for v in sp]
-        lo = [max(0, a - m) for a, m in zip(c, n)]
-        win = np.asarray(suv[tuple(slice(l, a + m + 1) for l, a, m in zip(lo, c, n))])
-        if not win.size:
-            return None
-        peak = [l + int(i) for l, i in zip(lo, np.unravel_index(int(np.argmax(win)), win.shape))]
-        return thumb_crop(suv, z["ct"], sp, peak, float(win.max()))
-    except (OSError, ValueError):
-        return None
-    finally:
-        del z
-
-
-def series_crop(s, c, vmax):
-    """Recadrage (`thumb_crop`) d'une séance de la liste autour du voxel réduit c : seul le cube recadré est décodé en SUV / HU."""
-    sp = tuple(v * s["k"] for v in s["spacing"])
-    n = [max(1, round(THUMB_MM / v)) for v in sp]
-    lo = [max(0, a - m) for a, m in zip(c, n)]
-    cut = tuple(slice(l, a + m + 1) for l, a, m in zip(lo, c, n))
-    suv = s["suv"][cut].astype(np.float32) * SUV_STEP
-    ct = None if s["ct"] is None else s["ct"][cut].astype(np.float32) * CT_STEP + CT_LO
-    # pos : centre du bloc réduit c en voxels pleine résolution de la séance (à k/2 voxels près)
-    return {**thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax), "pos": [int(a * s["k"] + s["k"] // 2) for a in c]}
 
 
 def series_thumb(s, c, vmax):
@@ -1033,6 +864,14 @@ def make_handler(state):
                 used[0] -= len(cache.popitem(last=False)[1])
         return img
 
+    ROUTES = {}  # {chemin: (fonction (self, q, vol), exige un volume ouvert)} : toutes les routes GET (table lue par do_GET)
+
+    def route(path, vol=False):
+        def deco(fn):
+            ROUTES[path] = (fn, vol)
+            return fn
+        return deco
+
     class H(BaseHTTPRequestHandler):
         def _send(self, body, ct, code=200, extra=None):
             self.send_response(code)
@@ -1077,280 +916,368 @@ def make_handler(state):
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            if not self._allowed(u.path in ("/open", "/browse", "/subdirs", "/ctseries", "/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow",
-                                            "/cancel")):
+            if not self._allowed(u.path in MUTATING_GET):
                 return self.send_error(403)
-            gen = state.gen  # avant vol (voir State.set)
+            self._gen = state.gen  # avant vol (voir State.set)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps
             if u.path == "/secu":  # état du verrou et du chiffrement (jamais de donnée)
                 return self._json(store.status(self._token()))
             if u.path in DATA_ROUTES and not store.session_ok(self._token()):
                 return self._locked(u.path)
             try:
-                # --- données enregistrées (dossier unique de store.py) : inventaire sans identité, aperçu, suppression ---
-                if u.path == "/data":
-                    cf = calc_cache.files(state.known_folders())
-                    return self._json({**store.inventory(), "calc": {"on": calc_cache.enabled(), "fichiers": len(cf), "octets": sum(f["octets"] for f in cf)}})
-                if u.path == "/data/preview":
-                    if q["what"] == "calc":  # cache de calculs : dossiers des séances connues + store.DIR/cache
-                        return self._json(calc_cache.files(state.known_folders()))
-                    return self._json(store.preview(q["what"], q.get("key")))
-                if u.path == "/data/delete":
-                    if q.get("confirm") != "1":
-                        return self._json({"error": "Suppression non confirmée : relancez « Supprimer… » et confirmez."}, 400)
-                    if q["what"] in ("calc", "all"):
-                        n = calc_cache.clean(state.known_folders())  # « tout » : aussi le cache à côté des TEP des séances connues
-                        if q["what"] == "calc":
-                            return self._json({"deleted": n})
-                    return self._json({"deleted": store.delete(q["what"], q.get("key"))})
-                if u.path == "/data/calc":  # vider puis recalculer (organes, ganglions, MIP) la séance affichée
-                    return self._json({"deleted": state.rebuild_calc()})
-                if u.path == "/data/export":  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
-                    m = store.export_map(q["key"], q.get("dossier") == "1")
-                    if not m:
-                        return self._json({"error": NO_REF}, 404)
-                    return self._send(json.dumps(m, ensure_ascii=False, indent=1).encode(), "application/json",
-                                      extra={"Content-Disposition": 'attachment; filename="suivi-pseudonymise.json"'})
-                if u.path == "/settings":
-                    store.set_config(**{k: q[k] == "1" for k in ("recent_on", "calc_cache") if k in q})
-                    return self._json({k: store.config()[k] for k in ("recent_on", "calc_cache")})
-                if u.path == "/refs":  # références mémorisées et celle du patient courant (pseudonymes, jamais l'identité)
-                    cur = store.patient_key(vol[3]) if vol else None
-                    refs = [{"key": k, "ref_date": m["ref_date"], "n": len(m["lesions"]), "dates": sorted(m["dates"], key=store.date_key)}
-                            for k, m in store.maps()]
-                    return self._json({"current": cur if any(r["key"] == cur for r in refs) else None, "refs": refs})
-                if u.path == "/methods":  # registre des méthodes d'analyse (methods.py) : la page n'en connaît aucune
-                    return self._json(methods.catalog())
-                if u.path == "/avis":  # avis de statut de la méthode choisie, sur les lésions suivies
-                    try:
-                        return self._json(self._avis(vol, q["key"]))
-                    except (KeyError, ValueError):
-                        raise
-                    except Exception as e:
-                        return self._json({"error": "Avis impossible à calculer pour cette référence : réappliquez le suivi, puis réessayez."})
-                # --- vignettes par lésion (grille JSON, puis une image par lésion et par date) ---
-                if u.path == "/thumbs":
-                    # pos : centre de chaque vignette (voxel de la séance de cette date) ; srs : séance de la liste à cette date
-                    # (affichable) : un clic sur la vignette y amène les trois coupes
-                    g = self._thumb_grid(vol, q["key"])
-                    if not g:
-                        return self._json({"error": NO_REF})
-                    pos = {}
-                    for (d, i), c in g["crops"].items():
-                        pos.setdefault(d, {})[i] = c["pos"]
-                    srs = {}
-                    for s in state.series.ready():
-                        if s["folder"] and s["date"]:
-                            srs.setdefault(s["date"], s["id"])
-                    return self._json({**{k: v for k, v in g.items() if k != "crops"}, "pos": pos, "srs": srs})
-                if u.path == "/thumb":
-                    g = self._thumb_grid(vol, q["key"])
-                    crop = g and g["crops"].get((q["date"], q["lesion"]))
-                    if not crop or q.get("view", "axial") not in ("axial", "coronal") or q.get("cmap", "hot") not in CMAPS:
-                        return self._json({"error": "Vignette indisponible : appliquez le suivi à cette séance pour la créer."}, 404)
-                    try:  # fenêtre SUV de l'image affichée (curseur de la page) ; à défaut, la fenêtre commune des vignettes
-                        vm = min(max(float(q["vmax"]), 0.5), 100.0) if "vmax" in q else g["vmaxes"].get(q["lesion"], g["vmax"])
-                    except ValueError:
-                        vm = g["vmax"]
-                    return self._send(thumb_png(crop, q.get("view", "axial"), vm, q.get("cmap", "hot")), "image/png")
-                if u.path == "/ref":
-                    m = store.load_map(q["key"])
-                    if not m:
-                        return self._json({"error": NO_REF})
-                    # le chemin du dossier de référence n'est montré que par son dernier segment
-                    return self._json({**{k: v for k, v in m.items() if k != "folder"}, "folder_name": Path(m.get("folder") or "").name,
-                                       "dates_sorted": sorted(m["dates"], key=store.date_key)})
-                if u.path == "/":
-                    # relu à chaque requête : pas de redémarrage pour modifier la page
-                    return self._send(Path(os.environ.get("PETSCAN_INDEX") or Path(__file__).with_name("index.html")).read_bytes(), "text/html; charset=utf-8")
-                if u.path == "/status":
-                    return self._json({"status": state.status, "message": state.message, "loaded": vol is not None, "progress": state.progress})
-                if u.path == "/cancel":  # annulation coopérative : chargement de A (ou du CT), de la séance B, ou suivi
-                    what = q["what"]
-                    if what not in state.cancel:
-                        raise ValueError("annulation inconnue")
-                    running = {"load": state.status == "loading", "compare": state.cmp_status == "loading", "follow": state.ftask is not None,
-                               "series": state.series.busy}[what]
-                    if running:
-                        state.cancel[what].set()
-                    return self._json({"cancelling": running})
-                if u.path == "/fstatus":  # étape et avancement du suivi en cours (progress None : durée inconnue)
-                    t = state.ftask
-                    return self._json({"running": t is not None, **(t or {"step": "", "progress": None})})
-                # --- pool de N séances (series.py) : état (dont mémoire) ; ajout, retrait, A, B… en POST /srs/* ---
-                if u.path == "/srs/status":
-                    return self._json(state.series.status(q.get("names") == "1", vol[4] if vol else None))
-                if u.path == "/open":
-                    folder = q["folder"]
-                    if not Path(folder).is_dir():
-                        return self._json({"error": NOT_FOLDER}, 400)
-                    return self._json({"started": state.open(folder)})
-                if u.path == "/subdirs":
-                    r = subdirs(q.get("folder", ""))
-                    return self._json(r, 400 if "error" in r else 200)
-                if u.path == "/browse":
-                    return self._json({"folder": browse() if BROWSE else None})
-                if u.path == "/ctseries":
-                    started = state.open_ct(q["uid"])
-                    return self._json({"error": "Série CT introuvable dans ce dossier : choisissez une autre couche CT."}, 400) if started is None else self._json({"started": started})
-                if u.path == "/compare":  # charge une 2e séance du même patient et la recale sur la séance courante
-                    folder = q["folder"]
-                    if not Path(folder).is_dir():
-                        return self._json({"error": NOT_FOLDER}, 400)
-                    return self._json({"started": state.open_compare(folder)})
-                if u.path == "/cstatus":
-                    c, pa = state.cmp, (vol[3] if vol else {})
-                    return self._json({"status": state.cmp_status, "message": state.cmp_message, "ready": c is not None, "progress": state.cmp_progress,
-                                       "date_a": pa.get("Date de l'examen"), "date_b": c["patient"].get("Date de l'examen") if c else None,
-                                       "weight_a": pa.get("Poids"), "weight_b": c["patient"].get("Poids") if c else None,
-                                       "shift_mm": [round(s * v, 1) for s, v in zip(c["shift"], vol[1])] if c and vol else None,
-                                       "score": c["score"] if c else None, "warning": c.get("warning") if c else None})
-                if u.path == "/mips":  # avancement du calcul du MIP rotatif (l'angle 0 est toujours disponible)
-                    return self._json({"ready": 0 if state.mips is None else len(state.mips) + 1, "total": len(ANGLES)})
-                if u.path == "/bar" and q.get("cmap") in CMAPS:
-                    return self._send(bar(q["cmap"]), "image/png")
-                if u.path == "/info" and vol is None:
-                    return self._json({"loaded": False, "browse": BROWSE, "recent": recent(), "stale": stale(), "dev": DEV,
-                                       "calc_cache": calc_cache.enabled(), "calc_cache_forced_off": calc_cache.FORCED_OFF})
-                if vol is None:
+                fn, needs_vol = ROUTES.get(u.path, (None, False))
+                if fn is None:
+                    return self.send_error(404)
+                if needs_vol and vol is None:
                     return self._json({"error": NO_VOLUME}, 503)
-                suv, spacing, ctv, patient, folder = vol
-                if u.path == "/info":
-                    return self._json({"loaded": True, "shape": suv.shape, "spacing": spacing, "suv_max": float(suv.max()),
-                                       "ct": ctv is not None, "folder": folder, "browse": BROWSE, "recent": recent(),
-                                       "ct_series": (state.cts or {}).get("choices", []), "ct_uid": (state.cts or {}).get("uid"),
-                                       "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
-                                       "calc_cache_forced_off": calc_cache.FORCED_OFF})
-                if u.path == "/autoalign":
-                    # Aligne B sur A à partir des décalages manuels actuels : renvoie le nouveau décalage de B (convention du serveur)
-                    # et le résidu e. scope=local : zone de ±70 mm autour des coupes affichées (c = z,y,x), au voxel près ;
-                    # scope=global : volume entier, au pas de 3 voxels.
-                    cb = state.cmp
-                    if cb is None or ctv is None or cb["ctv"] is None:
-                        return self._json({"error": "Alignement automatique impossible : il faut le CT des deux séances. Alignez à la main avec les curseurs."})
-                    da, db = self._off(q, "oa"), self._off(q, "ob")
-                    if q.get("scope") == "local":
-                        c = tuple(min(max(v, 0), n - 1) for v, n in zip(self._off(q, "c", 100_000), suv.shape))  # indices de coupes, ramenés dans le volume
-                        e, score = refine_shift(ctv, cb["ctv"], da, db, c, tuple(max(8, round(70 / s)) for s in spacing), step=1, margin=14)
-                    else:
-                        e, score = refine_shift(ctv, cb["ctv"], da, db, step=3, margin=10)
-                    return self._json({"ob": [d + x for d, x in zip(db, e)], "e": list(e), "score": score})
-                if u.path == "/patient":
-                    return self._json(patient)
-                if u.path == "/srs/evo":  # évolution d'un point de la séance affichée (c = z,y,x) dans les séances de la liste
-                    if q.get("cmap", "hot") not in CMAPS:
-                        return self.send_error(400)
-                    return self._json(self._evo(vol, self._off(q, "c", 100_000), q.get("cmap", "hot")))
-                if u.path == "/follow":
-                    with state._lock:  # un seul suivi à la fois (double clic, deux onglets)
-                        if state.ftask is not None:
-                            return self._json({"error": "Un suivi est déjà en cours : attendez la fin ou annulez-le."}, 409)
-                        state.ftask = {"step": "Préparation du suivi…", "progress": None}
-                        state.cancel["follow"].clear()
-                    try:
-                        return self._json(self._follow(vol, q["key"], float(q["thr"]) if q.get("thr") else None, float(q.get("vmin", 0.1)), q))
-                    except Cancelled:
-                        return self._json({"error": "Suivi annulé : les résultats précédents restent affichés.", "cancelled": True})
-                    except (KeyError, ValueError):
-                        raise
-                    except Exception as e:  # pas de trace (ni chemin) dans la console : un message pour la page
-                        return self._json({"error": "Suivi impossible sur cette séance : vérifiez que la référence est la bonne pour ce patient, puis réessayez."})
-                    finally:
-                        state.ftask = None
-                if u.path == "/lesions":
-                    org = state.organs  # organes pas encore calculés : pas de champs « organe » ni « physio », l'interface relance /lesions
-                    if q["thr"] == "percist":  # seuil de la référence hépatique (SUL) ramené en SUV
-                        ref = org is not None and state.liver_ref(suv, org[0], spacing)
-                        if not ref:
-                            return self._json({"error": "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."})
-                        q["thr"] = ref["seuil_suv"]
-                    les = self._lesions(vol, float(q["thr"]), q)
-                    state.les_last = (suv, float(q["thr"]), les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
-                    rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
-                    return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
-                if u.path == "/exclzone":  # découpes à dessiner sur les vues : bord (mm) et indice z du bas de la tête
-                    org = state.organs
-                    hz = self._why(vol, org[0] if org is not None else None, q).head_z
-                    return self._json({"edge": float(q.get("edge", 5)), "head_z": hz})
-                if u.path == "/percist":  # unité (SUL ou repli SUV) et référence hépatique ; les lésions restent dans /lesions
-                    org, si = state.organs, state.sul
-                    ref, msg = None, ("Référence foie indisponible : pas de CT dans cette séance ; utilisez le seuil manuel." if ctv is None
-                                      else "Référence foie : segmentation des organes en cours…" if org is None else "")
-                    if org is not None:
-                        try:
-                            ref = state.liver_ref(suv, org[0], spacing)
-                        except Exception as e:
-                            return self._json({"error": "Référence foie impossible à calculer : utilisez le seuil manuel."})
-                        msg = ref["msg"] if ref else "Référence foie indisponible : foie introuvable ou trop petit ; utilisez le seuil manuel."
-                    pool = blood_pool_reference(suv, org[0], spacing, si["factor"]) if org is not None else None
-                    return self._json({**si, "ref": ref, "ref_msg": msg, "pool": pool, "computing": ctv is not None and org is None})
-                if u.path == "/img":
-                    cmap, mode = q.get("cmap", "jet"), q.get("mode", "pet")
-                    z = float(q.get("z", 1))
-                    if cmap not in CMAPS or mode not in ("pet", "fusion", "ct") or not 1 <= z <= 32:
-                        return self.send_error(400)
-                    w = 1 / z
-                    box = tuple(min(max(float(q.get(k, 0)), 0), 1 - w) for k in ("x0", "y0")) + (w,)
-                    org, cmpd, cmpmode = state.organs, state.cmp, q.get("cmp", "a")
-                    if cmpmode not in ("a", "b", "swipe", "diff"):
-                        return self.send_error(400)
-                    if cmpd is None:
-                        cmpmode = "a"
-                    if cmpmode != "a" and q["view"] == "mip":
-                        frame, sp = None, spacing  # le MIP tourné n'existe que pour la séance A : en comparaison, MIP de face
-                    else:
-                        frame, sp = self._mip_source(q, spacing)
-                    if frame is False:
-                        return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."}, 503)
-                    split = round(min(max(float(q.get("split", 0.5)), 0), 1), 3)
-                    b = (cmpd["suv"], cmpd["ctv"]) if cmpd else None
-                    labels = org[0] if q.get("organs") == "1" and org else None
-                    i = (_angle(int(q["i"])) if cmpmode == "a" else 0) if q["view"] == "mip" else int(q["i"])
-                    oa, ob = self._off(q, "oa"), self._off(q, "ob")  # décalages manuels de A et de B
-                    fmt = "jpg" if q.get("fmt") == "jpg" else "png"  # jpg : défilement ; png : image au repos (sans perte)
-                    key = (q["view"], i, float(q["vmax"]), cmap, mode, float(q.get("alpha", 0.6)), box, gen, id(suv), id(ctv),
-                           id(labels), cmpmode, split if cmpmode == "swipe" else 0, id(b[0]) if b else 0, oa, ob, fmt)
-                    return self._send(cached(key, lambda: render_study(
-                        (suv, ctv), b, cmpmode, split, q["view"], int(q["i"]), float(q["vmax"]), cmap, sp, mode,
-                        float(q.get("alpha", 0.6)), box, labels, frame, oa, ob, fmt)),
-                        "image/jpeg" if fmt == "jpg" else "image/png")
-                if u.path == "/organs":
-                    org = state.organs
-                    nodes = "unavailable" if ctv is None else "ready" if org and state.nodes_of(vol, org[0], compute=False) is not None else "computing"
-                    return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing", "nodes": nodes,
-                                       "organes": [dict(id=k, **v) for k, v in (org[1] if org else {}).items()]})
-                if u.path == "/nodes":  # ganglions candidats : détection approximative (règles CT + TEP), à vérifier sur les images
-                    org = state.organs
-                    if ctv is None or org is None:
-                        return self._json({"status": "unavailable" if ctv is None else "computing", "nodes": []})
-                    try:
-                        return self._json({"status": "ready", "nodes": state.nodes_of(vol, org[0])})
-                    except Exception as e:
-                        return self._json({"error": "Détection des ganglions impossible sur cette séance : le reste de l'analyse reste disponible."})
-                if u.path == "/organ_at":
-                    org = state.organs
-                    if not org:
-                        return self._json({})
-                    lab = _slice_off(org[0], q["view"], int(q["i"]), self._off(q, "oa"))  # les organes suivent la séance A
-                    oid = int(lab[min(lab.shape[0] - 1, max(0, int(float(q["fy"]) * lab.shape[0]))),
-                                  min(lab.shape[1] - 1, max(0, int(float(q["fx"]) * lab.shape[1])))])
-                    return self._json({"nom": ORGANS[oid][0]} if oid in ORGANS else {})
-                if u.path == "/measure":
-                    cmpd = state.cmp if q.get("cmp") == "b" else None  # mesure sur la séance B (déjà recalée) ou sur A
-                    suv_m, ctv_m = (cmpd["suv"], cmpd["ctv"]) if cmpd else (suv, ctv)
-                    frame, sp = (None, spacing) if (cmpd and q["view"] == "mip") else self._mip_source(q, spacing)
-                    if frame is False:
-                        return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."})
-                    return self._json(measure(suv_m, sp, q["view"], int(q["i"]), float(q["fx"]), float(q["fy"]),
-                                              float(q.get("pct", 50)), ctv_m, q.get("source", "pet"), float(q.get("tol", 50)), frame,
-                                              self._off(q, "ob" if cmpd else "oa")))
-                return self.send_error(404)
+                return fn(self, q, vol)
             except store.Locked:
                 return self._locked(u.path)
             except (KeyError, ValueError):
                 return self.send_error(400)
             except Exception:  # pas de trace (ni chemin) dans la console ni dans la page : une phrase lisible
                 return self._json({"error": "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."}, 500)
+
+        # --- données enregistrées (dossier unique de store.py) : inventaire sans identité, aperçu, suppression ---
+        @route("/data")
+        def _get_data(self, q, vol):
+            cf = calc_cache.files(state.known_folders())
+            return self._json({**store.inventory(), "calc": {"on": calc_cache.enabled(), "fichiers": len(cf), "octets": sum(f["octets"] for f in cf)}})
+
+        @route("/data/preview")
+        def _get_data_preview(self, q, vol):
+            if q["what"] == "calc":  # cache de calculs : dossiers des séances connues + store.DIR/cache
+                return self._json(calc_cache.files(state.known_folders()))
+            return self._json(store.preview(q["what"], q.get("key")))
+
+        @route("/data/delete")
+        def _get_data_delete(self, q, vol):
+            if q.get("confirm") != "1":
+                return self._json({"error": "Suppression non confirmée : relancez « Supprimer… » et confirmez."}, 400)
+            if q["what"] in ("calc", "all"):
+                n = calc_cache.clean(state.known_folders())  # « tout » : aussi le cache à côté des TEP des séances connues
+                if q["what"] == "calc":
+                    return self._json({"deleted": n})
+            return self._json({"deleted": store.delete(q["what"], q.get("key"))})
+
+        @route("/data/calc")  # vider puis recalculer (organes, ganglions, MIP) la séance affichée
+        def _get_data_calc(self, q, vol):
+            return self._json({"deleted": state.rebuild_calc()})
+
+        @route("/data/export")  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
+        def _get_data_export(self, q, vol):
+            m = store.export_map(q["key"], q.get("dossier") == "1")
+            if not m:
+                return self._json({"error": NO_REF}, 404)
+            return self._send(json.dumps(m, ensure_ascii=False, indent=1).encode(), "application/json",
+                              extra={"Content-Disposition": 'attachment; filename="suivi-pseudonymise.json"'})
+
+        @route("/settings")
+        def _get_settings(self, q, vol):
+            store.set_config(**{k: q[k] == "1" for k in ("recent_on", "calc_cache") if k in q})
+            return self._json({k: store.config()[k] for k in ("recent_on", "calc_cache")})
+
+        @route("/refs")  # références mémorisées et celle du patient courant (pseudonymes, jamais l'identité)
+        def _get_refs(self, q, vol):
+            cur = store.patient_key(vol[3]) if vol else None
+            refs = [{"key": k, "ref_date": m["ref_date"], "n": len(m["lesions"]), "dates": sorted(m["dates"], key=store.date_key)}
+                    for k, m in store.maps()]
+            return self._json({"current": cur if any(r["key"] == cur for r in refs) else None, "refs": refs})
+
+        @route("/methods")  # registre des méthodes d'analyse (methods.py) : la page n'en connaît aucune
+        def _get_methods(self, q, vol):
+            return self._json(methods.catalog())
+
+        @route("/avis")  # avis de statut de la méthode choisie, sur les lésions suivies
+        def _get_avis(self, q, vol):
+            try:
+                return self._json(self._avis(vol, q["key"]))
+            except (KeyError, ValueError):
+                raise
+            except Exception as e:
+                return self._json({"error": "Avis impossible à calculer pour cette référence : réappliquez le suivi, puis réessayez."})
+
+        # --- vignettes par lésion (grille JSON, puis une image par lésion et par date) ---
+        @route("/thumbs")
+        def _get_thumbs(self, q, vol):
+            # pos : centre de chaque vignette (voxel de la séance de cette date) ; srs : séance de la liste à cette date
+            # (affichable) : un clic sur la vignette y amène les trois coupes
+            g = self._thumb_grid(vol, q["key"])
+            if not g:
+                return self._json({"error": NO_REF})
+            pos = {}
+            for (d, i), c in g["crops"].items():
+                pos.setdefault(d, {})[i] = c["pos"]
+            srs = {}
+            for s in state.series.ready():
+                if s["folder"] and s["date"]:
+                    srs.setdefault(s["date"], s["id"])
+            return self._json({**{k: v for k, v in g.items() if k != "crops"}, "pos": pos, "srs": srs})
+
+        @route("/thumb")
+        def _get_thumb(self, q, vol):
+            g = self._thumb_grid(vol, q["key"])
+            crop = g and g["crops"].get((q["date"], q["lesion"]))
+            if not crop or q.get("view", "axial") not in ("axial", "coronal") or q.get("cmap", "hot") not in CMAPS:
+                return self._json({"error": "Vignette indisponible : appliquez le suivi à cette séance pour la créer."}, 404)
+            try:  # fenêtre SUV de l'image affichée (curseur de la page) ; à défaut, la fenêtre commune des vignettes
+                vm = min(max(float(q["vmax"]), 0.5), 100.0) if "vmax" in q else g["vmaxes"].get(q["lesion"], g["vmax"])
+            except ValueError:
+                vm = g["vmax"]
+            return self._send(thumb_png(crop, q.get("view", "axial"), vm, q.get("cmap", "hot")), "image/png")
+
+        @route("/ref")
+        def _get_ref(self, q, vol):
+            m = store.load_map(q["key"])
+            if not m:
+                return self._json({"error": NO_REF})
+            # le chemin du dossier de référence n'est montré que par son dernier segment
+            return self._json({**{k: v for k, v in m.items() if k != "folder"}, "folder_name": Path(m.get("folder") or "").name,
+                               "dates_sorted": sorted(m["dates"], key=store.date_key)})
+
+        @route("/")
+        def _get_index(self, q, vol):
+            # relu à chaque requête : pas de redémarrage pour modifier la page
+            return self._send(Path(os.environ.get("PETSCAN_INDEX") or Path(__file__).with_name("index.html")).read_bytes(), "text/html; charset=utf-8")
+
+        @route("/status")
+        def _get_status(self, q, vol):
+            return self._json({"status": state.status, "message": state.message, "loaded": vol is not None, "progress": state.progress})
+
+        @route("/cancel")  # annulation coopérative : chargement de A (ou du CT), de la séance B, ou suivi
+        def _get_cancel(self, q, vol):
+            what = q["what"]
+            if what not in state.cancel:
+                raise ValueError("annulation inconnue")
+            running = {"load": state.status == "loading", "compare": state.cmp_status == "loading", "follow": state.ftask is not None,
+                       "series": state.series.busy}[what]
+            if running:
+                state.cancel[what].set()
+            return self._json({"cancelling": running})
+
+        @route("/fstatus")  # étape et avancement du suivi en cours (progress None : durée inconnue)
+        def _get_fstatus(self, q, vol):
+            t = state.ftask
+            return self._json({"running": t is not None, **(t or {"step": "", "progress": None})})
+
+        # --- pool de N séances (series.py) : état (dont mémoire) ; ajout, retrait, A, B… en POST /srs/* ---
+        @route("/srs/status")
+        def _get_srs_status(self, q, vol):
+            return self._json(state.series.status(q.get("names") == "1", vol[4] if vol else None))
+
+        @route("/open")
+        def _get_open(self, q, vol):
+            folder = q["folder"]
+            if not Path(folder).is_dir():
+                return self._json({"error": NOT_FOLDER}, 400)
+            return self._json({"started": state.open(folder)})
+
+        @route("/subdirs")
+        def _get_subdirs(self, q, vol):
+            r = subdirs(q.get("folder", ""))
+            return self._json(r, 400 if "error" in r else 200)
+
+        @route("/browse")
+        def _get_browse(self, q, vol):
+            return self._json({"folder": browse() if BROWSE else None})
+
+        @route("/ctseries")
+        def _get_ctseries(self, q, vol):
+            started = state.open_ct(q["uid"])
+            return self._json({"error": "Série CT introuvable dans ce dossier : choisissez une autre couche CT."}, 400) if started is None else self._json({"started": started})
+
+        @route("/compare")  # charge une 2e séance du même patient et la recale sur la séance courante
+        def _get_compare(self, q, vol):
+            folder = q["folder"]
+            if not Path(folder).is_dir():
+                return self._json({"error": NOT_FOLDER}, 400)
+            return self._json({"started": state.open_compare(folder)})
+
+        @route("/cstatus")
+        def _get_cstatus(self, q, vol):
+            c, pa = state.cmp, (vol[3] if vol else {})
+            return self._json({"status": state.cmp_status, "message": state.cmp_message, "ready": c is not None, "progress": state.cmp_progress,
+                               "date_a": pa.get("Date de l'examen"), "date_b": c["patient"].get("Date de l'examen") if c else None,
+                               "weight_a": pa.get("Poids"), "weight_b": c["patient"].get("Poids") if c else None,
+                               "shift_mm": [round(s * v, 1) for s, v in zip(c["shift"], vol[1])] if c and vol else None,
+                               "score": c["score"] if c else None, "warning": c.get("warning") if c else None})
+
+        @route("/mips")  # avancement du calcul du MIP rotatif (l'angle 0 est toujours disponible)
+        def _get_mips(self, q, vol):
+            return self._json({"ready": 0 if state.mips is None else len(state.mips) + 1, "total": len(ANGLES)})
+
+        @route("/bar")
+        def _get_bar(self, q, vol):
+            if q.get("cmap") not in CMAPS:
+                return self.send_error(404)
+            return self._send(bar(q["cmap"]), "image/png")
+
+        @route("/info")
+        def _get_info(self, q, vol):
+            common = {"browse": BROWSE, "recent": recent(), "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
+                      "calc_cache_forced_off": calc_cache.FORCED_OFF}
+            if vol is None:
+                return self._json({"loaded": False, **common})
+            suv, spacing, ctv, patient, folder = vol
+            return self._json({"loaded": True, "shape": suv.shape, "spacing": spacing, "suv_max": float(suv.max()),
+                               "ct": ctv is not None, "folder": folder, "ct_series": (state.cts or {}).get("choices", []),
+                               "ct_uid": (state.cts or {}).get("uid"), **common})
+
+        @route("/autoalign", vol=True)
+        def _get_autoalign(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            # Aligne B sur A à partir des décalages manuels actuels : renvoie le nouveau décalage de B (convention du serveur)
+            # et le résidu e. scope=local : zone de ±70 mm autour des coupes affichées (c = z,y,x), au voxel près ;
+            # scope=global : volume entier, au pas de 3 voxels.
+            cb = state.cmp
+            if cb is None or ctv is None or cb["ctv"] is None:
+                return self._json({"error": "Alignement automatique impossible : il faut le CT des deux séances. Alignez à la main avec les curseurs."})
+            da, db = self._off(q, "oa"), self._off(q, "ob")
+            if q.get("scope") == "local":
+                c = tuple(min(max(v, 0), n - 1) for v, n in zip(self._off(q, "c", 100_000), suv.shape))  # indices de coupes, ramenés dans le volume
+                e, score = refine_shift(ctv, cb["ctv"], da, db, c, tuple(max(8, round(70 / s)) for s in spacing), step=1, margin=14)
+            else:
+                e, score = refine_shift(ctv, cb["ctv"], da, db, step=3, margin=10)
+            return self._json({"ob": [d + x for d, x in zip(db, e)], "e": list(e), "score": score})
+
+        @route("/patient", vol=True)
+        def _get_patient(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            return self._json(patient)
+
+        @route("/srs/evo", vol=True)  # évolution d'un point de la séance affichée (c = z,y,x) dans les séances de la liste
+        def _get_srs_evo(self, q, vol):
+            if q.get("cmap", "hot") not in CMAPS:
+                return self.send_error(400)
+            return self._json(self._evo(vol, self._off(q, "c", 100_000), q.get("cmap", "hot")))
+
+        @route("/follow", vol=True)
+        def _get_follow(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            with state._lock:  # un seul suivi à la fois (double clic, deux onglets)
+                if state.ftask is not None:
+                    return self._json({"error": "Un suivi est déjà en cours : attendez la fin ou annulez-le."}, 409)
+                state.ftask = {"step": "Préparation du suivi…", "progress": None}
+                state.cancel["follow"].clear()
+            try:
+                return self._json(self._follow(vol, q["key"], float(q["thr"]) if q.get("thr") else None, float(q.get("vmin", 0.1)), q))
+            except Cancelled:
+                return self._json({"error": "Suivi annulé : les résultats précédents restent affichés.", "cancelled": True})
+            except (KeyError, ValueError):
+                raise
+            except Exception as e:  # pas de trace (ni chemin) dans la console : un message pour la page
+                return self._json({"error": "Suivi impossible sur cette séance : vérifiez que la référence est la bonne pour ce patient, puis réessayez."})
+            finally:
+                state.ftask = None
+
+        @route("/lesions", vol=True)
+        def _get_lesions(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            org = state.organs  # organes pas encore calculés : pas de champs « organe » ni « physio », l'interface relance /lesions
+            if q["thr"] == "percist":  # seuil de la référence hépatique (SUL) ramené en SUV
+                ref = org is not None and state.liver_ref(suv, org[0], spacing)
+                if not ref:
+                    return self._json({"error": "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."})
+                q["thr"] = ref["seuil_suv"]
+            les = self._lesions(vol, float(q["thr"]), q)
+            state.les_last = (suv, float(q["thr"]), les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
+            rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
+            return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
+
+        @route("/exclzone", vol=True)  # découpes à dessiner sur les vues : bord (mm) et indice z du bas de la tête
+        def _get_exclzone(self, q, vol):
+            org = state.organs
+            hz = self._why(vol, org[0] if org is not None else None, q).head_z
+            return self._json({"edge": float(q.get("edge", 5)), "head_z": hz})
+
+        @route("/percist", vol=True)  # unité (SUL ou repli SUV) et référence hépatique ; les lésions restent dans /lesions
+        def _get_percist(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            org, si = state.organs, state.sul
+            ref, msg = None, ("Référence foie indisponible : pas de CT dans cette séance ; utilisez le seuil manuel." if ctv is None
+                              else "Référence foie : segmentation des organes en cours…" if org is None else "")
+            if org is not None:
+                try:
+                    ref = state.liver_ref(suv, org[0], spacing)
+                except Exception as e:
+                    return self._json({"error": "Référence foie impossible à calculer : utilisez le seuil manuel."})
+                msg = ref["msg"] if ref else "Référence foie indisponible : foie introuvable ou trop petit ; utilisez le seuil manuel."
+            pool = blood_pool_reference(suv, org[0], spacing, si["factor"]) if org is not None else None
+            return self._json({**si, "ref": ref, "ref_msg": msg, "pool": pool, "computing": ctv is not None and org is None})
+
+        @route("/img", vol=True)
+        def _get_img(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            cmap, mode = q.get("cmap", "jet"), q.get("mode", "pet")
+            z = float(q.get("z", 1))
+            if cmap not in CMAPS or mode not in ("pet", "fusion", "ct") or not 1 <= z <= 32:
+                return self.send_error(400)
+            w = 1 / z
+            box = tuple(min(max(float(q.get(k, 0)), 0), 1 - w) for k in ("x0", "y0")) + (w,)
+            org, cmpd, cmpmode = state.organs, state.cmp, q.get("cmp", "a")
+            if cmpmode not in ("a", "b", "swipe", "diff"):
+                return self.send_error(400)
+            if cmpd is None:
+                cmpmode = "a"
+            if cmpmode != "a" and q["view"] == "mip":
+                frame, sp = None, spacing  # le MIP tourné n'existe que pour la séance A : en comparaison, MIP de face
+            else:
+                frame, sp = self._mip_source(q, spacing)
+            if frame is False:
+                return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."}, 503)
+            split = round(min(max(float(q.get("split", 0.5)), 0), 1), 3)
+            b = (cmpd["suv"], cmpd["ctv"]) if cmpd else None
+            labels = org[0] if q.get("organs") == "1" and org else None
+            i = (_angle(int(q["i"])) if cmpmode == "a" else 0) if q["view"] == "mip" else int(q["i"])
+            oa, ob = self._off(q, "oa"), self._off(q, "ob")  # décalages manuels de A et de B
+            fmt = "jpg" if q.get("fmt") == "jpg" else "png"  # jpg : défilement ; png : image au repos (sans perte)
+            key = (q["view"], i, float(q["vmax"]), cmap, mode, float(q.get("alpha", 0.6)), box, self._gen, id(suv), id(ctv),
+                   id(labels), cmpmode, split if cmpmode == "swipe" else 0, id(b[0]) if b else 0, oa, ob, fmt)
+            return self._send(cached(key, lambda: render_study(
+                (suv, ctv), b, cmpmode, split, q["view"], int(q["i"]), float(q["vmax"]), cmap, sp, mode,
+                float(q.get("alpha", 0.6)), box, labels, frame, oa, ob, fmt)),
+                "image/jpeg" if fmt == "jpg" else "image/png")
+
+        @route("/organs", vol=True)
+        def _get_organs(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            org = state.organs
+            nodes = "unavailable" if ctv is None else "ready" if org and state.nodes_of(vol, org[0], compute=False) is not None else "computing"
+            return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing", "nodes": nodes,
+                               "organes": [dict(id=k, **v) for k, v in (org[1] if org else {}).items()]})
+
+        @route("/nodes", vol=True)  # ganglions candidats : détection approximative (règles CT + TEP), à vérifier sur les images
+        def _get_nodes(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            org = state.organs
+            if ctv is None or org is None:
+                return self._json({"status": "unavailable" if ctv is None else "computing", "nodes": []})
+            try:
+                return self._json({"status": "ready", "nodes": state.nodes_of(vol, org[0])})
+            except Exception as e:
+                return self._json({"error": "Détection des ganglions impossible sur cette séance : le reste de l'analyse reste disponible."})
+
+        @route("/organ_at", vol=True)
+        def _get_organ_at(self, q, vol):
+            org = state.organs
+            if not org:
+                return self._json({})
+            lab = _slice_off(org[0], q["view"], int(q["i"]), self._off(q, "oa"))  # les organes suivent la séance A
+            oid = int(lab[min(lab.shape[0] - 1, max(0, int(float(q["fy"]) * lab.shape[0]))),
+                          min(lab.shape[1] - 1, max(0, int(float(q["fx"]) * lab.shape[1])))])
+            return self._json({"nom": ORGANS[oid][0]} if oid in ORGANS else {})
+
+        @route("/measure", vol=True)
+        def _get_measure(self, q, vol):
+            suv, spacing, ctv, patient, folder = vol
+            cmpd = state.cmp if q.get("cmp") == "b" else None  # mesure sur la séance B (déjà recalée) ou sur A
+            suv_m, ctv_m = (cmpd["suv"], cmpd["ctv"]) if cmpd else (suv, ctv)
+            frame, sp = (None, spacing) if (cmpd and q["view"] == "mip") else self._mip_source(q, spacing)
+            if frame is False:
+                return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."})
+            return self._json(measure(suv_m, sp, q["view"], int(q["i"]), float(q["fx"]), float(q["fy"]),
+                                      float(q.get("pct", 50)), ctv_m, q.get("source", "pet"), float(q.get("tol", 50)), frame,
+                                      self._off(q, "ob" if cmpd else "oa")))
 
         # --- pool de N séances (series.py) ---
         def _srs_post(self, path):
@@ -1602,8 +1529,7 @@ def make_handler(state):
                             return A @ np.asarray(se.to_ref(l["vox"], m["folder"])[0], float) + b
                         Ao, bo = se.transform(by_date[o])
                         return A @ np.linalg.solve(Ao, np.asarray(l["seen"][o], float) - bo) + b
-                    qs = {l["id"]: np.asarray(l["seen"][s["date"]], float) if s["date"] in l.get("seen", {})
-                          else np.asarray(l["vox"], float) if is_ref else from_origin(l) for l in les}
+                    qs = {l["id"]: np.asarray(o, float) if (o := origin_of(l, s["date"], is_ref)) is not None else from_origin(l) for l in les}
                     out[s["date"]] = (s, {i: (*se.max_at(s, q, 0.1 if ex[i] else 12), q, ex[i]) for i, q in qs.items()})  # (SUVmax, voxel réduit, voxel plein, exact)
             return out
 
@@ -1673,7 +1599,7 @@ def make_handler(state):
             d0 = vol[3].get("Date de l'examen") if vol else None
             if d0 and not (f and f["key"] == key and f["vol"] is vol[0] and "rows" in f):  # sans suivi : lésions ajoutées depuis cette séance
                 for l in m["lesions"]:
-                    p = l.get("seen", {}).get(d0) or (l.get("vox") if d0 == m["ref_date"] else None)  # séance de référence : voxel de la carte
+                    p = origin_of(l, d0, d0 == m["ref_date"])  # séance d'origine : voxel exact
                     if p and l.get("status") == "valide" and l["id"] not in got.get(d0, {}):
                         got.setdefault(d0, {})[l["id"]] = thumb_crop(vol[0], vol[2], vol[1], p, float(vol[0][tuple(p)]))
             for d, (s, reads) in self._srs_reads(m).items():  # shortcut: recalculé à chaque appel (cubes de quelques ko), pas de cache
@@ -2066,6 +1992,7 @@ def make_handler(state):
         def log_message(self, fmt, *args):  # pas de journal des requêtes (les URL contiennent des chemins de dossiers)
             pass
 
+    H.routes = ROUTES  # lisible par les tests (table de routes sans serveur)
     return H
 
 
