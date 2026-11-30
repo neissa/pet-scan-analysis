@@ -66,7 +66,7 @@ def test_pdf_options_validation():
 
 
 @pytest.mark.parametrize("seances", [["a"], ["a", "b"], ["a", "b", "d:2026-04-01"]])
-@pytest.mark.parametrize("mode", ["aucune", "cochees", "favoris", "toutes"])
+@pytest.mark.parametrize("mode", ["aucune", "cochees", "toutes"])
 def test_export_sections_combinations(srv, seances, mode, monkeypatch):
     texts = _texts(monkeypatch)
     _get_les = json.loads(http_get(srv, "/lesions?thr=2.5"))
@@ -80,7 +80,7 @@ def test_export_sections_combinations(srv, seances, mode, monkeypatch):
         assert any("Séance B non chargée" in x for x in t)
     if "d:2026-04-01" in seances:
         assert any("Date absente de la carte" in x for x in t)
-    if mode in ("cochees", "favoris"):
+    if mode == "cochees":
         assert sum(x == "lésion non retrouvée à ce seuil" for x in t) == 1 and any(x == "1" for x in t) and any(x == "2" for x in t)
     if mode == "toutes":
         assert any(x == "3" for x in t)

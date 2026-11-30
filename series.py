@@ -26,15 +26,17 @@ Cache disque (`calc_cache`, activé par défaut) : la version réduite, sa date 
 l'identité) et chaque alignement (séance + référence) sont gardés ; une séance déjà vue se rajoute sans relire ses fichiers DICOM
 (le volume complet est alors relu à l'affichage de la séance). Hors cache, nombres et volumes restent en mémoire."""
 import hashlib
+import os
 import sys
 import threading
+import time
 
 import numpy as np
 
 import calc_cache
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid
-from patient import read_patient_info, read_sul
-from petscan import _headers, _headers_cache, ct_series, default_ct_uid, load_ct, load_suv
+from patient import pet_files_of, read_patient_info, read_sul
+from petscan import _headers, _headers_cache, ct_choices, ct_series, default_ct_uid, load_ct, load_suv
 from store import date_key
 
 SERIES_MAX = 16                     # séances au plus dans la liste
@@ -170,6 +172,7 @@ class Series:
         self._ltask = self._atask = None    # {"step", "progress"} de la lecture et de l'alignement en cours (deux fils)
         self.rev = 0                        # change à chaque résultat nouveau : URL des images d'évolution
         self._lock, self._thread, self._n, self._loads = threading.RLock(), None, 0, 0  # _loads : ordre de lecture (FIFO)
+        self._warm, self._wthread = [], None  # dossiers dont le volume complet n'est pas encore sur disque : écrits au calme, un à la fois
         self._athread = None                # fil d'alignement : aligne pendant que le fil de lecture lit la séance suivante
 
     # --- liste ---
@@ -423,6 +426,10 @@ class Series:
             q, c = reduce(suv, ctv, k)
             calc_cache.save_reduced(s["folder"], fp, q, c, {"spacing": [float(v) for v in sp], "shape": list(shape), "k": k,
                                                             "suv_max": suv_max, "date": s["date"], "pid": s["pid"]})
+            if fp and not pre and full is not None:  # volume complet aussi sur disque : l'afficher plus tard ne relira pas le DICOM
+                threading.Thread(target=calc_cache.save_full, args=(s["folder"], fp, suv, ctv, sp, full["origin"], full["uid"],
+                                                                    ct_choices(full["cts"], full["origin"]) if full["cts"] else [],
+                                                                    pet_files_of(s["folder"])), daemon=True).start()
         with self._lock:
             if s["removed"]:
                 return
@@ -430,6 +437,8 @@ class Series:
             s.update(status="ready", progress=None, message="", spacing=tuple(float(v) for v in sp), shape=shape, k=k,
                      suv=q, ct=c, suv_max=suv_max, align=None, full=full, loaded=self._loads, fp=fp)
             self.rev += 1
+        if hit is not None and fp and not calc_cache.full_cached(s["folder"], fp):  # réduite connue, volume complet pas encore sur disque
+            self._warm_full(s["folder"], fp)
         del pre, full  # ne reste que la version réduite et, si le budget le permet, `s["full"]`
         suv = ctv = None
         self._evict()
@@ -437,6 +446,41 @@ class Series:
         self._kick()  # la séance est prête : le fil d'alignement la prend sans attendre la fin des lectures
         if self.on_ready:
             self.on_ready(s)
+
+    def _warm_full(self, folder, fp):
+        """Met le volume complet sur disque pour une séance déjà réduite en cache : lu et écrit en arrière-plan, une séance à la
+        fois, seulement quand les lectures et alignements de la liste sont finis (jamais en concurrence avec eux)."""
+        with self._lock:
+            if folder in [f for f, _ in self._warm]:
+                return
+            self._warm.append((folder, fp))
+            if self._wthread is not None:
+                return
+            self._wthread = threading.Thread(target=self._run_warm, daemon=True)
+        self._wthread.start()
+
+    def _run_warm(self):
+        while True:
+            while self.busy:  # la liste lit ou aligne : on attend
+                time.sleep(1.0)
+            with self._lock:
+                if not self._warm:
+                    self._wthread = None
+                    return
+                folder, fp = self._warm.pop(0)
+            try:
+                if calc_cache.full_cached(folder, fp):
+                    continue
+                suv, sp, origin = load_suv(folder)
+                cts = ct_series(folder)
+                uid = default_ct_uid(cts, origin) if cts else None
+                ctv = load_ct(folder, suv.shape, sp, origin, uid, cts)
+                calc_cache.save_full(folder, fp, suv, ctv, sp, origin, uid, ct_choices(cts, origin) if cts else [], pet_files_of(folder))
+            except Exception:  # dossier déplacé ou illisible : pas de cache, rien d'autre
+                pass
+            finally:
+                suv = ctv = None
+                _headers_cache.clear()
 
     def _align(self, s, ref):
         others = [x for x in self.ready() if x is not ref]
@@ -471,7 +515,8 @@ class Series:
 
     def displayed(self, folder):
         """Séance de la liste ouverte dans la visionneuse (même dossier), sinon None."""
-        return next((s for s in self.ready() if folder and s["folder"] == folder), None)
+        norm = lambda f: os.path.normcase(os.path.abspath(f))  # « F:\x » et « F:/x » (ou casse, barre finale) : le même dossier
+        return next((s for s in self.ready() if folder and s["folder"] and norm(s["folder"]) == norm(folder)), None)
 
     def to_ref(self, p, folder):
         """Point p (voxel de la séance affichée) -> (voxel de la référence, exact). Séance affichée hors de la liste :
@@ -510,7 +555,7 @@ class Series:
                     warn.append("Patient différent de la référence d'après les en-têtes DICOM : vérifiez le dossier")
                 out.append({"id": s["id"], "date": s["date"], "status": s["status"], "progress": s["progress"],
                             "message": s["message"], "ref": s is ref, "ref_default": s is oldest, "displayed": s is disp,
-                            "can_show": bool(s["folder"]), "has_ct": s.get("ct") is not None if s["status"] == "ready" else None,
+                            "can_show": bool(s["folder"]), "cache": calc_cache.folder_bytes(s["folder"]) if s["folder"] else 0, "has_ct": s.get("ct") is not None if s["status"] == "ready" else None,
                             "full": bool(s.get("full")), "align": a and {k: v for k, v in a.items() if k not in ("warnings", "ref")},
                             "warnings": warn, **({"name": _name(s["folder"])} if names else {})})
             # mémoire : bytes / budget = versions réduites seules ; mem_* = réduites + volumes complets (indicateur de la page)

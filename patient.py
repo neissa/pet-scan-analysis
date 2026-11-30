@@ -1,6 +1,8 @@
 """Infos patient/examen lues dans les en-têtes DICOM de la série PET.
 Affichage local uniquement : jamais écrites sur disque ni journalisées."""
-from petscan import _scan, _seconds, sul_info
+from pathlib import Path
+
+from petscan import _header, _scan, _seconds, sul_info
 
 AGE_UNITS = {"Y": "ans", "M": "mois", "W": "sem.", "D": "j"}
 SEX = {"M": "Homme", "F": "Femme", "O": "Autre"}
@@ -21,7 +23,7 @@ def _name(s):  # Famille^Prénom -> Prénom FAMILLE
     return " ".join(p for p in (given, parts[0].upper()) if p)
 
 
-def patient_info(headers):
+def patient_info(headers, acq_min=None):
     """headers : en-têtes pydicom de la série PET. Retourne {libellé: texte} ; les champs absents sont omis."""
     if not headers:
         return {}
@@ -51,7 +53,7 @@ def patient_info(headers):
         put("Activité injectée", f"{float(g(rp, 'RadionuclideTotalDose')) / 1e6:.0f} MBq" if g(rp, "RadionuclideTotalDose") else "")
         inj = g(rp, "RadiopharmaceuticalStartTime")
         put("Heure d'injection", _time(inj) if inj else "")
-        acq = [g(s, "AcquisitionTime") for s in headers if g(s, "AcquisitionTime")]
+        acq = [acq_min] if acq_min else [g(s, "AcquisitionTime") for s in headers if g(s, "AcquisitionTime")]
         if inj and acq:  # temps d'incorporation = début d'acquisition - injection
             put("Incorporation", f"{((min(_seconds(a) for a in acq) - _seconds(inj)) % 86400) / 60:.0f} min")
     put("Établissement", g(h, "InstitutionName"))
@@ -64,6 +66,29 @@ def read_patient_info(folder):
     """Infos de la plus grande série PET du dossier (même règle que `load_suv`) ; {} s'il n'y en a pas."""
     series = _scan(folder, "PT")
     return patient_info([h for _, h in max(series.values(), key=len)]) if series else {}
+
+
+def pet_files_of(folder):
+    """{file, acq} de la plus grande série PET : son premier fichier (relatif au dossier) et l'heure d'acquisition la plus précoce.
+    Suffisant pour relire patient et SUL sans parcourir tout le dossier ; ni nom ni identité."""
+    series = _scan(folder, "PT")
+    if not series:
+        return {}
+    hs = max(series.values(), key=len)
+    acq = [str(h.get("AcquisitionTime", "") or "").strip() for _, h in hs]
+    acq = [a for a in acq if a]
+    return {"file": str(Path(hs[0][0]).relative_to(folder)), "acq": min(acq, key=_seconds) if acq else ""}
+
+
+def read_patient_sul(folder, pet):
+    """(infos patient, `sul_info`) d'après un seul fichier PET (`pet_files_of`) : ~0,01 s au lieu de ~5 s à froid ; None si le fichier
+    manque (dossier modifié : relire alors tout le dossier)."""
+    if not pet or not pet.get("file"):
+        return None
+    h = _header(Path(folder) / pet["file"])
+    if h is None:
+        return None
+    return patient_info([h], pet.get("acq")), sul_info(h.get("PatientWeight"), h.get("PatientSize"), h.get("PatientSex"))
 
 
 def read_sul(folder):

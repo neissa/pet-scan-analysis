@@ -124,6 +124,89 @@ def load(folder, kind, fp):
     return None
 
 
+# --- volume complet (affichage d'une séance sans relire le DICOM) ---
+# Deux fichiers .npy bruts, sans compression (relire 370 Mo prend ~0,1 s contre ~8 s de lecture DICOM + rééchantillonnage du CT) : SUV
+# float32 sans perte et CT int16. Aucune identité : le patient et le facteur SUL sont relus dans les en-têtes (0,3 s). Le disque peut
+# être plein : on n'écrit que s'il reste le double de la taille, et un échec laisse seulement le cache absent.
+def _npy(path, a):
+    with open(path, "wb") as f:
+        np.save(f, a)
+
+
+def full_cached(folder, fp):
+    return bool(fp) and any(_manifest(d).get("full") == fp for d in (_inside(folder), _outside(folder)))
+
+
+def save_full(folder, fp, suv, ct, spacing, origin, uid, choices, pet=None):
+    """Enregistre le volume complet : suv (float32), ct (int16 ou None) et ce qu'il faut pour le remonter sans le DICOM (espacement,
+    origine DICOM, série CT choisie, séries CT proposées). Sans effet si le cache est inactif, déjà écrit ou si le disque est trop juste."""
+    if not fp or full_cached(folder, fp):
+        return
+    try:
+        d = _slot(folder)
+        need = suv.nbytes + (0 if ct is None else ct.nbytes)
+        if shutil.disk_usage(d).free < 2 * need:
+            return
+        _atomic(d / "full_suv.npy", lambda t: _npy(t, np.ascontiguousarray(suv, np.float32)))
+        if ct is not None:
+            _atomic(d / "full_ct.npy", lambda t: _npy(t, np.ascontiguousarray(ct, np.int16)))
+        meta = {"spacing": [float(v) for v in spacing], "origin": [[float(v) for v in origin[0]], float(origin[1]), float(origin[2])],
+                "uid": uid, "has_ct": ct is not None, "choices": choices, "pet": pet or {}}
+        _atomic(d / "full.json", lambda t: t.write_text(json.dumps(meta), encoding="utf-8"))
+        m = _manifest(d)
+        m["full"] = fp
+        _atomic(d / MANIFEST, lambda t: t.write_text(json.dumps(m), encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def open_full(folder, fp):
+    """Volume complet en lecture seule, projeté en mémoire (np.memmap : seul ce qu'on lit est chargé, quelques ko pour une vignette) :
+    {suv, ct (ou None), spacing} ou None. À lâcher (del) dès que le recadrage est fait : Windows verrouille un fichier projeté."""
+    if not fp:
+        return None
+    for d in (_inside(folder), _outside(folder)):
+        if _manifest(d).get("full") == fp:
+            try:
+                meta = json.loads((d / "full.json").read_text(encoding="utf-8"))
+                return {"suv": np.load(d / "full_suv.npy", mmap_mode="r"), "spacing": tuple(meta["spacing"]),
+                        "ct": np.load(d / "full_ct.npy", mmap_mode="r") if meta["has_ct"] else None}
+            except (OSError, ValueError, KeyError):
+                return None
+    return None
+
+
+def set_pet(folder, fp, pet):
+    """Ajoute le fichier PET de référence à un volume complet écrit sans elle (ancienne version) : relu vite ensuite."""
+    for d in (_inside(folder), _outside(folder)):
+        if _manifest(d).get("full") == fp:
+            try:
+                meta = json.loads((d / "full.json").read_text(encoding="utf-8"))
+                meta["pet"] = pet
+                _atomic(d / "full.json", lambda t: t.write_text(json.dumps(meta), encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            return
+
+
+def load_full(folder, fp):
+    """{suv, ct (ou None), spacing, origin, uid, choices} enregistrés sous l'empreinte `fp`, sinon None."""
+    if not fp:
+        return None
+    for d in (_inside(folder), _outside(folder)):
+        if _manifest(d).get("full") == fp:
+            try:
+                meta = json.loads((d / "full.json").read_text(encoding="utf-8"))
+                suv = np.load(d / "full_suv.npy")
+                ct = np.load(d / "full_ct.npy") if meta["has_ct"] else None
+                o = meta["origin"]
+                return {"suv": suv, "ct": ct, "spacing": tuple(meta["spacing"]), "origin": (np.array(o[0]), o[1], o[2]),
+                        "uid": meta["uid"], "choices": meta["choices"], "pet": meta.get("pet", {})}
+            except (OSError, ValueError, KeyError):
+                return None
+    return None
+
+
 # --- les trois résultats ---
 
 def save_organs(folder, fp, res):
@@ -197,6 +280,27 @@ def files(folders):
         owner = d.parent.name if d.name == NAME else d.name
         out += [{"nom": f"{owner}/{p.name}", "octets": p.stat().st_size} for p in sorted(d.iterdir()) if p.is_file()]
     return out
+
+
+def folder_bytes(folder):
+    """Octets du cache d'UN dossier (à côté du TEP et dans store.DIR), sans parcourir le reste."""
+    n = 0
+    for d in (_inside(folder), _outside(folder)):
+        try:
+            n += sum(p.stat().st_size for p in d.iterdir() if p.is_file())
+        except OSError:
+            pass
+    return n
+
+
+def clean_folder(folder):
+    """Supprime le cache de CE dossier seulement (à côté du TEP et dans store.DIR) ; renvoie le nombre de fichiers."""
+    n = 0
+    for d in (_inside(folder), _outside(folder)):
+        if d.is_dir():
+            n += sum(1 for p in d.iterdir() if p.is_file())
+            shutil.rmtree(d, ignore_errors=True)
+    return n
 
 
 def clean(folders):

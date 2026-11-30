@@ -339,7 +339,7 @@ def _between(a, b):
 
 def test_page_sessions_modal_pool_only_ab_selectors_and_memory():
     m = _between('<dialog id="ux2-sessions"', "</dialog>")
-    for i in ("sfolder", "srs-add", "srs-list", "srs-msg", "srs-reset", "srs-cancel", "srs-names", "srs-mem", "srs-memm",
+    for i in ("sfolder", "srs-add", "srs-list", "srs-msg", "srs-reset", "srs-cancel",
               "folder", "open", "srs-a", "srs-b", "cload"):
         assert f'id="{i}"' in m, i
     assert '<select id="srs-a"' in m and '<select id="srs-b"' in m and '<input id="folder" type="hidden">' in m   # A et B : pool
@@ -347,7 +347,6 @@ def test_page_sessions_modal_pool_only_ab_selectors_and_memory():
     for gone in ("srs-addcur", "cfolder", "srs-evodlg", "srs-evobtn", 'id="srs-evo"', "/srs/img", "/compare?folder", "openFolder"):
         assert gone not in PAGE, gone                                            # ajout de la séance affichée, Évolution globale
     assert '"/srs/compare", { id }' in PAGE and 'srsPost("/srs/show", { id })' in PAGE
-    assert "mem_used" in PAGE and "mem_budget" in PAGE                           # indicateur de mémoire
     assert '["sfolder", () => srsAddFolder()]' in PAGE                          # sélecteur natif : champ du pool
     assert '"s:" + s.id' in PAGE                                                 # séances de la liste dans l'export PDF
     java = (Path(__file__).parent / "android/app/src/main/java/fr/petscan/MainActivity.java").read_text(encoding="utf-8")

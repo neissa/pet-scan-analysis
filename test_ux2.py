@@ -33,19 +33,27 @@ def test_modals_keep_ids_and_pdf_contract():
     assert 'id="pdfanon" checked' in d and 'id="pdf"' in d and "Annuler" in d and 'id="ux2-pdfsess"' in d and 'id="ux2-pdfles"' in d
     assert "toutes_lesions" not in PAGE and "toutes_seances" not in PAGE
     assert '"d:" + ux2Iso(d)' in PAGE and 'lesions: { mode, ids: mode === "suivies" ? [] : ux2PdfLesions()[mode].map(l => l.peak) }' in PAGE
-    for k in ("aucune", "cochees", "favoris", "toutes", "suivies"):
+    for k in ("aucune", "cochees", "toutes", "suivies"):
         assert f'["{k}", ' in PAGE, k
     assert "sans_identite: state.sans_identite, ...opts" in PAGE
     assert '$("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions")' in PAGE
     assert "showModal()" in PAGE and 'if ($("ux2-sessions").open) $("ux2-sessions").close()' in PAGE
 
 
-def test_favorite_star_contrast_and_shape():
-    """Favori : ★ pleine + couleur --fav (sombre / clair), ☆ sinon, aria-pressed ; jamais barrée sur une ligne exclue."""
-    assert ":root { --fav: #ffd60a; } :root[data-theme=light] { --fav: #7a4f00; }" in PAGE
-    assert '#tbl td.fav button.favb[aria-pressed=true]' in PAGE and 'aria-pressed="${!!l.fav}"' in PAGE
-    assert '${l.fav ? "★" : "☆"}' in PAGE and "tr.excl td:not(.ok):not(.fav)" in PAGE
-    assert PAGE.count('class="ux2-star"') >= 3  # filtre, en-tête de colonne, choix de l'export
+def test_favorites_removed():
+    """Plus de favoris : ni étoile, ni filtre « Favoris », ni mode d'export ; les choix ✓ restent."""
+    for s in ("favb", "toggleFav", "favSet", "--fav", 'name="relf" value="fav"', "ux2-star"):
+        assert s not in PAGE, s
+    assert "const valKey" in PAGE
+
+
+def test_threshold_gear_and_exclusions_layout():
+    """Roue à côté du seuil (ouvre les réglages), zones exclues après le seuil et contenant « Masquer les excrétions »."""
+    sec = PAGE[PAGE.index("<summary>Points de fixation</summary>"):]
+    assert sec.index('id="thrgear"') < sec.index('id="detset"') < sec.index('id="exclset"') < sec.index('id="tbl"')
+    ex = sec[sec.index('id="exclset"'):sec.index("</section>", sec.index('id="exclset"'))]
+    assert 'id="card-seuil"' in sec and sec.index('id="card-seuil"') < sec.index('id="thrgear"')
+    assert 'id="hidephysio"' in ex and 'id="exedge"' in ex and 'id="exbone"' in ex and 'id="exspleen"' in ex
 
 
 def test_shortcuts_tab_replaces_help_dialog():
@@ -83,7 +91,7 @@ def test_data_panel_toolbar_and_evolution_contract():
     assert 'id="alphabox" title=' in PAGE and '$("alphabox").hidden' not in PAGE
     assert "if (autoCenter && cmpReady) autoAlign(true);" in PAGE and '$("autoalign").onclick = () => autoAlign();' in PAGE
     assert 'class="thb"' in PAGE and "goDate(b.dataset.d" in PAGE and "return watch();" in PAGE
-    assert '<td class="evo">' in PAGE and 'data-op="evo"' in PAGE and "/srs/evo?c=" in PAGE and 'id="evodlg"' in PAGE
+    assert '<td class="evo">' in PAGE and '["evo", "line-chart-line"' in PAGE and "/srs/evo?c=" in PAGE and 'id="evodlg"' in PAGE
 
 
 def test_threshold_status_block():
@@ -92,7 +100,7 @@ def test_threshold_status_block():
     assert sec.index('id="ux2-thr"') < sec.index('id="thrmode"')
     assert 'id="ux2-thr" class="ux2-thr" aria-live="polite" aria-busy="false"' in PAGE
     assert "@media (prefers-reduced-motion: reduce) { .ux2-indet i { animation: none" in PAGE
-    for s in ("Calcul du seuil PERCIST en cours : segmentation du foie…", "Seuil utilisé : ", "PERCIST : 1,5 × ",
+    for s in ("Calcul du seuil PERCIST en cours : segmentation du foie", "Seuil utilisé : ", "PERCIST : 1,5 × ",
               "Référence foie indisponible → seuil manuel", "Détection des lésions…", "détectée"):
         assert s in PAGE, s
 

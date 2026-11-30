@@ -5,6 +5,7 @@ viewer.py et index.html ne connaissent aucune méthode : ils lisent `catalog()`,
 from dataclasses import dataclass
 
 import relevance
+from store import date_key
 
 CANCERS = {"dsrct": "Sarcome desmoplastique à petites cellules rondes", "general": "Autre / général"}
 MENTION = "Aide à la lecture calculée sur les lésions suivies : ce n'est pas un avis médical. Recherche uniquement."
@@ -122,6 +123,22 @@ def pertinence(ref, dates, last):
     return {"moyenne": round(sum(sc) / len(sc)), "max": max(sc), "lesions": out, "libelle": relevance.LIBELLE}
 
 
+def sequence(meth, ref, dates):
+    """Avis de séance à séance : chaque date comparée à la PRÉCÉDENTE (la précédente sert de référence), dans l'ordre
+    chronologique ; [{de, a, statut, libelle, texte, ...}]. Les lésions déjà présentes à la date précédente (retenues
+    depuis la référence ou ajoutées avant elle) sont comparées, celles ajoutées plus tard comptent comme nouvelles.
+    Le dernier élément est l'avis de la dernière séance, donné à titre d'information (l'avis officiel reste vs la référence)."""
+    ds = list(dates)
+    out = []
+    for prev, cur in zip(ds, ds[1:]):
+        les = [{**l, "since": prev} if date_key(l.get("since", ref["date"])) <= date_key(prev) else l for l in ref["lesions"]]
+        r = meth.compare({**ref, "date": prev, "lesions": les}, {prev: dates[prev], cur: dates[cur]}, {})
+        x = (r.get("details") or [{}])[-1]
+        out.append({"de": prev, "a": cur, "statut": r.get("statut"), "libelle": r.get("libelle"), "texte": x.get("texte", ""),
+                    "variation_pct": x.get("variation_pct"), "nouvelles": x.get("nouvelles", []), "avertissements": r.get("avertissements", [])})
+    return out
+
+
 def avis(m, dates, contexte=None):
     """Avis de statut de la carte `m` (store) ; dates : {date: mesures} dans l'ordre chronologique, référence comprise.
     Sans choix mémorisé : type « Autre / général » et sa méthode par défaut."""
@@ -140,4 +157,5 @@ def avis(m, dates, contexte=None):
         if d != ref["date"] and (e.get("spacing") or not e.get("provisoire")):
             r["avertissements"] = [*r.get("avertissements", []), *_grille(sp0, e.get("spacing"), d)]
     last = {**(r.get("details") or [{}])[-1], "cibles": r.get("cibles", [])}
-    return {**r, "choix": ch, "methode": meth.nom, "mention": MENTION, "reserve": RESERVE, "pertinence": pertinence(ref, dates, last)}
+    seq = sequence(meth, ref, dates)
+    return {**r, "sequence": seq, "derniere": seq[-1] if seq else None, "choix": ch, "methode": meth.nom, "mention": MENTION, "reserve": RESERVE, "pertinence": pertinence(ref, dates, last)}

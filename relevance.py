@@ -3,6 +3,7 @@
 annotée ; ce n'est ni une probabilité calibrée ni un avis médical. Score = BASE + somme des points des critères, borné à
 [0, 100] (et plafonné à EXCLU_MAX pour une lésion exclue par l'utilisateur). Un critère non évaluable vaut 0 point."""
 from organs import ORGANS, PHYSIO
+from petscan import EXCL_EDGE, EXCL_HEAD
 
 LIBELLE = "indice de pertinence (heuristique, pas une probabilité calibrée ni un avis médical)"
 PHYSIO_NOMS = {ORGANS[k][0] for k in PHYSIO}
@@ -19,8 +20,13 @@ VOL_GROS_ML, VOL_OK = 50.0, 5           # 1–50 ml : taille plausible ; au-del�
 VOL_CONTRASTE, VOL_PIC_MIN = CONTRASTE_ZERO, 0.5
 VOL_FENETRE = -10                       # « volume limité à la fenêtre » : région qui fuit (organe, fond)
 PIC_NET, PIC_NET_PTS, PIC_MOU, PIC_MOU_PTS, PLATEAU_PTS = 1.6, 8, 1.3, 3, -5  # SUVmax / SUVmean
+# Pic focal intense : SUVmax très élevé ET très pointu (urine dans un uretère ou un calice, artefact), pas une lésion. Réglé sur la
+# sélection d'une séance réelle : les 5 points intenses écartés (SUVmax 17-61, SUVmax/SUVmean 2,1-4,2) en relèvent, aucun des 294 points
+# gardés (SUVmax <= 12, rapport < 1,6) ; le bonus « pic isolé » les favorisait avant.
+SPIKE_SUV, SPIKE_Q, SPIKE_PTS = 15.0, 2.0, -30
 LOC_DANS, LOC_CONTACT, LOC_PRES = -45, -35, -15  # dans / au contact / à ≤ 15 mm d'un organe à fixation physiologique
 EXCRETION = -30
+ZONE_EXCLUE = -50                       # pic au bord du champ ou dans la tête (champ « exclu » de la lésion, réglages « Zones exclues »)
 HU_TISSU, HU_TISSU_PTS = (-200, 300), 5
 HU_AIR, HU_AIR_PTS = -500, -15          # air : fixation hors tissu (recalage, artefact)
 HU_OS, HU_OS_PTS = 700, -5              # os cortical dense
@@ -90,8 +96,11 @@ def score(lesion, ctx=None):
     mean = lesion.get("suv_mean")
     if mean:
         q = lesion["suv_max"] / mean
-        add("pic isolé (SUVmax / SUVmean)", f"{q:.2f}".replace(".", ","),
-            PIC_NET_PTS if q >= PIC_NET else PIC_MOU_PTS if q >= PIC_MOU else PLATEAU_PTS)
+        spike = lesion["suv_max"] >= SPIKE_SUV and q >= SPIKE_Q
+        add("pic isolé (SUVmax / SUVmean)", f"{q:.2f}".replace(".", ",") + (" ; bonus non retenu : pic focal intense" if spike else ""),
+            0 if spike else PIC_NET_PTS if q >= PIC_NET else PIC_MOU_PTS if q >= PIC_MOU else PLATEAU_PTS)
+        if spike:
+            add("pic focal intense (excrétion ou artefact probable)", f"SUVmax {lesion['suv_max']:.1f}".replace(".", ","), SPIKE_PTS)
     else:
         add("pic isolé (SUVmax / SUVmean)", NE, 0)
 
@@ -99,6 +108,9 @@ def score(lesion, ctx=None):
 
     if excr:
         add("excrétion possible", "oui", EXCRETION)
+
+    if lesion.get("exclu") in (EXCL_EDGE, EXCL_HEAD):
+        add("zone exclue", lesion["exclu"], ZONE_EXCLUE)
 
     hu = ctx.get("hu")
     if hu is None:

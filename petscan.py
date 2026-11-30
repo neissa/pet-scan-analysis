@@ -1,5 +1,7 @@
 """TEP (PET) injecté : série DICOM -> volume SUV -> statistiques par lésion."""
 import argparse
+import atexit
+import multiprocessing
 import os
 import sys
 import threading
@@ -73,7 +75,26 @@ def _get_pool():
 
 
 def _worker_init():
-    """Exécuté au démarrage de chaque processus de lecture : force l'import de ce module (donc de pydicom, numpy, scipy)."""
+    """Exécuté au démarrage de chaque processus de lecture : force l'import de ce module (donc de pydicom, numpy, scipy), et
+    le fait mourir avec l'appli : si le processus parent disparaît (arrêt brutal, fenêtre fermée), il se termine seul."""
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch():
+        while parent.is_alive():
+            time.sleep(1.0)
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def _close_pool():
+    """Arrêt propre à la sortie de l'appli : plus aucun processus de lecture ne reste."""
+    if _pool is not None:
+        _pool.shutdown(wait=False, cancel_futures=True)
+
+
+atexit.register(_close_pool)
 
 
 def warm_pool():
@@ -398,26 +419,45 @@ def analyze(suv, voxel_ml, thr=2.5, spacing=None, factor=1.0, organs=None, margi
 
 
 # Zones exclues de l'analyse des lésions (réglages de la page) : la lésion est signalée (raison), jamais supprimée
-EXCL_EDGE, EXCL_HEAD, EXCL_PEG = "bord du champ", "tête", "moelle/rate (pegfilgrastim)"
-EXCL_ZONES = (EXCL_EDGE, EXCL_HEAD, EXCL_PEG)
+EXCL_EDGE, EXCL_HEAD, EXCL_BONE, EXCL_SPLEEN = "bord du champ", "tête", "moelle osseuse (pegfilgrastim)", "rate (pegfilgrastim)"
+EXCL_ZONES = (EXCL_EDGE, EXCL_HEAD, EXCL_BONE, EXCL_SPLEEN)
 HEAD_MM = 200  # tête sans cerveau segmenté : hauteur comptée depuis le haut du volume (tête vers les z croissants)
 
 
-def excluder(shape, spacing, labels=None, edge_mm=5.0, head=False, peg=False, head_mm=HEAD_MM):
+def _neck_z(labels, body, spacing):
+    """Indice z (grille TEP) du cou : coupe de plus petite surface du corps (`body`, masque au pas 2) entre 80 et 280 mm au-dessus
+    du sommet des poumons ; None sans poumons, sans masque ou hors du volume."""
+    if labels is None or body is None:
+        return None
+    zl = np.flatnonzero(np.isin(labels, (1, 2)).any(axis=(1, 2)))
+    if not zl.size:
+        return None
+    k = 2 * spacing[0]
+    lo, hi = int((zl[-1] + 80 / spacing[0]) // 2), min(body.shape[0], int((zl[-1] + 280 / spacing[0]) // 2) + 1)
+    if hi - lo < 3:
+        return None
+    area = body.sum(axis=(1, 2))[lo:hi]
+    return int((lo + int(np.argmin(area))) * 2)
+
+
+def excluder(shape, spacing, labels=None, edge_mm=5.0, head=False, bone=False, spleen=False, head_mm=0, body=None):
     """Fonction pic (z, y, x) -> raison d'exclusion (EXCL_*) ou None. edge_mm : pic à ≤ edge_mm du bord du volume TEP
-    (0 = désactivé). head : tête = au-dessus du bas du cerveau segmenté (étiquette 9), sinon les head_mm du haut du volume
-    (au moins 100 mm au-dessus du sommet des poumons s'ils sont segmentés). peg : moelle osseuse et rate (hyperplasie sous
-    G-CSF) : pic dans la rate (5), l'os (10) ou une cavité de l'os dans sa coupe (≤ 60 mm) ; sans organes, rien.
+    (0 = désactivé). head : tête = au-dessus du bas du cerveau segmenté (étiquette 9) si head_mm = 0, sinon les head_mm du haut du volume (réglage manuel ; HEAD_MM sans cerveau)
+    (au moins 100 mm au-dessus du sommet des poumons s'ils sont segmentés). bone : moelle osseuse, spleen : rate (hyperplasie sous
+    G-CSF, options séparées) : pic dans l'os (10) ou une cavité de l'os dans sa coupe (≤ 60 mm) / dans la rate (5) ; sans organes, rien.
     Heuristique non validée cliniquement."""
     hz = None
     if head:
-        zb = np.flatnonzero((labels == 9).any(axis=(1, 2))) if labels is not None else np.array([], int)
-        if zb.size:
+        zb = np.flatnonzero((labels == 9).any(axis=(1, 2))) if labels is not None and not head_mm else np.array([], int)
+        if zb.size:  # hauteur non réglée (0) : bas du cerveau segmenté
             hz = int(zb[0])
-        else:
-            hz = shape[0] - round(head_mm / spacing[0])
-            zl = np.flatnonzero(np.isin(labels, (1, 2)).any(axis=(1, 2))) if labels is not None else zb
-            if zl.size:
+        else:        # hauteur réglée à la main, ou pas de cerveau segmenté (HEAD_MM)
+            hz = shape[0] - round((head_mm or HEAD_MM) / spacing[0])
+            neck = _neck_z(labels, body, spacing) if not head_mm else None
+            if neck is not None:  # automatique sans cerveau segmenté : le cou, section du corps la plus étroite au-dessus des poumons
+                hz = neck
+            zl = np.flatnonzero(np.isin(labels, (1, 2)).any(axis=(1, 2))) if labels is not None and not head_mm else zb
+            if zl.size and neck is None:  # repli automatique seulement : garde-fou poumons ; un réglage manuel est respecté tel quel
                 hz = max(hz, int(zl[-1]) + round(100 / spacing[0]))
     h = [round(30 / s) for s in spacing[1:]]
 
@@ -427,13 +467,17 @@ def excluder(shape, spacing, labels=None, edge_mm=5.0, head=False, peg=False, he
             return EXCL_EDGE
         if hz is not None and p[0] >= hz:
             return EXCL_HEAD
-        if peg and labels is not None:
-            if labels[tuple(p)] in (5, 10):
-                return EXCL_PEG
-            y0, x0 = max(0, p[1] - h[0]), max(0, p[2] - h[1])
-            if ndimage.binary_fill_holes(labels[p[0], y0:p[1] + h[0] + 1, x0:p[2] + h[1] + 1] == 10)[p[1] - y0, p[2] - x0]:
-                return EXCL_PEG
+        if labels is not None:
+            if spleen and labels[tuple(p)] == 5:
+                return EXCL_SPLEEN
+            if bone:
+                if labels[tuple(p)] == 10:
+                    return EXCL_BONE
+                y0, x0 = max(0, p[1] - h[0]), max(0, p[2] - h[1])
+                if ndimage.binary_fill_holes(labels[p[0], y0:p[1] + h[0] + 1, x0:p[2] + h[1] + 1] == 10)[p[1] - y0, p[2] - x0]:
+                    return EXCL_BONE
         return None
+    why.head_z = hz  # indice z du bas de la tête (None si non exclue), pour la dessiner
     return why
 
 

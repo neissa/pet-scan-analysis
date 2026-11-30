@@ -234,3 +234,28 @@ def test_voxel_absent_avertissement_discret():
     assert r["statut"] == avis_voxel(SP)["statut"]
     r = avis_voxel(None, provisoire=True)  # séance affichée non enregistrée : rien à signaler sur son espacement
     assert not [w for w in r["avertissements"] if "voxel" in w]
+
+
+def test_avis_sequence_pairs_global_and_last():
+    D2 = "01/10/2026"
+    m = {"ref_date": R, "lesions": [les("L1")], "unit": "SUL", "analyse": {"cancer": "general", "methode": "percist"}}
+    dates = {R: {"values": {"L1": v(10)}, "acq": ACQ, "liver": LIV, "unit": "SUL"},
+             D: {"values": {"L1": v(5)}, "acq": ACQ, "liver": LIV, "unit": "SUL"},      # -50 % vs référence : RMP
+             D2: {"values": {"L1": v(8)}, "acq": ACQ, "liver": LIV, "unit": "SUL"}}     # +60 % vs la séance précédente : PMP ; -20 % vs réf.
+    a = methods.avis(m, dates)
+    assert a["statut"] == "MMS"                                                         # global : dernière date vs référence
+    assert [(s["de"], s["a"], s["statut"]) for s in a["sequence"]] == [(R, D, "RMP"), (D, D2, "PMP")]
+    assert a["derniere"] == a["sequence"][-1] and a["derniere"]["a"] == D2              # avis de la dernière séance, pour information
+    assert methods.avis(m, {R: dates[R]})["sequence"] == []
+
+
+def test_sequence_lesion_added_later_is_new_only_after_its_date():
+    D2 = "01/10/2026"
+    L = [les("L1"), les("L2", D)]                                                       # L2 ajoutée à la 2e séance
+    m = {"ref_date": R, "lesions": L, "unit": "SUL", "analyse": {"cancer": "general", "methode": "percist"}}
+    base = {"acq": ACQ, "liver": LIV, "unit": "SUL"}
+    dates = {R: {"values": {"L1": v(10)}, **base}, D: {"values": {"L1": v(9), "L2": v(8)}, **base},
+             D2: {"values": {"L1": v(9), "L2": v(8)}, **base}}
+    s = methods.avis(m, dates)["sequence"]
+    assert s[0]["nouvelles"] == ["L2"] and s[0]["statut"] == "PMP"                      # nouvelle à la 2e séance
+    assert s[1]["nouvelles"] == [] and s[1]["statut"] == "MMS"                          # déjà connue à la 2e : comparée à elle-même

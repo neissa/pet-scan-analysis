@@ -36,8 +36,13 @@
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
   /* En-tête : une ligne, outils à gauche, icônes Séances / PDF / Réglages à droite (ux2) ; .tb-lead : lignes A et B de la modale « Séances » */
-  .toolbar { position: sticky; top: 0; z-index: 5; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 52px; padding: 8px 16px;
+  .toolbar { --tb-h: 32px; position: sticky; top: 0; z-index: 5; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 52px; padding: 10px 16px;
              background: var(--surface); border-bottom: 1px solid var(--line); }
+  @media (pointer: coarse) { .toolbar { --tb-h: 44px; } }
+  /* même hauteur pour tous les contrôles de la barre (liste, boutons, icônes, curseurs) : une seule ligne de base, rien de décalé */
+  .toolbar select, .toolbar button, .toolbar input[type=range] { box-sizing: border-box; height: var(--tb-h); min-height: var(--tb-h); margin: 0; }
+  .toolbar select, .toolbar button { padding-top: 0; padding-bottom: 0; }
+  .toolbar .ux2-icon { min-width: var(--tb-h); padding: 0 6px; }
   .tb-lead, .tb-trail { display: flex; align-items: center; gap: 8px; flex: 1 1 300px; min-width: 0; }   /* 300 px : passe à la ligne plutôt que de se chevaucher */
   .tb-lead > b { color: var(--label-2); white-space: nowrap; }
   .tb-trail { justify-content: flex-end; flex: 0 1 auto; margin-left: auto; }   /* toujours calé à droite, même seul sur sa ligne (menu Réglages dans l'écran) */
@@ -68,9 +73,11 @@
   #autoopts { display: flex; align-items: center; gap: 16px; }
   .tools .row { display: flex; align-items: center; gap: 8px; margin: 0; }
   .tools .row > span { display: inline; white-space: nowrap; }
-  #pctbox, #tolbox, #alphabox { flex-direction: column; align-items: stretch; gap: 2px; }   /* texte au-dessus, curseur dessous */
-  .tools .row input[type=range] { width: 140px; }
-  #autocenter { margin-left: auto; }   /* Autocentrage et Réinitialiser le zoom : à droite de la ligne d'outils */
+  /* libellé et curseur sur la même ligne que les autres contrôles ; largeur du libellé fixe (la valeur change sans décaler le curseur) */
+  #pctbox > span, #tolbox > span, #alphabox > span { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #pctbox > span { min-width: 12em; } #tolbox > span { min-width: 10.5em; } #alphabox > span { min-width: 8.4em; }   /* pire cas mesuré : 11,96 / – / 8,31 em */
+  .tools .row input[type=range] { width: 108px; }
+  .tb-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }   /* Autocentrage + Réinitialiser le zoom : ensemble, à droite de la ligne d'outils */
   #gear[aria-expanded=true] { background: var(--hover); }
   /* hiérarchie : « Charger » (A) est l'action primaire ; séance B et export, secondaires, en libellés plus discrets */
   .tb-sec > b, .tb-sec .check { color: var(--label-2); font-weight: 500; }
@@ -204,8 +211,15 @@
   td.ok { text-align: center; } td.ok input { margin: 0; width: 16px; height: 16px; }   /* la cellule entière bascule la case */
   th[data-k], tr.les td { padding-top: 6px; padding-bottom: 6px; }   /* en-têtes triables et lignes cliquables : 28 px au moins */
   td.rel summary { padding: 4px 0; }
-  details.subsec { margin-top: 8px; } details.subsec > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; color: var(--label-2); }
+  details.subsec { margin-top: 8px; } details.subsec > summary::before { content: "▸"; margin-right: 6px; } details[open].subsec > summary::before { content: "▾"; }
+  details.subsec > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; color: var(--label-2); }
   #nodetbl button { padding: 0 8px; font-size: 12px; }   /* ganglions candidats : tient dans la colonne, cible de 28 px */
+  #ftbl td { vertical-align: top; } #ftbl .fc > div { height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ftbl .fc .lab { color: var(--label-2); font-size: 11px; } #ftbl .fc .nm { font-weight: 600; }
+  #ftbl .tr-up { color: var(--up); } #ftbl .tr-down { color: var(--down); } #ftbl .wi { cursor: help; }
+  #rowmenu { position: fixed; z-index: 30; min-width: 190px; padding: 4px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+  #rowmenu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; background: none; color: var(--label); text-align: left; cursor: pointer; border-radius: 6px; }
+  #rowmenu button:hover, #rowmenu button:focus-visible { background: var(--hover); } #rowmenu button.danger { color: var(--down); }
   #ftbl td.ok { white-space: nowrap; text-align: right; } #ftbl td.ok button + button { margin-left: 6px; }   /* icônes alignées à droite, espacées */
   .mrow .acts { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }
   #ftbl button { padding: 0; min-width: 28px; }   /* actions d'une lésion suivie : 28 × 28 px */
@@ -218,11 +232,18 @@
   td.rel b { display: inline-block; min-width: 2.2em; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; text-align: center; }
   .rel-haute { color: var(--s3); } .rel-moyenne { color: var(--warn); } .rel-faible { color: var(--label-3); }
   td.rel ul { margin: 2px 0 0; padding-left: 14px; color: var(--label-2); white-space: normal; min-width: 220px; }
-  tr.excl td:not(.ok):not(.fav) { color: var(--label-3); text-decoration: line-through; }   /* l'étoile reste lisible (ux2) */   /* point exclu (physiologique ou décoché) */
+  tr.excl td:not(.ok) { color: var(--label-3); text-decoration: line-through; }   /* point exclu (physiologique ou décoché) */
   /* --- Parcours guidé du suivi : 1 Référence → 2 Appliquer → 3 Avis ; l'état se lit au texte et à la forme (pas à la couleur seule) --- */
-  .steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 8px 0 12px; padding: 0; }
-  .steps li { position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--label-2); }
-  .steps li:not(:last-child)::after { content: "→" / ""; position: absolute; right: -14px; top: 12px; color: var(--label-3); }
+  /* parcours vertical : une ligne par étape (pastille, titre, état) et, sur l'étape en cours, son bouton d'action à droite */
+  .steps { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 8px 0 8px; padding: 0; }
+  .steps li { position: relative; display: flex; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--label-2); }
+  .steps li > span:nth-child(2) { flex: 1 1 auto; min-width: 0; }
+  .steps .steplink { flex: none; margin-left: auto; white-space: nowrap; }
+  .steps .steplink[hidden] { display: none; }
+  #fnext { margin: 0 0 8px; font-size: 13px; color: var(--label); }
+  #fnext:empty { display: none; }
+  .tofollow { position: sticky; bottom: 0; z-index: 2; margin-top: 12px; padding: 8px 0; background: var(--surface); border-top: 1px solid var(--line); }
+  .tofollow button { width: 100%; }
   .steps b { display: block; color: var(--label); }
   .steps small { display: block; font-size: 12px; line-height: 1.35; margin-top: 2px; }
   .steps .sm { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--label-3); font-weight: 700; font-size: 12px; color: var(--label-2); }
@@ -255,7 +276,7 @@
   .evogrid figcaption { position: static; padding: 4px 0 0; background: none; backdrop-filter: none; color: var(--label-2); }
   .evogrid figcaption b { color: var(--label); }
   #fthumbgrid > div { overflow-x: auto; } #fthumbgrid table { width: auto; } #fthumbgrid td { padding: 2px; }
-  #fthumbgrid img { display: block; width: 96px; height: auto; border-radius: 4px; background: #000; }
+  #fthumbgrid img { display: block; width: 128px; height: auto; border-radius: 4px; background: #000; }
   #fcurves .lg button { padding: 0 8px; font-size: 12px; } #fcurves .lg button.off { opacity: .5; text-decoration: line-through; }
   th[data-k] { cursor: pointer; user-select: none; white-space: nowrap; } th[data-k]:hover { color: var(--label); }
   tr.les { cursor: pointer; }
@@ -269,7 +290,6 @@
   fieldset.lfilter legend { padding: 0; margin-bottom: 4px; color: var(--label-2); }
   .lfilter .seg { flex-wrap: wrap; }
   .lfilter .seg span { min-width: 0; white-space: nowrap; }
-  .lfilter .seg .ux2-star { display: inline; padding: 0; }   /* l'étoile reste sur la ligne de « Favoris » (sinon .seg span la met en bloc) */
   .lfilter .hint { margin-top: 4px; }
   /* --- Navigation entre lignes (◀ ▶, J / K) : ligne courante = fond + barre d'accent à gauche (forme et couleur) --- */
   .lnav { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
@@ -288,15 +308,22 @@
   kbd { display: inline-block; min-width: 1.6em; padding: 0 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
         background: var(--surface-2); font: 600 12px/1.6 var(--font); text-align: center; }
   /* --- ux2 : une seule barre en haut du panneau : onglets (défilent de côté si l'écran est étroit) + onglet-poignée de hauteur à droite --- */
-  /* --- ux2 : étoile des favoris : pleine ★ et ambre quand choisie (forme + couleur), vide ☆ en --label-2 sinon ; jamais barrée ni grisée.
-         Contrastes ★ : sombre #ffd60a 9,9:1 sur --surface, 8,0:1 sur --surface-2 (ligne courante / survolée), 6,5:1 sur --hover ;
-         clair #7a4f00 7,1:1 sur blanc, 5,7:1 sur --surface-2, 4,7:1 sur --hover. ☆ : 5,1:1 (sombre) / 7,3:1 (clair) sur --surface-2. --- */
-  :root { --fav: #ffd60a; } :root[data-theme=light] { --fav: #7a4f00; }
-  #tbl td.fav button.favb { font-size: 18px; line-height: 1; color: var(--label-2); }
-  #tbl td.fav button.favb:hover:not(:disabled) { color: var(--label); }
-  #tbl td.fav button.favb[aria-pressed=true], #tbl td.fav button.favb[aria-pressed=true]:hover:not(:disabled), .ux2-star { color: var(--fav); }
   /* --- ux2 : état du seuil PERCIST et de la détection (barre indéterminée discrète ; immobile si le système réduit les animations) --- */
-  .ux2-thr { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .card { margin: 10px 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .card > h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--label-2); }
+  .card fieldset.lfilter { border: 0; padding: 0; margin: 6px 0 0; } .card .ux2-thr { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+  .card > .ux2-thr.busy { background: var(--surface-2); padding: 8px 10px; border-radius: 8px; }
+  .ux2-thr { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .ux2-thr.busy { border-color: var(--focus); background: var(--surface-2); }
+  .thrhead { display: flex; align-items: center; gap: 8px; } .thrhead #ux2-thrline { flex: 1; font-size: 15px; }
+  #ux2-thrline .thrval { font-size: 20px; font-weight: 700; } #ux2-thrline .thrwait { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  #ux2-thrline .spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--focus); border-radius: 50%; animation: spin .9s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { #ux2-thrline .spin { animation: none; } }
+  #thrgear { flex: none; width: var(--tb-h, 32px); height: var(--tb-h, 32px); padding: 0; font-size: 18px; line-height: 1; }
+  #tbl td.refc button.refb { min-height: 0; padding: 0 6px; font-size: 16px; line-height: 1.2; } #tbl td.refc { white-space: nowrap; }
+  #reftbl .nd { color: var(--warn, #ff9f0a); }
+  .methrow { margin: 4px 0 8px; }
+  #detset { margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
   .ux2-thr p { margin: 0; } #ux2-thrline { color: var(--label); font-weight: 600; } #ux2-detline { margin-top: 2px; }
   #ux2-thrline .warn { display: block; margin: 2px 0 0; font-weight: 400; }
   .ux2-indet { height: 3px; margin: 6px 0 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
@@ -323,13 +350,12 @@
   .srs-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; max-height: 46vh; overflow-y: auto; }
   .srs-list:empty { display: none; }
   .srs-list li { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
-  .srs-list li.srs-isref { border-color: var(--accent-text); box-shadow: inset 3px 0 0 var(--accent-text); }   /* référence : trait + mot « Référence » coché */
+  .srs-cmp { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; margin: 4px 0 12px; } .srs-cmp label { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; } .srs-cmp select { width: 100%; min-width: 0; } .srs-cmp button { flex: none; }
   .srs-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
   .srs-head b { font-size: 15px; font-variant-numeric: tabular-nums; } .srs-head span { color: var(--label-2); }
   .srs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
   .srs-list progress { display: block; width: 100%; height: 6px; margin: 4px 0 0; accent-color: var(--focus); }
   .srs-list p { margin: 2px 0 0; }
-  .srs-mem { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; } .srs-mem meter { flex: 0 0 160px; }
   #srs-ab select { min-width: 0; max-width: 100%; }
   @media (max-width: 600px) { #ux2-sessions { padding: 16px; width: calc(100vw - 32px); } }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
@@ -349,10 +375,9 @@
     .seg span { line-height: 40px; }
   }
   /* ===== Accessibilité fine : en-têtes triables, focus, préférences système (mouvement, transparence, contraste), cibles tactiles ===== */
-  /* tri : vrai bouton dans l'en-tête (columnheader + aria-sort) ; favori : bouton ; tous deux gardent l'apparence de la cellule */
-  th button.sortb, td.fav button.favb { min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
-  th button.sortb:hover:not(:disabled), td.fav button.favb:hover:not(:disabled) { background: none; color: var(--label); }
-  td.fav { text-align: center; }
+  /* tri : vrai bouton dans l'en-tête (columnheader + aria-sort) */
+  th button.sortb { min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+  th button.sortb:hover:not(:disabled) { background: none; color: var(--label); }
   /* focus : anneau --focus ≥ 3:1 partout (sombre #4cc3f0 : 8,4:1 sur --bg, 10,4:1 sur l'image noire ; clair #0a6a92 : 5,4:1 sur --bg, 3,5:1 sur noir),
      doublé d'un liseré de fond ; sur l'image et sa poignée A | B : blanc cerné de noir, lisible sur toute couleur de la palette */
   :focus-visible { box-shadow: 0 0 0 2px var(--bg); }
@@ -375,7 +400,7 @@
     #toast, .popover { border-color: var(--label-2); }
   }
   @media (pointer: coarse) {
-    th button.sortb, td.fav button.favb { min-height: 44px; min-width: 44px; }
+    th button.sortb { min-height: 44px; min-width: 44px; }
     input[type=range] { height: 44px; } .zcol input[type=range] { width: 44px; }
     #views, .miprow { grid-template-columns: 44px repeat(3, max-content); }
     .splitbar { height: 44px; } .splitbar::before { top: 21px; } .knob { top: 8px; width: 28px; height: 28px; margin-left: -14px; }
@@ -397,7 +422,7 @@
                      background: var(--label-3); box-shadow: 0 -6px 0 var(--label-3); }
     #vgrip:hover { background: var(--surface-2); }
     #vgrip:focus-visible { outline-offset: -2px; }
-    /* colonnes prioritaires (favori, retenu, n°, pertinence, SUVmax, localisation) ; le reste dans le détail repliable de chaque ligne */
+    /* colonnes prioritaires (retenu, n°, pertinence, SUVmax, localisation) ; le reste dans le détail repliable de chaque ligne */
     #tbl .opt { display: none; } #tbl .more { display: table-cell; } #tbl tr.det { display: table-row; }
   }
   @media (max-width: 1000px) and (pointer: coarse) { #vgrip { min-height: 44px; } #tbl .more button { min-height: 44px; min-width: 44px; } }
@@ -453,8 +478,11 @@
     </div>
     <label class="row" id="alphabox" title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
       <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+    <div class="tb-actions">
     <button id="autocenter" aria-pressed="false" title="Autocentrage : dès l'appui, puis à chaque clic, les trois coupes se centrent et zooment (≈ 80 mm autour) sur le dernier point cliqué sur les images ou sur la lésion choisie dans un tableau ; avec deux séances comparées (A/B), B est aussi alignée sur A autour de ce point (corrélation du squelette affichée)">Autocentrage</button>
-    <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>  </nav>
+    <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>
+    </div>
+  </nav>
   <div class="tb-trail tb-sec">
     <span class="rt-mention">Recherche uniquement · pas un dispositif médical</span>
     <!-- serveur plus ancien que la page (mise à jour sans relance) : /info sans « stale: false » -->
@@ -499,8 +527,8 @@
 <!-- ===== ux2 : modale « Séances » (dialog natif : focus piégé, Échap ferme, focus rendu) ; champs A et B déplacés tels quels (mêmes ids) ===== -->
 <dialog id="ux2-sessions" class="ux2-dlg" aria-labelledby="ux2-sessh">
   <h2 id="ux2-sessh">Séances</h2>
-  <!-- ===== srs : liste de N séances (series.py), triée par date ; référence = la plus ancienne par défaut ; dates seulement,
-       jamais d'identité ; nom du dossier (dernier segment) sur demande. Un clic dans le champ ouvre le sélecteur natif, comme A et B ===== -->
+  <!-- ===== srs : liste de N séances (series.py), triée par date ; dates seulement,
+       jamais d'identité ni de nom de dossier. Un clic dans le champ ouvre le sélecteur natif, comme A et B ===== -->
   <label class="check"><input type="checkbox" id="scalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté de chaque dossier ajouté</span></label>
   <div class="srs-add">
     <input id="sfolder" type="text" placeholder="Dossier d'une séance, ou dossier qui en contient plusieurs" aria-label="Dossier DICOM de la séance à ajouter">
@@ -515,25 +543,20 @@
   </fieldset>
   <p id="srs-msg" class="hint" role="status" aria-live="polite"></p>
   <ol id="srs-list" class="srs-list" aria-label="Séances, de la plus ancienne à la plus récente"></ol>
-  <!-- mémoire du pool : versions réduites + volumes complets gardés (FIFO, jamais celui de la référence), sur le budget tiré de la RAM -->
-  <div class="srs-mem"><meter id="srs-memm" min="0" max="1" value="0" aria-labelledby="srs-mem"></meter> <span id="srs-mem" class="hint"></span></div>
-  <label class="check"><input type="checkbox" id="srs-names"> <span>Afficher le nom des dossiers (dernier segment)</span></label>
   <div class="btns">
     <button id="srs-cancel" type="button" hidden>Annuler le chargement</button>
-    <button id="srs-autoref" type="button" hidden>Référence : revenir à la plus ancienne</button>
     <button id="srs-reset" type="button">Tout retirer…</button>
   </div>
-  <details class="subsec" id="srs-ab">
+  <details class="subsec" id="srs-ab" open>
     <summary>Comparer deux séances (A/B)</summary>
-  <!-- A et B : choisies parmi les séances prêtes du pool ; #folder (caché) garde le dossier de A, clé des favoris du navigateur -->
+  <!-- A et B : choisies parmi les séances prêtes du pool ; #folder (caché) garde le dossier de A, clé des choix ✓ du navigateur.
+       Une seule ligne : A, B, Comparer (A est affichée d'abord si ce n'est pas déjà la séance affichée) ; « Afficher » reste pour le code, masqué -->
   <input id="folder" type="hidden">
-  <div class="tb-lead">
-    <label class="row"><b>Séance A</b> <select id="srs-a" aria-label="Séance A (affichée)"></select></label>
-    <button id="open" type="button">Afficher</button>
-  </div>
-  <div class="tb-lead tb-sec">
-    <label class="row"><b>Séance B</b> <select id="srs-b" aria-label="Séance B (comparée à A)"></select></label>
-    <button id="cload" type="button">Comparer</button>
+  <div class="srs-cmp">
+    <label><b>A</b> <select id="srs-a" aria-label="Séance A (affichée)"></select></label>
+    <label><b>B</b> <select id="srs-b" aria-label="Séance B (comparée à A)"></select></label>
+    <button id="cload" type="button" class="primary">Comparer</button>
+    <button id="open" type="button" hidden>Afficher</button>
   </div>
   </details>
   <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
@@ -702,20 +725,46 @@
     <section class="pane" role="tabpanel" id="pane-lesions" aria-labelledby="tab-lesions" tabindex="0" hidden>
     <details class="sec" open>
       <summary>Points de fixation</summary>
-      <!-- ===== ux2 : état du calcul du seuil et de la détection (ux2Thr, appelé par lesions()) : ligne seuil, ligne détection ===== -->
+      <!-- ===== ux2 : seuil utilisé (en avant) et état du calcul (ux2Thr, appelé par lesions()), roue = réglages de détection ===== -->
+      <section class="card" id="card-seuil" aria-labelledby="h-seuil"><h3 id="h-seuil">Seuil</h3>
       <div id="ux2-thr" class="ux2-thr" aria-live="polite" aria-busy="false">
-        <p id="ux2-thrline"></p>
+        <div class="thrhead"><p id="ux2-thrline"></p>
+          <button type="button" id="thrgear" aria-expanded="false" aria-controls="detset" aria-label="Réglages de détection et seuil PERCIST" title="Réglages de détection et seuil PERCIST">⚙</button></div>
         <div class="ux2-indet" aria-hidden="true" hidden><i></i></div>
         <p id="ux2-detline" class="hint"></p>
       </div>
+      <div id="detset" hidden>
       <label class="row" title="PERCIST : seuil de la référence foie (1,5 × moy. + 2 σ) ramené en SUV ; seuil manuel si la référence manque"><span>Seuil</span>
         <select id="thrmode"><option value="percist">PERCIST (foie)</option><option value="manuel">manuel</option></select></label>
       <label class="row"><span>Seuil des points de fixation (SUV)</span>
         <span class="stepper"><button type="button" class="step" data-for="thr" data-d="-1" aria-label="Diminuer le seuil" title="Diminuer (maintenir : répéter)">−</button><input id="thr" type="number" value="2.5" step="0.1" min="0"><button type="button" class="step" data-for="thr" data-d="1" aria-label="Augmenter le seuil" title="Augmenter (maintenir : répéter)">+</button></span></label>
       <label class="row" title="Masque les points plus petits (bruit : quelques voxels isolés)"><span>Volume minimum (ml)</span>
         <span class="stepper"><button type="button" class="step" data-for="volmin" data-d="-1" aria-label="Diminuer le volume minimum" title="Diminuer (maintenir : répéter)">−</button><input id="volmin" type="number" value="0.1" step="0.1" min="0"><button type="button" class="step" data-for="volmin" data-d="1" aria-label="Augmenter le volume minimum" title="Augmenter (maintenir : répéter)">+</button></span></label>
-      <p class="note" id="lescount"></p>
       <div id="percist" class="row" role="status"></div>
+      </div>
+      </section>
+      <!-- ===== Zones exclues de l'analyse (lesions(), applyFollow()) : mémorisées avec le filtre, clé « lesfilter » ===== -->
+      <section class="card" id="exclset" aria-labelledby="h-excl"><h3 id="h-excl">Zones exclues</h3>
+        <p class="hint">Bord du champ, tête, moelle osseuse, rate : tracées en rouge sur les vues.</p>
+      <fieldset class="lfilter" id="lexcl">
+        <label class="row" title="Pic à cette distance ou moins du bord du volume TEP (bord du champ) : point signalé et non retenu ; 0 = désactivé"><span>Bord du champ (mm, 0 = non)</span>
+          <input id="exedge" type="number" value="5" step="1" min="0"></label>
+        <label class="check"><input type="checkbox" id="exhead"> <span>Exclure la tête (crâne, cerveau)</span></label>
+        <label class="row" title="0 = automatique (bas du cerveau segmenté, sinon le cou ; 200 mm sans CT) ; sinon hauteur comptée depuis le haut du volume, réglable en direct"><span>Hauteur de la tête (mm, 0 = auto)</span>
+          <input id="exheadmm" type="number" value="0" step="10" min="0"></label>
+        <label class="check"><input type="checkbox" id="exbone"> <span>Exclure la moelle osseuse (pegfilgrastim, G-CSF)</span></label>
+        <label class="check"><input type="checkbox" id="exspleen"> <span>Exclure la rate (pegfilgrastim, G-CSF)</span></label>
+        <label class="check"><input type="checkbox" id="hidephysio"> <span>Masquer les excrétions et fixations physiologiques</span></label>
+        <p class="hint">Points exclus : signalés (barrés, « exclu : … ») et non retenus (✓ décoché, modifiable), jamais supprimés ; bord du champ et tête retirent aussi 50 points à l'indice de pertinence ; au suivi, nouvelles fixations exclues en fin de liste et lésions suivies signalées (écartées de l'avis PERCIST).
+          Tête : au-dessus du bas du cerveau segmenté. Pegfilgrastim : pic dans l'os, une cavité médullaire ou la rate segmentés (CT nécessaire) ; heuristique non validée cliniquement, elle écarte aussi les vraies lésions osseuses et spléniques. « Masquer » ne change que l'affichage.</p>
+      </fieldset>
+      </section>
+      <!-- ===== Lésions suivies du patient : toujours en tête, détectées ou non sur cette séance (renderRefCard) ===== -->
+      <section class="card" id="card-ref" aria-labelledby="h-ref" hidden><h3 id="h-ref">Lésions suivies <span id="refn"></span> <button type="button" id="refrerun" class="ib" title="Relance l'analyse des lésions suivies sur la séance affichée : recalage, mesures, positions et vignettes sont refaits" aria-label="Relancer l'analyse des lésions suivies">↻ Relancer</button></h3>
+        <div class="tscroll"><table id="reftbl" aria-label="Lésions suivies sur cette séance"></table></div>
+        <p class="hint" id="refhint"></p>
+      </section>
+      <p class="note" id="lescount"></p>
       <!-- ===== Filtre de pertinence (lesKeep) : mémorisé dans le navigateur, clé « lesfilter » ===== -->
       <fieldset class="lfilter">
         <legend>Afficher</legend>
@@ -723,27 +772,15 @@
           <label><input type="radio" name="relf" value="all" checked><span>Toutes</span></label>
           <label><input type="radio" name="relf" value="mid"><span>Moyennes et hautes</span></label>
           <label><input type="radio" name="relf" value="high"><span>Hautes</span></label>
-          <label><input type="radio" name="relf" value="fav"><span>Favoris&nbsp;<span class="ux2-star" aria-hidden="true">★</span></span></label>
         </div>
-        <label class="check"><input type="checkbox" id="hidephysio"> <span>Masquer les excrétions et fixations physiologiques</span></label>
         <p class="hint">Pertinence : indice heuristique, non calibré. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
-      </fieldset>
-      <!-- ===== Zones exclues de l'analyse (lesions(), applyFollow()) : mémorisées avec le filtre, clé « lesfilter » ===== -->
-      <fieldset class="lfilter" id="lexcl">
-        <legend>Zones exclues de l'analyse</legend>
-        <label class="row" title="Pic à cette distance ou moins du bord du volume TEP (bord du champ) : point signalé et non retenu ; 0 = désactivé"><span>Bord du champ (mm, 0 = non)</span>
-          <input id="exedge" type="number" value="5" step="1" min="0"></label>
-        <label class="check"><input type="checkbox" id="exhead"> <span>Exclure la tête (crâne, cerveau)</span></label>
-        <label class="row" title="Utilisée seulement si le cerveau n'est pas segmenté (pas de CT) : hauteur comptée depuis le haut du volume"><span>Hauteur de la tête sans cerveau segmenté (mm)</span>
-          <input id="exheadmm" type="number" value="200" step="10" min="0"></label>
-        <label class="check"><input type="checkbox" id="expeg"> <span>Exclure moelle osseuse et rate (pegfilgrastim, G-CSF)</span></label>
-        <p class="hint">Points exclus : signalés (barrés, « exclu : … ») et non retenus (✓ décoché, modifiable), jamais supprimés ; au suivi, nouvelles fixations exclues en fin de liste et lésions suivies signalées (écartées de l'avis PERCIST).
-          Tête : au-dessus du bas du cerveau segmenté. Pegfilgrastim : pic dans l'os, une cavité médullaire ou la rate segmentés (CT nécessaire) ; heuristique non validée cliniquement, elle écarte aussi les vraies lésions osseuses et spléniques.</p>
       </fieldset>
       <!-- navigation entre lignes (navStep) : ◀ ▶ ou K / J -->
       <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
       <div class="tscroll"><table id="tbl" aria-label="Points de fixation"></table></div>
       <p class="note">Pertinence : indice heuristique 0–100 (réglé à la main, pas une probabilité calibrée ni un avis médical) ; cliquer sur l'indice pour le détail des critères.</p>
+      <!-- étape suivante du parcours : toujours visible en bas du volet (voir renderSteps) -->
+      <div class="tofollow"><button id="tofollow" type="button" class="primary" disabled>Utiliser ces points pour le suivi →</button></div>
     </details>
 
     <details class="sec" id="nodesec">
@@ -759,39 +796,46 @@
     <!-- ===== Onglet Suivi : carte de référence, avis, courbes, vignettes ===== -->
     <section class="pane" role="tabpanel" id="pane-suivi" aria-labelledby="tab-suivi" tabindex="0" hidden>
     <details class="sec" id="followsec" open>
-      <summary>Suivi (carte de référence)</summary>
+      <summary>Suivi des lésions</summary>
       <!-- Parcours guidé : état déduit de /refs, /ref, /follow et /avis (renderSteps), aucun état serveur en plus -->
+      <!-- 5 étapes réelles : points ✓ (onglet Lésions), référence, séance ultérieure (fenêtre Séances), application, enregistrement et avis ;
+           le bouton de l'étape en cours (.steplink) déclenche l'action ou mène à l'écran où elle se fait -->
+      <div id="fmeth" class="methrow" hidden>
+        <label class="row"><span>Type de cancer</span><select id="fcancer"></select></label>
+        <label class="row"><span>Méthode</span><select id="fmethod"></select></label>
+      </div>
       <ol class="steps" id="fsteps" aria-label="Étapes du suivi">
-        <li id="fstep1"><span class="sm" aria-hidden="true">1</span><span><b>Référence</b><small></small></span></li>
-        <li id="fstep2"><span class="sm" aria-hidden="true">2</span><span><b>Appliquer</b><small></small></span></li>
-        <li id="fstep3"><span class="sm" aria-hidden="true">3</span><span><b>Avis</b><small></small></span></li>
+        <li id="fstep1"><span class="sm" aria-hidden="true">1</span><span><b>Lésions suivies</b><small></small></span><button type="button" class="steplink" hidden></button></li>
+        <li id="fstep2"><span class="sm" aria-hidden="true">2</span><span><b>Revue des séances</b><small></small></span><button type="button" class="steplink" hidden></button></li>
+        <li id="fstep3"><span class="sm" aria-hidden="true">3</span><span><b>Validation</b><small></small></span><button type="button" class="steplink" hidden></button></li>
+        <li id="fstep4"><span class="sm" aria-hidden="true">4</span><span><b>Appliquer le suivi</b><small></small></span><button type="button" class="steplink" hidden></button></li>
+        <li id="fstep5"><span class="sm" aria-hidden="true">5</span><span><b>Avis</b><small></small></span><button type="button" class="steplink" hidden></button></li>
       </ol>
+      <p id="fnext" role="status"></p>
+      <div class="tscroll" id="fcoverbox" hidden><table id="fcover" aria-label="Séances et lésions suivies"></table></div>
       <p id="fbanner" class="hint" role="status"></p>
       <!-- actions dans l'ordre des étapes ; seule celle de l'étape en cours est en style primaire -->
       <div class="factions">
-        <select id="frefs" aria-label="Référence à appliquer"></select>
+        <select id="frefs" aria-label="Suivi à appliquer"></select>
         <div class="btns">
-          <button id="fdefine" title="Enregistre les points retenus (✓, au-dessus du volume minimum) du tableau des points de fixation comme carte de référence de ce patient">Définir comme référence</button>
-          <button id="fapply" title="Recale cette séance sur la référence et mesure chaque lésion mémorisée à sa position">Appliquer le suivi</button>
-          <button id="frecord" disabled title="Après « Appliquer le suivi » : garde dans la carte du patient les mesures de cette séance, à sa date d'examen (nombres seulement, aucune image). Sans cela elles restent provisoires et sont perdues à la fermeture ; enregistrées, elles forment une colonne du tableau, un point des courbes et comptent dans l'avis de statut.">Enregistrer les mesures de cette date</button>
+          <button id="fapply1" title="Recale seulement la séance affichée et mesure chaque lésion suivie (au point d'origine si elle y a été découverte, recentrée sinon), sans l'enregistrer">Cette séance seulement</button>
+          <button id="fapply" title="Toutes les lésions suivies doivent être validées. Recale chaque séance de la liste, mesure chaque lésion suivie à sa position (détectée ou non) et enregistre les mesures dans la carte du patient (nombres seulement)">Appliquer le suivi</button>
+          <button id="frecord" hidden disabled title="Après « Appliquer le suivi » : garde dans la carte du patient les mesures de cette séance, à sa date d'examen (nombres seulement, aucune image). Sans cela elles restent provisoires et sont perdues à la fermeture ; enregistrées, elles forment une colonne du tableau, un point des courbes et comptent dans l'avis de statut.">Enregistrer les mesures de cette date</button>
         </div>
       </div>
       <p id="fmsg" class="hint"></p>
       <!-- avis (étape 3) en premier : c'est le résultat du parcours ; tableau, courbes et vignettes en appui dessous -->
       <div id="fanalyse" hidden>
-        <fieldset class="layers"><legend>Avis de statut</legend><div id="favis" role="status" aria-live="polite"></div></fieldset>
-        <label class="row"><span>Type de cancer</span><select id="fcancer"></select></label>
-        <label class="row"><span>Méthode</span><select id="fmethod"></select></label>
+        <details class="subsec" id="favisbox"><summary id="favissum">Avis de statut</summary><div id="favis" role="status" aria-live="polite"></div></details>
       </div>
-      <div class="tscroll"><table id="ftbl" aria-label="Lésions suivies, mesures par date"></table></div>
-      <div class="btns fbtns"><button id="fadd" title="Ajoute à la carte le point du curseur croisé (cliquez d'abord sur la lésion avec l'outil Naviguer)">Ajouter le point courant</button></div>
-      <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
-      <div id="fnew"></div>
-      <div id="fcurves"></div>
-      <details class="subsec" id="fthumbs"><summary>Vignettes</summary>
+      <details class="subsec" id="fthumbs" open><summary>Vignettes</summary>
         <label class="check"><input type="checkbox" id="fthumbco"> <span>Coupe coronale</span></label>
         <div id="fthumbgrid"></div>
       </details>
+      <div class="tscroll"><table id="ftbl" aria-label="Lésions suivies, mesures par date"></table></div>
+      <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
+      <div id="fnew"></div>
+      <div id="fcurves"></div>
       <p class="hint">Mesure aux positions mémorisées, sans seuil global : SUVmax et SULmax dans 12 mm (voxels de la vessie, des reins, du cœur et du cerveau écartés),
         SULpeak (1 cm³) et volume à 50 % du max local. MTV et TLG ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
         (vessie, rein, trajet urétéral) ; la lésion reste mesurée.</p>
@@ -809,7 +853,7 @@
     <details class="sec" id="datasec" open>
       <summary>Données enregistrées</summary>
       <p class="hint">Ce que NETScan garde sur cet appareil, jamais envoyé ailleurs : dans l'appli, les cartes de suivi (patients pseudonymisés) et les réglages ;
-        dans le navigateur, vos favoris et préférences d'affichage. Aucune image n'est enregistrée ; seul le cache de calculs ci-dessous, si vous l'activez, garde des résultats dérivés des images.</p>
+        dans le navigateur, vos choix ✓ et préférences d'affichage. Aucune image n'est enregistrée ; seul le cache de calculs ci-dessous, si vous l'activez, garde des résultats dérivés des images.</p>
       <ul id="dinv" class="hint dinv" role="status"></ul>
       <label class="check"><input type="checkbox" id="drecent"> <span>Mémoriser les dossiers récents</span></label>
       <label class="check"><input type="checkbox" id="dcalc" aria-describedby="dcalchint"> <span>Garder les calculs (organes, ganglions, MIP) sur disque</span></label>
@@ -850,7 +894,7 @@
         <legend>Export pseudonymisé</legend>
         <p class="hint">Carte de suivi en JSON : nombres, dates et positions seulement ; ni nom, identifiant, naissance, noms ou notes des lésions, machine, ni chemin.</p>
         <select id="xkey" aria-label="Carte de suivi à exporter"></select>
-        <label class="check"><input type="checkbox" id="xdir"> <span>Inclure le nom du dossier de référence (dernier segment seulement)</span></label>
+        <label class="check"><input type="checkbox" id="xdir"> <span>Inclure le nom du dossier de la première séance (dernier segment seulement)</span></label>
         <div class="btns"><button id="xgo">Exporter en JSON</button></div>
       </fieldset>
     </details>
@@ -1150,6 +1194,7 @@ function drawCell(v, r) {
       label(it.b, it.a, it.text, it.color);
     }
   }
+  drawExcl(v, g, P);
   drawMarker(v, r, g, P);
   if (r === "m" && mixMode() === "swipe") {  // trait de séparation A | B (il suit la poignée)
     const x = split * c.width;
@@ -1254,7 +1299,7 @@ async function lesions() {
   const wait = $("thrmode").value === "percist" && !!p.computing;
   if (!Array.isArray(r)) return ux2Thr(ux2ThrText(p), r.error || "Détection impossible : rechargez la page.", wait);
   ux2Thr(ux2ThrText(p), `${r.length} lésion${r.length > 1 ? "s" : ""} détectée${r.length > 1 ? "s" : ""}`, wait);
-  lesionList = r;
+  lesionList = r; loadExclZone();
   percist = p; syncPresets();  // préréglages SUV : adaptés au foie dès que la référence est connue
   if (lesFolder !== $("folder").value) { lesFolder = $("folder").value; lesSort = LES_SORT0; }  // nouvelle séance : tri par pertinence
   lesionList.forEach((l, i) => l.n = i + 1);  // « # » = rang par SUVmax décroissant, conservé quel que soit le tri
@@ -1266,45 +1311,40 @@ async function lesions() {
 function ux2Thr(thrHtml, det, busy) {
   $("ux2-thrline").innerHTML = thrHtml; $("ux2-detline").textContent = det;
   $("ux2-thr").setAttribute("aria-busy", String(busy)); $("ux2-thr").querySelector(".ux2-indet").hidden = !busy;
+  $("ux2-thr").classList.toggle("busy", busy);
 }
+$("thrgear").onclick = () => { const o = $("detset").hidden; $("detset").hidden = !o; $("thrgear").setAttribute("aria-expanded", String(o)); };
 function ux2ThrText(p) {
   const fr = v => (+v).toFixed(2).replace(".", ","), thr = esc(String($("thr").value).replace(".", ","));
-  if ($("thrmode").value !== "percist") return `Seuil utilisé : ${thr} SUV (manuel)`;
-  if (!p) return "Calcul du seuil PERCIST en cours : référence foie…";
+  const val = v => `<span class="thrval">${v} SUV</span>`, wait = t => `<span class="thrwait"><i class="spin" aria-hidden="true"></i><span>${t}</span></span>`;
+  if ($("thrmode").value !== "percist") return `Seuil utilisé : ${val(thr)} (manuel)`;
+  if (!p) return wait("Calcul du seuil PERCIST en cours : mesure de la référence foie…");
   if (p.ref) {
     const r = p.ref, u = p.unit || "SUL";
-    return `Seuil utilisé : ${fr(r.seuil_suv)} SUV (PERCIST : 1,5 × ${fr(r.mean)} + 2 × ${fr(r.sd)}${u === "SUV" ? "" : ` = ${fr(r.seuil)} ${esc(u)}`})`;
+    return `Seuil utilisé : ${val(fr(r.seuil_suv))}<br><small>PERCIST : 1,5 × ${fr(r.mean)} + 2 × ${fr(r.sd)}${u === "SUV" ? "" : ` = ${fr(r.seuil)} ${esc(u)}`}</small>`;
   }
-  if (p.computing) return `Calcul du seuil PERCIST en cours : segmentation du foie… En attendant : seuil manuel ${thr} SUV.`;
-  return `Référence foie indisponible → seuil manuel ${thr} SUV<span class="warn">${esc(p.error || p.ref_msg || "")}</span>`;
+  if (p.computing) return wait(`Calcul du seuil PERCIST en cours : segmentation du foie (quelques secondes)…<br><small>En attendant, les points sont détectés au seuil manuel ${thr} SUV.</small>`);
+  return `Référence foie indisponible → seuil manuel ${val(thr)}<span class="warn">${esc(p.error || p.ref_msg || "")}</span>`;
 }
 
 // Tri par colonne : clic sur l'en-tête (ou Entrée) ; un 2e clic inverse. Les valeurs manquantes (Δ % sans B, localisation) restent toujours en bas.
-// Favoris : mémorisés dans le navigateur, par dossier de la séance A ; un point = sa position de pic (z,y,x).
-const favKey = () => "fav:" + $("folder").value.trim();
-const favId = l => l.peak.join(",");
-const favSet = () => new Set(JSON.parse(localStorage.getItem(favKey()) || "[]"));
-function toggleFav(l) {
-  const s = favSet(), id = favId(l);
-  s.has(id) ? s.delete(id) : s.add(id);
-  localStorage.setItem(favKey(), JSON.stringify([...s]));
-  renderLesions();
-}
+// Identifiant d'un point : sa position de pic (z,y,x).
+const lesId = l => l.peak.join(",");
 // Validation PERCIST : le serveur retire déjà les voxels des organes à fixation physiologique (et leur marge) ; un point à leur contact est seulement signalé (physio) ;
-// le choix de l'utilisateur, mémorisé comme les favoris, l'emporte. Champ valide absent (organes pas encore calculés) : retenu.
+// le choix de l'utilisateur, mémorisé dans le navigateur par dossier, l'emporte. Champ valide absent (organes pas encore calculés) : retenu.
 let percist = {};
 const valKey = () => "val:" + $("folder").value.trim();
 const valMap = () => JSON.parse(localStorage.getItem(valKey()) || "{}");
-const isValid = (l, m = valMap()) => m[favId(l)] ?? l.valide ?? true;
+const isValid = (l, m = valMap()) => m[lesId(l)] ?? l.valide ?? true;
 function toggleValid(l) {
   const m = valMap();
-  m[favId(l)] = !isValid(l, m);
+  m[lesId(l)] = !isValid(l, m);
   localStorage.setItem(valKey(), JSON.stringify(m));
   renderLesions();
 }
 // Distance (mm) entre le curseur croisé (dernier point cliqué ou point de fixation choisi) et le pic, en tenant compte des décalages de A.
 const distTo = l => Math.hypot(...l.peak.map((p, k) => (p + off.A[k] - cur(["axial", "coronal", "sagittal"][k])) * spacing[k]));
-const LES_COLS =[["fav", "★"], ["ok", "✓"], ["n", "#"], ["pertinence", "Pertinence"], ["dist", "Dist. mm"], ["sul_peak", "SULpeak"], ["sul_max", "SULmax"], ["suv_max", "SUVmax"], ["suv_mean", "SUVmean"], ["mtv_ml", "MTV ml"], ["tlg", "TLG"],
+const LES_COLS =[["inref", "Réf."], ["ok", "✓"], ["n", "#"], ["pertinence", "Pertinence"], ["dist", "Dist. mm"], ["sul_peak", "SULpeak"], ["sul_max", "SULmax"], ["suv_max", "SUVmax"], ["suv_mean", "SUVmean"], ["mtv_ml", "MTV ml"], ["tlg", "TLG"],
                   ["suv_b", "SUVmax B"], ["delta_pct", "Δ %"], ["organe", "Localisation"]];
 // dir : 1 croissant, -1 décroissant ; le tri est conservé quand le seuil ou les décalages changent, remis à la pertinence décroissante à chaque séance
 const LES_SORT0 = { key: "pertinence", dir: -1 };
@@ -1315,9 +1355,9 @@ const relCell = l => l.pertinence == null ? "<td>—</td>" : `<td class="rel rel
   "Indice heuristique (pas une probabilité calibrée ni un avis médical)\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${l.pertinence}</b> ${l.pertinence_classe}</summary>` +
   `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul></details></td>`;
 // tablette : colonnes toujours visibles du tableau des points ; détails ouverts (par position du pic, conservés au nouveau rendu)
-const LES_PRIO = new Set(["fav", "ok", "n", "pertinence", "suv_max", "organe"]), lesOpen = new Set();
+const LES_PRIO = new Set(["inref", "ok", "n", "pertinence", "suv_max", "organe"]), lesOpen = new Set();
 function toggleDet(l) {
-  const id = favId(l);
+  const id = lesId(l);
   lesOpen.has(id) ? lesOpen.delete(id) : lesOpen.add(id);
   renderLesions();
   $("tbl").querySelector(`button[data-fid="${id}"]`)?.focus();
@@ -1333,12 +1373,17 @@ function renderLesions() {
   const cols = LES_COLS.filter(([k]) => (cc || (k !== "suv_b" && k !== "delta_pct")) && (percist.sul !== false || k !== "sul_max"));  // repli SUV : SULmax = SUVmax
   if (!cols.some(([k]) => k === lesSort.key)) lesSort = LES_SORT0;  // colonne B disparue : tri par défaut
   const { key, dir } = lesSort;
-  const favs = favSet(), vals = valMap();
-  lesionList.forEach(l => { l.fav = favs.has(favId(l)) ? 1 : 0; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
+  const vals = valMap(), rp = refPeaks();
+  lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM); l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
   const vmin = parseFloat($("volmin").value) || 0;
   const shown = lesionList.filter(l => l.mtv_ml >= vmin);
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
   const u = percist.unit || "SUL", ref = percist.ref, kept = shown.filter(l => l.ok), f2 = v => v.toFixed(2);
+  keptN = kept.length;  // même sélection que « Définir comme référence » (retenus et au-dessus du volume minimum)
+  const nextS = nextSess();
+  $("tofollow").disabled = !fmap;
+  $("tofollow").textContent = !fmap ? "Ajoutez des points (＋) pour créer les lésions suivies" : nextS ? `Séance suivante (${nextS.date}) : valider ses lésions →` : "Toutes les séances sont vues : passer au suivi →";
+  renderSteps();
   $("percist").innerHTML = (percist.error ? `<p class="warn">${esc(percist.error)}</p>` : "") +
     (percist.sul === false ? `<p class="warn">${esc(percist.label)}</p>` : percist.label ? `<span>Unité <b>${esc(percist.label)}</b></span>` : "") +
     (ref ? `<span>Référence foie (sphère ${ref.diam_mm} mm, marge ${ref.erode_mm} mm) <b>${f2(ref.mean)} ± ${f2(ref.sd)} ${u}</b></span>` +
@@ -1353,7 +1398,7 @@ function renderLesions() {
     if (nx || ny) return nx - ny || a.n - b.n;
     return (typeof x === "string" ? x.localeCompare(y, "fr") : x - y) * dir || a.n - b.n;
   });
-  // compteur et badge : points affichés (volume minimum, favoris, filtre de pertinence) sur tous les points détectés
+  // compteur et badge : points affichés (volume minimum, filtre de pertinence) sur tous les points détectés
   const nx = lesionList.filter(l => l.exclu).length;
   $("lescount").textContent = `${rows.length} point${rows.length > 1 ? "s" : ""} affiché${rows.length > 1 ? "s" : ""} sur ${lesionList.length}` +
     (nx ? ` · ${nx} exclu${nx > 1 ? "s" : ""} (zones exclues)` : "");
@@ -1364,12 +1409,12 @@ function renderLesions() {
   };
   // localisation : vide tant que les organes ne sont pas calculés (champ absent), « — » si aucun organe proche
   const loc = l => `<td class="loc">${l.organe === undefined ? "" : l.organe == null ? "—" : esc(l.organe)}${l.exclu ? `<br><small class="warn">exclu : ${esc(l.exclu)}</small>` : ""}</td>`;
-  // accessibilité : en-tête = columnheader avec aria-sort, le tri est un vrai bouton dedans ; favori = bouton ; noms avec le n° du point
+  // accessibilité : en-tête = columnheader avec aria-sort, le tri est un vrai bouton dedans ; noms avec le n° du point
   $("tbl").innerHTML = "<tr>" + cols.map(([k, t]) => `<th data-k="${k}"${k === "organe" ? ' class="loc"' : ""} ` +
       `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="sortb" title="${k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne"}">` +
-      `${k === "fav" ? '<span class="ux2-star" aria-hidden="true">★</span><span class="vh">Favori</span>' : k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u)}` +
+      `${k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u)}` +
       `${k === key ? `<span aria-hidden="true">${dir > 0 ? " ▲" : " ▼"}</span>` : ""}</button></th>`).join("") + "</tr>" +
-    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="fav"><button type="button" class="favb" aria-pressed="${!!l.fav}" aria-label="Favori, point n° ${l.n}" title="Ajouter ou retirer des favoris">${l.fav ? "★" : "☆"}</button></td>` +
+    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (à valider dans l'onglet Suivi)">＋</button>`}</td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${l.sul_peak.toFixed(2)}</td>${percist.sul !== false ? `<td>${l.sul_max.toFixed(2)}</td>` : ""}<td>${l.suv_max.toFixed(2)}</td>` +
       `<td>${l.suv_mean.toFixed(2)}</td><td>${l.mtv_ml.toFixed(1)}</td><td>${l.tlg.toFixed(1)}</td>` +
@@ -1379,12 +1424,12 @@ function renderLesions() {
   head.insertAdjacentHTML("beforeend", '<th class="evoc"><span class="vh">Évolution</span></th><th class="more"><span class="vh">Détail</span></th>');
   cols.forEach(([k], j) => { if (!LES_PRIO.has(k)) head.cells[j].classList.add("opt"); });
   for (const tr of [...$("tbl").querySelectorAll("tr.les")]) {
-    const l = rows[tr.dataset.i], id = "det-" + tr.dataset.i, open = lesOpen.has(favId(l));
+    const l = rows[tr.dataset.i], id = "det-" + tr.dataset.i, open = lesOpen.has(lesId(l));
     const opt = cols.map(([k, t], j) => [t, tr.cells[j], k]).filter(([, , k]) => !LES_PRIO.has(k));
     opt.forEach(([, c]) => c.classList.add("opt"));
     tr.insertAdjacentHTML("beforeend", `<td class="evo"><button type="button" class="evob ib" aria-label="Évolution du point n° ${l.n} dans les séances de la liste" ` +
       `title="Évolution : ce point à chaque date de la liste des séances, images alignées">${ico("line-chart-line")}</button></td>` +
-      `<td class="more"><button type="button" data-fid="${favId(l)}" aria-expanded="${open}" aria-controls="${id}" ` +
+      `<td class="more"><button type="button" data-fid="${lesId(l)}" aria-expanded="${open}" aria-controls="${id}" ` +
       `aria-label="Détail du point n° ${l.n}">${open ? "▾" : "▸"}</button></td>`);
     tr.insertAdjacentHTML("afterend", `<tr class="det" id="${id}"${open ? "" : " hidden"}><td colspan="${cols.length + 2}"><dl>` +
       opt.map(([t, c]) => `<div><dt>${esc(t.replace("SUL", u))}</dt><dd>${esc(c.textContent.trim() || "—")}</dd></div>`).join("") + "</dl></td></tr>");
@@ -1395,12 +1440,13 @@ function renderLesions() {
     tr.onmouseleave = tr.onblur = () => { hover = null; drawAll(); };
     tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.more") ? toggleDet(rows[tr.dataset.i])
       : e.target.closest("td.evo") ? evoPoint(rows[tr.dataset.i].peak, `Point n° ${rows[tr.dataset.i].n}`)
-      : e.target.closest("td.fav") ? toggleFav(rows[tr.dataset.i])
+      : e.target.closest("td.refc") ? (e.target.closest("button") ? addRef(rows[tr.dataset.i]) : null)
       : e.target.closest("td.ok") ? toggleValid(rows[tr.dataset.i]) : gotoLesion(rows[tr.dataset.i]);
-    // la ligne elle-même seulement : bouton favori, case et détail ont déjà leur action clavier native
+    // la ligne elle-même seulement : case et détail ont déjà leur action clavier native
     tr.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === tr) { e.preventDefault(); tr.onclick(e); } };
   }
   navSync("les", rows);
+  renderRefCard();
 }
 
 function gotoLesion(l) {
@@ -1471,6 +1517,25 @@ function markerPos(v, r, m = marker, any = false) {
 }
 
 // Repère de localisation : anneau à centre vide et 4 branches, deux traits (noir puis couleur) pour rester visible sur tout fond.
+// Découpes exclues (bord du champ, tête) : hachures rouges translucides sur les coupes coronale/sagittale/axiale.
+// P prend des fractions de l'image affichée (X, Y) ; z croît vers le haut des vues coronale et sagittale (Y = 1 - z/nz).
+function drawExcl(v, g, P) {
+  if (!exclZone || !shape || v === "mip") return;
+  const [nz, ny, nx] = shape, e = exclZone.edge, hz = exclZone.head_z;
+  g.save(); g.fillStyle = "rgba(255,55,95,.22)"; g.strokeStyle = "rgba(255,55,95,.9)"; g.lineWidth = 1.5; g.setLineDash([6, 4]);
+  const band = (x0, y0, x1, y1) => { const [a, b] = P([x0, y0]), [c, d] = P([x1, y1]); g.fillRect(Math.min(a, c), Math.min(b, d), Math.abs(c - a), Math.abs(d - b)); };
+  const line = (x0, y0, x1, y1) => { g.beginPath(); g.moveTo(...P([x0, y0])); g.lineTo(...P([x1, y1])); g.stroke(); };
+  const fz = e / (nz * spacing[0]), fy = e / (ny * spacing[1]), fx = e / (nx * spacing[2]);  // bord, en fraction de chaque axe
+  if (v === "axial") {
+    if (e > 0) { band(0, 0, 1, fy); band(0, 1 - fy, 1, 1); band(0, fy, fx, 1 - fy); band(1 - fx, fy, 1, 1 - fy); }
+    if (hz != null && cur("axial") >= hz + off.A[0]) band(0, 0, 1, 1);  // coupe entière dans la tête
+  } else {
+    const h = v === "coronal" ? nx : ny, fh = v === "coronal" ? fx : fy;
+    if (e > 0) { band(0, 0, 1, fz); band(0, 1 - fz, 1, 1); band(0, fz, fh, 1 - fz); band(1 - fh, fz, 1, 1 - fz); }
+    if (hz != null) { const Y = 1 - (hz + off.A[0]) / nz; band(0, 0, 1, Y); line(0, Y, 1, Y); }
+  }
+  g.restore();
+}
 let hover = null;  // point survolé dans le tableau {z, y, x}
 function drawMarker(v, r, g, P) {
   drawRing(v, r, g, P, markerPos(v, r), "#ff375f");
@@ -2003,7 +2068,12 @@ $("mode").onchange = () => { if ($("mode").value === "ct" && !$("srcbox").hidden
 $("src").onchange = syncSrc;
 $("orgs").onchange = refresh;
 $("mixmode").onchange = () => { syncMix(); refresh(); };
-$("cload").onclick = openCompare;
+// Comparer : A est d'abord affichée si ce n'est pas déjà la séance affichée, puis B lui est comparée
+$("cload").onclick = async () => {
+  const a = $("srs-a").value, disp = ((srsSt || {}).sessions || []).find(s => s.displayed);
+  if (a && (!disp || disp.id !== a) && await srsShowA(a) !== "ready") return;
+  openCompare();
+};
 $("open").onclick = () => $("srs-a").value && srsShowA($("srs-a").value);
 $("autoalign").onclick = () => autoAlign();
 // Couches : TEP (case) et CT (une série ou aucune). Le mode d'affichage s'en déduit : TEP + CT = fusion, TEP seul, CT seul.
@@ -2119,21 +2189,21 @@ $("pdf").onclick = async () => {
   $("pdf").disabled = false; $("pdf").textContent = "Exporter";
 };
 // ===== ux2 : modale « Exporter en PDF » : séances (« a », « b », « d:AAAA-MM-JJ » des dates enregistrées du suivi) et lésions choisies =====
-// Lésions : la page résout « cochées » (✓) et « favorites » (★, mémorisées dans le navigateur) en liste de pics [z, y, x] (champ « peak » de /lesions,
-// identifiant des favoris) ; mêmes points que le tableau (au-dessus du volume minimum).
-const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["favoris", 'Favorites (<span class="ux2-star">★</span>)', "aucune favorite"], ["toutes", "Toutes", "aucune lésion détectée"],
-                 ["suivies", "Suivies (carte de référence)", "aucune carte de suivi choisie"]];  // suivies : résolues par le serveur (n° L…)
+// Lésions : la page résout « cochées » (✓, mémorisées dans le navigateur) en liste de pics [z, y, x] (champ « peak » de /lesions,
+// identifiant d'un point) ; mêmes points que le tableau (au-dessus du volume minimum).
+const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["toutes", "Toutes", "aucune lésion détectée"],
+                 ["suivies", "Lésions suivies", "aucune carte de suivi choisie"]];  // suivies : résolues par le serveur (n° L…)
 const ux2Iso = d => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
 function ux2PdfLesions() {
-  const vmin = parseFloat($("volmin").value) || 0, favs = favSet(), vals = valMap(), shown = lesionList.filter(l => l.mtv_ml >= vmin);
-  return { aucune: [], cochees: shown.filter(l => isValid(l, vals)), favoris: shown.filter(l => favs.has(favId(l))), toutes: shown,
+  const vmin = parseFloat($("volmin").value) || 0, vals = valMap(), shown = lesionList.filter(l => l.mtv_ml >= vmin);
+  return { aucune: [], cochees: shown.filter(l => isValid(l, vals)), toutes: shown,
            suivies: (fmap?.lesions || []).filter(l => l.status === "valide") };
 }
 function ux2PdfFill() {
   const exam = (window.patientInfo || {})["Date de l'examen"] || "", sess = [["a", "A · " + (exam || sessDate.a || "séance affichée")]];
   if (cmpReady) sess.push(["b", "B · " + (sessDate.b || "séance comparée")]);
   for (const d of fmap?.dates_sorted || []) if (ux2Iso(d) && d !== exam && !(cmpReady && fmtDate(d) === sessDate.b)) sess.push(["d:" + ux2Iso(d), "Suivi · " + d]);
-  for (const s of srsSt.sessions) if (s.status === "ready" && !s.displayed) sess.push(["s:" + s.id, "Liste · " + srsFmt(s) + (s.ref ? " (référence)" : "")]);  // srs : séances de la liste
+  for (const s of srsSt.sessions) if (s.status === "ready" && !s.displayed) sess.push(["s:" + s.id, "Liste · " + srsFmt(s)]);  // srs : séances de la liste
   const shownSess = cmpReady && cmpMode === "b" ? "b" : "a";  // la séance affichée est cochée par défaut
   $("ux2-pdfsess").replaceChildren(...sess.map(([v, t]) => {
     const lab = document.createElement("label"), inp = document.createElement("input"), txt = document.createElement("span");
@@ -2271,7 +2341,7 @@ function setBadge(id, n, what, warn = false) {
   b.innerHTML = n ? `<span class="vh">, </span>${warn ? '<span aria-hidden="true">⚠ </span>' : ""}${n}<span class="vh"> ${esc(what)}</span>` : "";
 }
 // --- Suivi multi-dates : carte de référence du patient (côté serveur, pseudonymisée), mesurée à chaque séance ---
-let fkey = null, fmap = null, fres = null;  // référence choisie, sa carte, dernier suivi appliqué à cette séance
+let fkey = null, fmap = null, fres = null, refSeen = {};  // refSeen : mesures prises à l'ajout, par date puis lésion  // référence choisie, sa carte, dernier suivi appliqué à cette séance
 const n2 = v => v == null ? "—" : v.toFixed(2).replace(".", ",");
 const n1 = v => v == null ? "—" : v.toFixed(1).replace(".", ",");
 const ko = n => (n / 1024).toFixed(1).replace(".", ",") + " ko";
@@ -2287,9 +2357,9 @@ async function loadRefs() {
   if (c) $("frefs").value = c.key;
   frefsN = r.refs.length; flocked = !!r.locked;
   $("fbanner").textContent = r.locked ? "Données verrouillées : déverrouillez-les dans « Données enregistrées » pour voir les références."
-    : c ? `Patient reconnu : ${c.n} lésion(s) de référence (${c.ref_date}).`
-    : r.refs.length ? "Pas de référence reconnue pour ce patient : choisissez-en une dans la liste (même patient) ou définissez-en une."
-    : "Aucune référence : cochez les lésions retenues (✓) puis « Définir comme référence ».";
+    : c ? `Patient reconnu : ${c.n} lésion(s) suivie(s), depuis le ${c.ref_date}.`
+    : r.refs.length ? "Aucun suivi reconnu pour ce patient : choisissez-en un dans la liste (même patient) ou ajoutez-lui des lésions."
+    : "Aucune lésion suivie : ajoutez des points (＋) depuis l'onglet Lésions, sur n'importe quelle séance.";
   fkey = r.current;
   await showMap();
 }
@@ -2297,41 +2367,135 @@ async function showMap() {
   fmap = fkey ? await fetch("/ref?key=" + fkey).then(x => x.json()) : null;
   if (fmap && fmap.error) fmap = null;
   $("freport").disabled = !fmap;
+  if (lesionList.length) renderLesions(); else renderRefCard();  // colonne « Réf. » et carte des lésions suivies
   renderFollow();
   renderThumbs();
   await renderAnalyse();
   renderSteps();
 }
+// --- Lésions suivies (remplacent les favoris) : liste du patient, ajout depuis n'importe quelle séance, toujours en tête ---
+const REF_MM = 10;  // un point détecté à ≤ 10 mm d'une lésion suivie en est la même fixation
+const mmBetween = (a, b) => Math.hypot(...a.map((p, k) => (p - b[k]) * spacing[k]));
+const lesStatus = l => l.status || "valide";
+// position de chaque lésion suivie sur la séance affichée : pic mesuré par le suivi, sinon sa position de référence si cette
+// séance est la référence ; valeur = mesure de cette séance (suivi appliqué) ou enregistrée à sa date, sinon aucune
+function refPeaks() {
+  if (!fmap) return [];
+  const exam = (window.patientInfo || {})["Date de l'examen"], isRef = fres ? fres.date === fmap.ref_date : !!exam && exam === fmap.ref_date;
+  return fmap.lesions.map(l => {
+    const v = fres ? fres.rows[l.id] : isRef ? (fmap.dates[fmap.ref_date].values || {})[l.id] : ((refSeen[exam] || {})[l.id] || null);
+    return { l, v, peak: v && v.peak ? v.peak : isRef ? l.vox : null };
+  });
+}
+function renderRefCard() {
+  const rp = refPeaks(), card = $("card-ref");
+  card.hidden = !fmap;
+  $("refrerun").hidden = !frefsN;
+  if (!fmap) return;
+  const thr = parseFloat($("thr").value) || 0, pend = rp.filter(r => lesStatus(r.l) === "a_valider").length;
+  $("refn").textContent = `(${rp.length}${pend ? `, ${pend} à valider` : ""})`;
+  const state = r => lesStatus(r.l) === "a_valider" ? ["à valider", "warn"] : lesStatus(r.l) === "exclu" ? ["exclue", ""]
+    : !r.peak ? ["non mesurée sur cette séance", ""]
+    : lesionList.some(x => mmBetween(x.peak, r.peak) <= REF_MM) || (r.v && r.v.suv_max >= thr) ? ["détectée", ""] : ["non détectée au seuil", "nd"];
+  // en tête de la liste : non détectées d'abord (c'est ce qu'on ne verrait pas autrement), puis par nom
+  const rows = rp.map(r => ({ ...r, s: state(r) })).sort((a, b) => (b.s[1] === "nd") - (a.s[1] === "nd") || a.l.name.localeCompare(b.l.name, "fr", { numeric: true }));
+  $("reftbl").innerHTML = "<tr><th>Lésion</th><th>SUVmax</th><th>SULpeak</th><th>État</th><th><span class=\"vh\">Actions</span></th></tr>" + rows.map(r =>
+    `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small></td>` +
+    `<td>${r.v ? n2(r.v.suv_max) : "—"}</td><td>${r.v ? n2(r.v.sul_peak) : "—"}</td><td class="${r.s[1]}">${r.s[0]}</td>` +
+    `<td class="ok">${lesStatus(r.l) === "a_valider" ? `<button type="button" class="ib" data-op="valide" title="Valider" aria-label="Valider ${esc(r.l.name)}">${ico("check-line")}</button>` : ""}` +
+    `<button type="button" class="ib" data-op="${lesStatus(r.l) === "exclu" ? "valide" : "exclu"}" title="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"}" aria-label="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"} ${esc(r.l.name)}">${ico(lesStatus(r.l) === "exclu" ? "check-line" : "indeterminate-circle-line")}</button></td></tr>`).join("");
+  for (const tr of $("reftbl").querySelectorAll("tr.les")) {
+    const r = rp.find(x => x.l.id === tr.dataset.id);
+    tr.onclick = async e => {
+      const b = e.target.closest("button");
+      if (!b) return r.peak ? gotoLesion({ peak: r.peak }) : null;
+      await post("/ref/update", { key: fkey, op: "status", id: r.l.id, status: b.dataset.op });
+      await showMap();
+    };
+  }
+  $("refhint").textContent = fres || rp.some(r => r.peak) ? "Une lésion suivie reste listée même si elle n'est pas détectée sur cette séance : ses mesures viennent du suivi."
+    : "Appliquez le suivi (onglet Suivi) pour mesurer ces lésions sur cette séance.";
+}
+// ＋ d'un point détecté : crée la liste de référence du patient (première lésion) ou y ajoute la lésion, « à valider » (onglet Suivi)
+async function addRef(l) {
+  const name = await ux2dPrompt("Nom de la lésion (facultatif)", "", { titre: "Ajouter aux lésions suivies", ok: "Ajouter" });
+  if (name === null) return;
+  let r;
+  if (!fmap) {
+    r = await post("/ref/define", { lesions: [{ vox: l.peak, name }], pending: true });
+    if (r.exists) r = await post("/ref/update", { key: r.key || fkey || $("frefs").value, op: "add", vox: l.peak, name, pending: true });
+  } else {
+    r = await post("/ref/update", { key: fkey, op: "add", vox: l.peak, name, pending: true });
+    if (r.error) return fsay(r.error, true);
+    await loadRefs(); loadData();
+    // séance ultérieure : les positions de TOUTES les lésions suivies sur cette séance viennent du suivi, relancé ici (sinon seule la nouvelle resterait connue)
+    const exam = (window.patientInfo || {})["Date de l'examen"];
+    if (exam !== fmap.ref_date && fkey && frefsN) await applyFollow(false);
+    else if (r.measure) { const nl = fmap.lesions[fmap.lesions.length - 1]; (refSeen[exam] = refSeen[exam] || {})[nl.id] = r.measure; renderRefCard(); renderLesions(); }
+    return toast(`${name || "Point"} ajouté aux lésions suivies : à valider.`);
+  }
+  if (r.error) return fsay(r.error, true);
+  await loadRefs(); loadData();
+  toast(`${name || "Point"} ajouté aux lésions suivies : à valider dans l'onglet Suivi.`);
+}
 // --- Parcours guidé du suivi : chaque étape est « fait », « en cours » ou « bloquée » (avec sa raison), d'après les données déjà chargées ---
 let frefsN = 0, flocked = false;  // nombre de références et verrou, lus dans /refs
+let keptN = 0;  // points retenus (✓) de la séance affichée : mis à jour par renderLesions
+const STEP_TITLES = ["Lésions suivies", "Revue des séances", "Validation", "Appliquer le suivi", "Avis"];
+const pendingN = () => fmap ? fmap.lesions.filter(l => lesStatus(l) === "a_valider").length : 0;
+async function validateAll() {
+  for (const l of fmap.lesions.filter(l => lesStatus(l) === "a_valider")) await post("/ref/update", { key: fkey, op: "status", id: l.id, status: "valide" });
+  await showMap();
+}
+// Couverture : pour chaque séance de la liste, est-elle vue (revue des lésions), combien de lésions y ont été ajoutées, combien y sont mesurées
+function renderCover(rv) {
+  const L = poolSorted(), box = $("fcoverbox");
+  box.hidden = !fmap || !L.length;
+  if (box.hidden) return;
+  const n = fmap.lesions.filter(l => lesStatus(l) !== "exclu").length;
+  $("fcover").innerHTML = "<tr><th>Séance</th><th>Vue</th><th>Lésions ajoutées ici</th><th>Lésions mesurées</th></tr>" + L.map(s => {
+    const meas = fmap.dates[s.date] ? Object.values(fmap.dates[s.date].values || {}).filter(Boolean).length : null;
+    return `<tr><td>${esc(s.date)}</td><td>${rv.has(s.date) ? "✓" : "—"}</td>` +
+      `<td>${fmap.lesions.filter(l => (l.since || fmap.ref_date) === s.date).length}</td>` +
+      `<td>${meas == null ? "pas encore : « Appliquer le suivi »" : `${meas} sur ${n}`}</td></tr>`;
+  }).join("");
+}
 function renderSteps() {
-  const has = !!fmap, dates = has ? fmap.dates_sorted.length : 0;
-  const examDate = (window.patientInfo || {})["Date de l'examen"];
-  const isRef = has && (fres ? fres.date === fmap.ref_date : !!examDate && examDate === fmap.ref_date);  // cette séance est la référence
-  const recorded = has && fres && !!fmap.dates[fres.date];
+  const has = !!fmap, dates = has ? fmap.dates_sorted.length : 0, pend = pendingN();
+  const nReady = poolSorted().length, rv = revSet(), reviewed = poolSorted().filter(s => rv.has(s.date)).length;
+  const click = id => () => $(id).click();
+  renderCover(rv);
+  // par étape : [état, raison, libellé du bouton d'action, action, bouton ciblé (désactivé avec lui)]
   const st = [
     flocked ? ["bloq", "données verrouillées (onglet Données)"]
-      : has ? ["fait", `${fmap.lesions.length} lésion(s), réf. ${fmap.ref_date}`]
-      : ["cours", frefsN ? "choisir la référence de ce patient dans la liste" : "aucune référence définie"],
-    !has ? ["bloq", "aucune référence définie"]
-      : isRef ? ["fait", "cette séance est la référence"]
-      : fres ? ["fait", "séance recalée et mesurée"] : ["cours", "recaler cette séance et mesurer les lésions"],
-    !has ? ["bloq", "aucune référence définie"]
-      : fres && !isRef && !recorded ? ["cours", "avis provisoire : enregistrer la date"]
-      : dates >= 2 ? ["fait", "avis disponible"]
-      : isRef ? ["bloq", "une seule date : ouvrir une séance ultérieure"] : ["bloq", "séance non recalée"]];
+      : has ? ["fait", `${fmap.lesions.length} lésion${fmap.lesions.length > 1 ? "s" : ""} de référence`]
+      : ["cours", "aucune lésion suivie : ajoutez des points (＋) depuis l'onglet Lésions, sur n'importe quelle séance", "Voir les points", () => $("tab-lesions").click()],
+    !has ? ["bloq", "aucune lésion suivie"]
+      : nReady < 2 ? ["cours", "ajoutez les autres séances du patient à la liste des séances", "Ouvrir les séances…", click("ux2-sessbtn")]
+      : reviewed >= nReady ? ["fait", `${nReady} séances vues : leurs lésions sont ajoutées`]
+      : ["cours", `${reviewed} séance${reviewed > 1 ? "s" : ""} vue${reviewed > 1 ? "s" : ""} sur ${nReady} : passez à la suivante pour valider ses lésions`, "Séance suivante", () => { $("tab-lesions").click(); goNext(); }],
+    !has ? ["bloq", "aucune lésion suivie"]
+      : pend ? ["cours", `${pend} lésion${pend > 1 ? "s" : ""} à valider ou à exclure (carte « Lésions suivies »)`, "Tout valider", validateAll]
+      : ["fait", "toutes les lésions sont validées ou exclues"],
+    !has || pend || nReady < 2 || reviewed < nReady ? ["bloq", !has ? "aucune lésion suivie" : pend ? "validez d'abord toutes les lésions" : nReady < 2 ? "il faut au moins deux séances" : "passez d'abord en revue toutes les séances"]
+      : dates >= nReady ? ["fait", "toutes les séances sont recalées, mesurées et enregistrées"]
+      : ["cours", "recaler chaque séance, mesurer les lésions suivies (recentrées depuis leur séance d'origine) et enregistrer", "Appliquer le suivi", click("fapply"), "fapply"],
+    !has ? ["bloq", "aucune lésion suivie"] : dates >= 2 ? ["fait", "avis par séance, global et dernière séance disponibles"] : ["bloq", "une seule date enregistrée"]];
   const WORD = { fait: "Fait", cours: "En cours", bloq: "Bloquée" };
   const cur = st.findIndex(([s]) => s === "cours");
-  st.forEach(([s, why], i) => {
-    const li = $("fstep" + (i + 1));
+  st.forEach(([s, why, cta, go, target], i) => {
+    const li = $("fstep" + (i + 1)), b = li.querySelector(".steplink");
     li.dataset.s = s;
     if (i === cur) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
     li.querySelector(".sm").textContent = s === "fait" ? "✓" : i + 1;
     li.querySelector("small").textContent = `${WORD[s]} : ${why}`;
+    b.hidden = !(i === cur && cta);  // le bouton d'action n'existe que sur l'étape en cours
+    if (!b.hidden) { b.textContent = cta; b.onclick = go; b.disabled = !!target && $(target).disabled; b.classList.add("primary"); }
   });
-  // une seule action primaire : celle de l'étape en cours (rapport de suivi quand tout est fait)
-  const next = cur === 0 ? (frefsN ? "fapply" : "fdefine") : cur === 1 ? "fapply" : cur === 2 ? "frecord" : has ? "freport" : null;
-  for (const id of ["fdefine", "fapply", "frecord", "freport"]) $(id).classList.toggle("primary", id === next);
+  $("fapply").disabled = !has || !frefsN || pend > 0 || reviewed < nReady;  // validation exigée avant « Appliquer le suivi »
+  $("fapply").title = pend ? `Validez d'abord les ${pend} lésion(s) à valider` : reviewed < nReady ? "Passez d'abord en revue toutes les séances (bouton « Séance suivante »)" : "Recale chaque séance de la liste sur la référence, mesure chaque lésion suivie (détectée ou non) et enregistre les mesures (nombres seulement)";
+  for (const id of ["fapply", "freport"]) $(id).classList.toggle("primary", id === (cur === 3 ? "fapply" : cur < 0 && has ? "freport" : ""));
+  $("fnext").textContent = cur >= 0 ? `Étape suivante : ${STEP_TITLES[cur]} — ${st[cur][1]}.` : has ? "Parcours terminé : l'avis par séance, l'avis global et le rapport de suivi sont disponibles." : "";
 }
 // Une ligne par lésion, une colonne par date (référence, dates enregistrées, puis cette séance si elle n'est pas enregistrée) ;
 // variation du SUVmax en % par rapport à la référence et à la date précédente (dernière colonne mesurée).
@@ -2340,31 +2504,45 @@ function renderFollow() {
   const cols = fmap.dates_sorted.map(d => ({ d, vals: fmap.dates[d].values || {} }));
   if (fres && !fmap.dates[fres.date]) cols.push({ d: fres.date + " (cette séance)", vals: fres.rows, cur: true });
   const sul = fmap.unit === "SUL";
-  const cell = v => !v ? "<td>—</td>" : `<td title="SUVmax${sul ? " / SULmax" : ""} · SULpeak · volume à 50 % du max local` +
-    (v.contact.length ? ` · au contact : ${esc(v.contact.join(", "))}` : "") + (v.dist_mm > 6 ? ` · pic à ${v.dist_mm.toFixed(0)} mm de la position attendue` : "") + `">` +
-    `${n2(v.suv_max)}${sul ? " / " + n2(v.sul_max) : ""}<br><small>pk ${n2(v.sul_peak)} · ${v.vol_ml.toFixed(1).replace(".", ",")} ml</small>` +
-    (v.flags.length ? `<br><small class="warn">⚠ ${esc(v.flags.join(", "))}</small>` : "") +
-    (!("ct" in v) ? "" : !v.ct ? "<br><small>CT : —</small>" : v.ct.why ? `<br><small title="${esc(v.ct.why)}">CT : non mesurable</small>`
-      : `<br><small title="Diamètres au CT (plan axial, tolérance HU) : plus grand × petit axe">CT ${n1(v.ct.long_mm)} × ${n1(v.ct.short_mm)} mm</small>`) + "</td>";
+  // une colonne = 5 lignes de 20 px, toujours dans le même ordre (SUVmax, SULpeak, volume, CT, alertes) : on suit une information en lisant la ligne
+  const L5 = (a, b, c, d, e) => `<div class="fc"><div>${a}</div><div>${b}</div><div>${c}</div><div>${d}</div><div>${e}</div></div>`;
+  const vol = v => v.vol_ml.toFixed(1).replace(".", ",");
+  const trend = (v, p) => {  // volume vs la mesure précédente de la lésion : ▲ hausse, ▼ baisse, = stable (± 25 %)
+    if (!p || !(p.vol_ml > 0)) return "";
+    const g = (v.vol_ml - p.vol_ml) / p.vol_ml * 100, cl = g > 25 ? "tr-up" : g < -25 ? "tr-down" : "";
+    return ` <span class="${cl}" title="Volume vs la mesure précédente : ${g > 0 ? "+" : ""}${g.toFixed(0)} %">${g > 25 ? "▲" : g < -25 ? "▼" : "="} ${g > 0 ? "+" : ""}${g.toFixed(0)} %</span>`;
+  };
+  const alerts = v => {  // icône + infobulle, jamais de texte dans le tableau
+    const t = [...v.flags, ...(v.contact.length ? ["au contact : " + v.contact.join(", ")] : []), ...(v.dist_mm > 6 ? [`pic à ${v.dist_mm.toFixed(0)} mm de la position attendue`] : [])];
+    return t.length ? `<span class="wi warn" role="img" tabindex="0" title="${esc(t.join(" ; "))}" aria-label="Avertissement : ${esc(t.join(" ; "))}">⚠</span>` : "";
+  };
+  const ctl = v => !("ct" in v) ? "" : !v.ct || v.ct.why ? `<span title="${esc(v.ct && v.ct.why || "Pas de CT")}"> - </span>`
+    : `<span title="Diamètres au CT (plan axial, tolérance HU) : plus grand × petit axe">${n1(v.ct.long_mm)} × ${n1(v.ct.short_mm)} mm</span>`;
+  const cell = (v, p) => !v ? `<td>${L5("—", "", "", "", "")}</td>` : `<td>${L5(
+    `<span title="SUVmax${sul ? " / SULmax" : ""}">${n2(v.suv_max)}${sul ? " / " + n2(v.sul_max) : ""}</span>`, `${n2(v.sul_peak)}`,
+    `<span title="Volume à 50 % du max local">${vol(v)} ml</span>${trend(v, p)}`, ctl(v), alerts(v))}</td>`;
   const pct = (a, b) => a && b && b.suv_max >= 0.5 ? (a.suv_max - b.suv_max) / b.suv_max * 100 : null;
-  const dl = v => v == null ? "<td>—</td>" : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${v > 0 ? "+" : ""}${v.toFixed(0)}</td>`;
-  $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th>Δ % réf.</th><th>Δ % préc.</th><th><span class="vh">Actions</span></th></tr>` +
+  const dl = v => v == null ? `<td>${L5("—", "", "", "", "")}</td>` : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${L5(`${v > 0 ? "+" : ""}${v.toFixed(0)}`, "", "", "", "")}</td>`;
+  $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th>Δ % réf.</th><th>Δ % préc.</th><th><span class="vh">Menu</span></th></tr>` +
     fmap.lesions.map((l, i) => {
       const vs = cols.map(c => c.vals[l.id]), k = vs.map((v, j) => v ? j : -1).filter(j => j >= 0), last = vs[k[k.length - 1]];
+      const sub = [l.organe, l.ganglion ? (l.ganglion_auto ? "ganglion (auto, à confirmer)" : "ganglion") : "", l.since !== fmap.ref_date ? "depuis " + l.since : ""].filter(Boolean).join(" · ");
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
-        `<td>${esc(l.name)}<br><small>${esc(l.organe || "")}${l.ganglion ? (l.ganglion_auto ? " · ganglion (auto, à confirmer)" : " · ganglion") : ""}${l.since !== fmap.ref_date ? " · depuis " + esc(l.since) : ""}</small></td>` +
-        vs.map(cell).join("") + dl(k.length > 1 ? pct(last, vs[0]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
-        // boutons icônes : nom accessible = action + lésion concernée (le title seul n'est pas lu partout)
-        `<td class="ok"><button data-op="evo" class="evob ib" title="Évolution : cette lésion à chaque date, images alignées" aria-label="Évolution de ${esc(l.name)}">${ico("line-chart-line")}</button>` +
-        `<button data-op="name" class="ib" title="Renommer" aria-label="Renommer ${esc(l.name)}">${ico("pencil-line")}</button>` +
-        `<button data-op="note" class="ib" title="Note libre" aria-label="Note libre sur ${esc(l.name)}">${ico("file-edit-line")}</button>` +
-        `<button data-op="ganglion" aria-pressed="${!!l.ganglion}" aria-label="Ganglion (RECIST, petit axe) : ${esc(l.name)}" title="${l.ganglion ? "Ganglion (RECIST : petit axe) : retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">G</button>` +
-        `<button data-op="status" class="ib" title="${l.status === "exclu" ? "Valider" : "Exclure"}" aria-label="${l.status === "exclu" ? "Valider" : "Exclure"} ${esc(l.name)}">${ico(l.status === "exclu" ? "check-line" : "delete-bin-line")}</button>` +
-        `<button data-op="remove" title="Retirer de la carte" aria-label="Retirer ${esc(l.name)} de la carte">×</button></td></tr>`;
+        `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, '<span class="lab">SULpeak</span>', '<span class="lab">Volume</span>', '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
+        vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean))).join("") + dl(k.length > 1 ? pct(last, vs[0]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
+        `<td class="ok"><button data-op="menu" class="ib" aria-haspopup="menu" title="Actions" aria-label="Actions de ${esc(l.name)}">☰</button></td></tr>`;
     }).join("");
   for (const tr of $("ftbl").querySelectorAll("tr.les")) {
     const l = fmap.lesions[tr.dataset.i];
-    tr.onclick = e => { const b = e.target.closest("button"); !b ? goFollow(l) : b.dataset.op === "evo" ? evoLesion(l) : editLesion(l, b.dataset.op); };
+    tr.onclick = async e => {
+      const b = e.target.closest("button"); if (e.target.closest(".wi")) return;
+      if (b) return rowMenu(l, b);
+      // clic sur la case d'une date : comme une vignette (séance de cette date affichée, trois coupes sur la lésion)
+      const j = e.target.closest("td") ? [...tr.children].indexOf(e.target.closest("td")) - 1 : -1, d = cols[j] && cols[j].d;
+      if (!d) return goFollow(l);
+      const t = thumbsT || await thumbsGet().catch(() => null), pos = t && t.pos && t.pos[d] && t.pos[d][l.id];
+      pos ? goDate(d, pos, t.srs && t.srs[d]) : goFollow(l);
+    };
     tr.onkeydown = e => { if (e.key === "Enter" && e.target === tr) goFollow(l); };
   }
   $("fnew").replaceChildren(...(fres ? fres.new : []).map(n => {
@@ -2384,6 +2562,23 @@ function renderFollow() {
   }));
   navSync("new", fres ? fres.new : []);
 }
+// Menu « burger » d'une lésion suivie : toutes ses actions (le tableau ne garde qu'un bouton par ligne)
+function rowMenu(l, btn) {
+  const old = $("rowmenu"); if (old) old.remove();
+  const m = document.createElement("div"); m.id = "rowmenu"; m.setAttribute("role", "menu");
+  const items = [["evo", "line-chart-line", "Évolution (images alignées)"], ["name", "pencil-line", "Renommer"], ["note", "file-edit-line", "Note libre"],
+                 ["ganglion", "", l.ganglion ? "Retirer « ganglion »" : "Marquer comme ganglion (RECIST)"],
+                 ["status", l.status === "exclu" ? "check-line" : "indeterminate-circle-line", l.status === "exclu" ? "Valider" : "Exclure"], ["remove", "delete-bin-line", "Retirer de la carte"]];
+  m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${op}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : '<span aria-hidden="true">G</span>'}${esc(t)}</button>`).join("");
+  document.body.append(m);
+  const r = btn.getBoundingClientRect();
+  m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8) + "px"; m.style.left = Math.max(8, r.right - m.offsetWidth) + "px";
+  const away = e => { if (!m.contains(e.target)) close(); }, key = e => { if (e.key === "Escape") { close(); btn.focus(); } };
+  const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true); };
+  document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true);
+  m.onclick = e => { const b = e.target.closest("button"); if (!b) return; close(); b.dataset.op === "evo" ? evoLesion(l) : editLesion(l, b.dataset.op); };
+  m.querySelector("button").focus();
+}
 // Position de la lésion sur la séance affichée : pic mesuré par le suivi, sinon la position de référence (séance de référence)
 function goFollow(l) {
   const r = fres && fres.rows[l.id];
@@ -2391,7 +2586,7 @@ function goFollow(l) {
 }
 async function applyFollow(ask = true) {
   const key = $("frefs").value;
-  if (!key || ask && !await ux2dConfirm(`Appliquer la référence ${key.slice(0, 8)} à cette séance ? Elle sera recalée sur la séance de référence, puis chaque lésion mémorisée y sera mesurée.`,
+  if (!key || ask && !await ux2dConfirm(`Appliquer le suivi à cette séance ? Elle sera recalée sur les autres séances du patient, puis chaque lésion suivie y sera mesurée (au point où elle a été découverte si c'est cette séance, recentrée sinon).`,
                                         { titre: "Appliquer le suivi", ok: "Appliquer" })) return;
   // --- calcul long : actions du suivi désactivées (pas de double clic), étape et avancement lus sur /fstatus, « Annuler » sûr ---
   const btns = [...document.querySelectorAll(".factions button, .fbtns button")], was = btns.map(b => b.disabled);
@@ -2424,21 +2619,66 @@ async function applyFollow(ask = true) {
     await showMap();
   }
 }
-async function defineRef() {
-  const vmin = parseFloat($("volmin").value) || 0, vals = valMap(), sel = lesionList.filter(l => isValid(l, vals) && l.mtv_ml >= vmin);
-  if (!sel.length) return fsay("Aucun point retenu : cochez (✓) au moins un point dans l'onglet Lésions, puis réessayez.", true);
-  if (!await ux2dConfirm(`Définir ${sel.length} lésion(s) retenue(s) comme carte de référence de ce patient (séance du ${sessDate.a || "?"}) ?`,
-                         { titre: "Définir la référence", ok: "Définir" })) return;
-  const body = { lesions: sel.map(l => ({ vox: l.peak })) };
-  let r = await post("/ref/define", body);
-  if (r.exists) {
-    if (!await ux2dConfirm("Une référence existe déjà pour ce patient : la remplacer ? Ses dates enregistrées seront perdues.",
-                           { titre: "Remplacer la référence", ok: "Remplacer", danger: true })) return;
-    r = await post("/ref/define", { ...body, replace: true });
+// --- Revue des séances : on passe de séance en séance (ordre chronologique) pour ajouter et valider les lésions de chaque date ---
+const dKey = d => String(d).split("/").reverse().join("");
+const revKey = () => "rev:" + (fkey || "");
+const revSet = () => { try { return new Set(JSON.parse(localStorage.getItem(revKey()) || "[]")); } catch { return new Set(); } };
+const poolSorted = () => ((srsSt || {}).sessions || []).filter(s => s.status === "ready" && s.can_show && s.date).sort((a, b) => dKey(a.date).localeCompare(dKey(b.date)));
+const nextSess = () => { const L = poolSorted(), i = L.findIndex(s => s.displayed); return i >= 0 ? L[i + 1] : undefined; };
+function markReviewed() {
+  const d = (poolSorted().find(s => s.displayed) || {}).date;
+  if (!d || !fkey) return;
+  const s = revSet(); s.add(d);
+  try { localStorage.setItem(revKey(), JSON.stringify([...s])); } catch {}
+}
+// bouton du bas du volet Lésions : séance suivante (recalée sur la référence pour voir où sont les lésions), ou le Suivi après la dernière
+async function goNext() {
+  if (!fmap) return;
+  markReviewed();
+  const n = nextSess();
+  if (!n) { renderSteps(); return $("tab-suivi").click(); }
+  if (await srsShowA(n.id) === "ready") { await loadRefs(); if (fkey && frefsN) await applyFollow(false); }  // positions et mesures des lésions suivies sur cette séance
+  $("tab-lesions").click();
+}
+
+// Relance à la main l'analyse des lésions suivies sur la séance affichée : la référence est remesurée à leurs positions, une autre séance
+// est recalée puis mesurée (positions, valeurs et vignettes refaites) ; rien n'est enregistré dans la carte pour une séance ultérieure
+async function rerunRef() {
+  if (!fmap || !fkey) return;
+  const b = $("refrerun"); b.disabled = true;
+  try {
+    await applyFollow(false);
+    toast("Analyse des lésions suivies relancée.");
+  } finally { b.disabled = false; }
+}
+$("refrerun").onclick = rerunRef;
+// « Appliquer le suivi » : chaque séance de la liste est affichée, recalée sur la référence, mesurée (lésions détectées ou non) puis
+// enregistrée ; la séance de départ est ré-affichée à la fin. Les lésions doivent toutes être validées.
+async function applyAll() {
+  if (pendingN()) return fsay(`Validez d'abord les ${pendingN()} lésion(s) à valider (étape « Validation »).`, true);
+  const todo = ((srsSt || {}).sessions || []).filter(s => s.status === "ready" && s.can_show);
+  if (!todo.length) return applyFollow();
+  if (!await ux2dConfirm(`Appliquer le suivi à ${todo.length} séance${todo.length > 1 ? "s" : ""} de la liste ? Chacune sera affichée, recalée, mesurée aux lésions suivies puis enregistrée (nombres seulement).`,
+                         { titre: "Appliquer le suivi", ok: "Appliquer" })) return;
+  const home = ((srsSt || {}).sessions || []).find(s => s.displayed), done = [], failed = [];
+  for (const [i, s] of todo.entries()) {
+    toast(`Séance ${i + 1} sur ${todo.length} : affichage…`, true);
+    await srsPoll();  // état frais : la séance affichée a changé depuis l'itération précédente
+    const fresh = ((srsSt || {}).sessions || []).find(x => x.id === s.id) || s;
+    if (!fresh.displayed && await srsShowA(s.id) !== "ready") { failed.push(s.date || s.id); continue; }
+    await loadRefs();  // la page se reconstruit après l'affichage : on attend que la liste des références soit relue
+    fres = null;  // jamais un suivi resté d'une autre séance : on n'enregistre que ce qui vient d'être calculé pour celle-ci
+    await applyFollow(false);
+    if (fres && fres.date === s.date) {
+      const r = await post("/ref/record", { key: fkey });
+      r.error ? failed.push(`${s.date} : ${r.error}`) : done.push(s.date);
+    } else failed.push(`${s.date} : ${document.getElementById("fmsg").textContent.slice(0, 120) || "suivi non appliqué"}`);
+    await srsPoll();
   }
-  if (r.error) return fsay(r.error, true);
-  await loadRefs(); loadData();
-  fsay(`Référence enregistrée : ${r.n} lésion(s).`);
+  toast("");
+  if (home && !((srsSt || {}).sessions || []).find(s => s.displayed && s.id === home.id)) await srsShowA(home.id);
+  await showMap(); loadData();
+  fsay(`Suivi appliqué à ${done.length} séance${done.length > 1 ? "s" : ""}` + (failed.length ? `, ${failed.length} en échec (${failed.join(", ")})` : "") + ".", !!failed.length);
 }
 async function addLesion(vox) {
   if (!fkey) return fsay("Aucune référence choisie : choisissez-en une dans la liste ou définissez-en une.", true);
@@ -2463,9 +2703,10 @@ async function editLesion(l, op) {
   if (r.error) fsay(r.error, true);
   await showMap();
 }
-$("fapply").onclick = () => applyFollow();
-$("fdefine").onclick = defineRef;
-$("fadd").onclick = () => addLesion(["axial", "coronal", "sagittal"].map((v, k) => cur(v) - off.A[k]));
+// bas du volet Lésions : ouvre Suivi et, sans référence, définit tout de suite la référence avec les points cochés (✓)
+$("tofollow").onclick = goNext;
+$("fapply").onclick = applyAll;
+$("fapply1").onclick = () => applyFollow();
 $("frecord").onclick = async () => {
   if (!fres || !await ux2dConfirm(`Enregistrer les mesures du ${fres.date} dans la carte du patient (nombres seulement) ?`,
                                   { titre: "Enregistrer la date", ok: "Enregistrer" })) return;
@@ -2481,7 +2722,7 @@ let mcat = null;
 const VERDICT = { RMC: ["✓", "resp"], RC: ["✓", "resp"], RMP: ["↘", "resp"], RP: ["↘", "resp"], MMS: ["→", "stable"], MS: ["→", "stable"],
                   PMP: ["↗", "prog"], PE: ["↗", "prog"], NE: ["?", "ne"] };
 async function renderAnalyse() {
-  $("fanalyse").hidden = !fmap;
+  $("fanalyse").hidden = $("fmeth").hidden = !fmap;
   if (!fmap) return setBadge("badge-suivi", 0);
   mcat = mcat || await fetch("/methods").then(x => x.json());
   const a = await fetch("/avis?key=" + fkey).then(x => x.json()), ch = a.choix || fmap.analyse || {};
@@ -2490,16 +2731,21 @@ async function renderAnalyse() {
   if (ch.cancer) $("fcancer").value = ch.cancer;
   fillMethods(ch.methode);
   setBadge("badge-suivi", (a.avertissements || []).length, "avertissement(s) de l'avis de statut (comparabilité des séances, conditions d'acquisition, grille) : détail dans l'encadré ⚠ de l'onglet Suivi", true);
+  $("favissum").textContent = a.statut ? `Avis de statut : ${a.statut} · ${a.libelle}` : "Avis de statut";
   if (a.error) return $("favis").innerHTML = `<p class="warn">${esc(a.error)}</p>`;
   // blocs repliables : leur état ouvert survit au nouveau rendu (case « progression des non-cibles » par exemple)
   const open = s => $("favis").querySelector(s)?.open ? " open" : "", warns = a.avertissements || [];
   const [sym, tone] = VERDICT[a.statut] || ["?", "ne"], p = a.pertinence;
-  $("favis").innerHTML = `<div class="verdict v-${tone}"><span class="vsym" aria-hidden="true">${sym}</span>` +
+  const seq = a.sequence || [], lastD = (a.details || []).slice(-1)[0], sline = s => `<p class="hint"><b>${esc(s.de)} → ${esc(s.a)}</b> : ${esc(s.statut)} · ${esc(s.libelle)}. ${esc(s.texte)}` +
+    (s.nouvelles && s.nouvelles.length ? `<br>Nouvelle(s) lésion(s) : ${esc(s.nouvelles.join(", "))}` : "") + "</p>";
+  $("favis").innerHTML = `<p class="hint"><b>Avis global</b> depuis la première séance (${esc(fmap.ref_date)})${lastD ? ` jusqu'au ${esc(lastD.date)}` : ""}</p><div class="verdict v-${tone}"><span class="vsym" aria-hidden="true">${sym}</span>` +
     `<span class="vcode">${esc(a.statut)}</span><span class="vword">${esc(a.libelle)}</span><span class="vmeth">${esc(a.methode)}</span></div>` +
     (a.reserve ? `<p class="vres">⚠ ${esc(a.reserve)}</p>` : "") +
     // indice de pertinence des lésions qui motivent l'avis (relevance.py, calculé par le serveur) : moyenne, max, puis chaque lésion
     (p ? `<p class="hint" title="${esc(p.libelle)}">Pertinence des lésions qui motivent l'avis (indice heuristique 0–100, pas une probabilité) : ` +
       `moyenne <b>${p.moyenne}</b>, max <b>${p.max}</b> · ${p.lesions.map(x => `${esc(x.nom)} ${x.score} (${esc(x.classe)})`).join(", ")}</p>` : "") +
+    (seq.length ? `<details class="subsec avseq"${open(".avseq") || " open"}><summary>Avis de séance à séance (${seq.length})</summary>${seq.map(sline).join("")}</details>` : "") +
+    (a.derniere ? `<p class="hint"><b>Dernière séance, à titre d'information</b> (${esc(a.derniere.de)} → ${esc(a.derniere.a)}) : ${esc(a.derniere.statut)} · ${esc(a.derniere.libelle)}. L'avis officiel reste celui depuis la référence.</p>` : "") +
     (warns.length ? `<details class="warnbox"${open(".warnbox")}><summary>⚠ ${warns.length} avertissement${warns.length > 1 ? "s" : ""} ` +
       `(comparabilité, conditions, grille)</summary><ul>${warns.map(w => `<li>${esc(w)}</li>`).join("")}</ul></details>` : "") +
     `<details class="subsec avdet"${open(".avdet")}><summary>Détail par date${a.tableau ? " et tableau" : ""}</summary>` +
@@ -2642,7 +2888,7 @@ async function renderThumbs() {
   // vignette = bouton : un clic amène les trois coupes au point de la lésion à cette date (goDate)
   const img = (l, d) => `<button type="button" class="thb" data-l="${esc(l.id)}" data-d="${esc(d)}" title="Aller à ${esc(l.name)} sur la séance du ${esc(d)} (trois coupes)">` +
     `<img loading="lazy" decoding="async" src="${thumbSrc(l.id, d, view)}" alt="${esc(l.name)}, ${esc(d)} : coupe ${vn} TEP/CT centrée sur la lésion"></button>`;
-  box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → ${fnum(t.vmax)}, ` +
+  box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV de l'image (0 → ${$("vmax").value}, curseur « Fenêtre SUV max »), ` +
     `croix au centre ; un clic sur une vignette y amène les trois coupes (la séance de cette date est affichée si elle est dans la liste). « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     t.lesions.map(l => `<tr><th>${esc(l.name)}</th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
@@ -2650,7 +2896,8 @@ async function renderThumbs() {
 }
 let thumbsT = null;  // dernière grille /thumbs (positions par date, séances de la liste) : clic sur une vignette, évolution d'une lésion
 const thumbsGet = () => fetch("/thumbs?key=" + fkey).then(x => x.json()).then(t => (thumbsT = t));
-const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}`;
+const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`;
+$("vmax").addEventListener("change", () => { if (fmap && $("fthumbs").open) renderThumbs(); });
 $("fthumbgrid").onclick = e => {
   const b = e.target.closest("button.thb");
   if (b && thumbsT) goDate(b.dataset.d, thumbsT.pos?.[b.dataset.d]?.[b.dataset.l], thumbsT.srs?.[b.dataset.d]);
@@ -2695,7 +2942,7 @@ async function evoPoint(peak, name) {
     `fenêtre SUV commune 0 → ${fnum(r.vmax)}, croix au centre ; versions réduites (affichage seulement, pas de mesure). Un clic sur une image y amène les trois coupes.` +
     (r.exact ? "" : " ⚠ Séance affichée absente de la liste : point pris tel quel sur la grille de la référence, alignement non garanti."),
     r.items.map(it => ({ date: it.date || "date inconnue", src: it.png && "data:image/png;base64," + it.png,
-      sub: [it.displayed && "affichée", it.ref && "référence", it.suv_max != null ? `SUVmax ≈ ${n2(it.suv_max)}` : null].filter(Boolean).join(" · "),
+      sub: [it.displayed && "affichée", it.suv_max != null ? `SUVmax ≈ ${n2(it.suv_max)}` : null].filter(Boolean).join(" · "),
       pos: it.displayed || it.date === exam ? peak : it.pos, sid: it.can_show ? it.id : null })));
 }
 // lésion de la carte : ses vignettes de suivi, une par date (positions recalées par le suivi ou lues dans la liste)
@@ -2704,11 +2951,11 @@ async function evoLesion(l) {
   if (t.error) return fsay(t.error, true);
   if (!t.lesions.some(x => x.id === l.id)) return fsay(`${l.name} est exclue de la carte : validez-la (✓) pour suivre son évolution.`, true);
   evoShow(`Évolution · ${l.name}`, `Coupe axiale centrée sur la lésion à chaque date (positions recalées par le suivi, ou lues dans la liste des séances), ` +
-    `fusion TEP sur CT, fenêtre SUV commune 0 → ${fnum(t.vmax)}, croix au centre. « pas d'image » : séance pas encore ouverte avec le suivi appliqué ni dans la liste. ` +
+    `fusion TEP sur CT, fenêtre SUV de l'image (0 → ${$("vmax").value}), croix au centre. « pas d'image » : séance pas encore ouverte avec le suivi appliqué ni dans la liste. ` +
     `Un clic sur une image y amène les trois coupes.`,
     t.dates.map(d => { const v = (fmap.dates[d]?.values || {})[l.id], have = (t.have[d] || []).includes(l.id);
       return { date: d, src: have ? thumbSrc(l.id, d) : null, none: "pas d'image", pos: t.pos?.[d]?.[l.id], sid: t.srs?.[d],
-               sub: [d === fmap.ref_date && "référence", v ? `SUVmax ${n2(v.suv_max)}` : null].filter(Boolean).join(" · ") }; }));
+               sub: [v ? `SUVmax ${n2(v.suv_max)}` : null].filter(Boolean).join(" · ") }; }));
 }
 $("fthumbs").ontoggle = renderThumbs;
 $("fthumbco").onchange = renderThumbs;
@@ -2719,7 +2966,7 @@ $("freport").onclick = async () => {
   $("freport").disabled = true; $("freport").textContent = "Préparation du rapport…";
   toast("Préparation du rapport de suivi (PDF)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
   try {
-    const r = await fetch("/followup.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: fkey, cmap: $("cmap").value }) });
+    const r = await fetch("/followup.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: fkey, cmap: $("cmap").value, vmax: +$("vmax").value, view: $("fthumbco").checked ? "coronal" : "axial" }) });
     if (!r.ok) throw new Error(await errOf(r, "Rapport de suivi impossible : réessayez ; si l'erreur persiste, rechargez la page."));
     const d = new Date(), p = n => String(n).padStart(2, "0");
     toast("");
@@ -2730,7 +2977,7 @@ $("freport").onclick = async () => {
 
 // --- Données enregistrées : inventaire sans identité (appli et navigateur), aperçu puis suppression confirmée ---
 const lsKeys = () => { const k = []; try { for (let i = 0; i < localStorage.length; i++) k.push(localStorage.key(i)); } catch {} return k; };
-const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // favoris et choix ✓, par dossier
+const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // choix ✓ par dossier (et anciens favoris, effacés avec)
 let dataSt = { d: null, refs: [] };  // dernier inventaire : description de chaque choix du menu de suppression
 async function loadData() {
   const s = await loadSecu();
@@ -2750,13 +2997,13 @@ async function loadData() {
     `<b>Fichiers de l'appli</b> : ${pl(d.fichiers.length, "fichier")}, ${ko(d.octets)}`,
     `<b>Dossiers récents</b> : ${d.recents} (mémorisation ${d.recent_on ? "activée" : "désactivée"})`,
     `<b>Cache de calculs</b> : ${pl(d.calc.fichiers, "fichier")}, ${ko(d.calc.octets)} (${d.calc.on ? "activé" : "désactivé"})`,
-    `<b>Navigateur</b> : ${pl(favs, "liste")} de favoris ou de choix ✓, ${pl(prefs, "préférence")} d'affichage (thème, largeur et hauteur du panneau, panneau masqué, onglet actif, filtre des lésions)`]
+    `<b>Navigateur</b> : ${pl(favs, "liste")} de choix ✓, ${pl(prefs, "préférence")} d'affichage (thème, largeur et hauteur du panneau, panneau masqué, onglet actif, filtre des lésions)`]
     .map(t => `<li>${t}</li>`).join("");
   $("drecent").checked = d.recent_on;
   if (!s.verrou) $("dcalc").checked = d.calc.on;
   const keep = $("dwhat").value;
   $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Carte de suivi · patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
-    `<option value="recent">Dossiers récents</option><option value="calc">Cache de calculs (organes, ganglions, MIP)</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
+    `<option value="recent">Dossiers récents</option><option value="calc">Cache de calculs (organes, ganglions, MIP)</option><option value="fav">Choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
   if ([...$("dwhat").options].some(o => o.value === keep)) $("dwhat").value = keep;
   dataPreview();
 }
@@ -2766,8 +3013,8 @@ function dataDesc(what, key) {
   return what === "patient" ? (r ? `Carte de suivi du patient ${key.slice(0, 8)} : ${r.n} lésion(s), ${r.dates.length} date(s), référence du ${r.ref_date}.` : "Carte de suivi.")
     : what === "recent" ? `Liste des dossiers ouverts récemment : ${d ? d.recents : 0} dossier(s) (mémorisation ${d && d.recent_on ? "activée" : "désactivée"}).`
     : what === "calc" ? "Calculs gardés sur disque (organes, ganglions, MIP) des séances ouvertes dans cette session et du dossier de données de l'appli ; ils seront recalculés à la prochaine ouverture."
-    : what === "fav" ? "Favoris (★) et choix ✓ des points de fixation, gardés par le navigateur pour chaque dossier."
-    : "Toutes les cartes de suivi, réglages et dossiers récents de l'appli, et tout ce que garde le navigateur (favoris, choix ✓, préférences d'affichage).";
+    : what === "fav" ? "Choix ✓ des points de fixation, gardés par le navigateur pour chaque dossier."
+    : "Toutes les cartes de suivi, réglages et dossiers récents de l'appli, et tout ce que garde le navigateur (choix ✓, préférences d'affichage).";
 }
 async function dataPreview() {
   const [what, key] = $("dwhat").value.split(":");
@@ -2836,7 +3083,7 @@ $("son").onclick = async () => {
   const a = $("snew").value;
   if (a !== $("snew2").value) { $("smsg").textContent = "Les deux phrases diffèrent : saisissez la même phrase dans les deux champs."; return; }
   const chiffre = $("scrypt").checked;
-  if (!await ux2dConfirm(chiffre ? "Chiffrer le dossier de données (cartes de référence, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
+  if (!await ux2dConfirm(chiffre ? "Chiffrer le dossier de données (cartes de suivi, réglages) ?\n\nSi vous oubliez la phrase secrète, ces données seront " +
                          "définitivement perdues : aucune récupération n'est possible."
                        : "Verrouiller le panneau et les routes de données par une phrase secrète (fichiers laissés en clair) ?",
                          { titre: "Protéger les données", ok: chiffre ? "Chiffrer" : "Verrouiller" })) return;
@@ -2873,15 +3120,20 @@ for (const b of document.querySelectorAll("[data-vp]")) b.onclick = () => setPre
 
 // ===== Filtre de pertinence des points de fixation : classe (toutes / moyennes et hautes / hautes) et physiologiques masqués =====
 // Mémorisé dans le navigateur (clé « lesfilter », listée dans « Données enregistrées ») ; J/K suivent les lignes affichées.
-// rel « fav » : favoris seulement (ancienne case « Favoris seulement ») ; edge, head, headmm, peg : zones exclues (exclQ, côté serveur)
-const LESF0 = { rel: "all", physio: false, edge: 5, head: false, headmm: 200, peg: false };
+// edge, head, headh, bone, spleen : zones exclues (exclQ, côté serveur)
+const LESF0 = { rel: "all", physio: false, edge: 5, head: false, headh: 0, bone: false, spleen: false };
 let lesFilter = LESF0;
 try { lesFilter = { ...LESF0, ...JSON.parse(localStorage.getItem("lesfilter") || "{}") }; } catch {}
 // physiologique : au contact d'un organe à fixation physiologique, ou critère « localisation » / « excrétion possible » pénalisé
 const isPhysio = l => !!l.physio || (l.pertinence_detail || []).some(c => c.points < 0 && (c.nom === "localisation" || c.nom === "excrétion possible"));
-const lesKeep = l => ({ all: true, fav: !!l.fav, high: l.pertinence_classe === "haute",
+const lesKeep = l => ({ all: true, high: l.pertinence_classe === "haute",
                         mid: l.pertinence_classe === "haute" || l.pertinence_classe === "moyenne" })[lesFilter.rel] && !(lesFilter.physio && isPhysio(l));
-const exclQ = () => `&edge=${lesFilter.edge}&head=${lesFilter.head ? 1 : 0}&head_mm=${lesFilter.headmm}&peg=${lesFilter.peg ? 1 : 0}`;
+let exclZone = null;  // {edge mm, head_z} : découpes dessinées sur les vues
+async function loadExclZone() {
+  try { exclZone = await fetch(`/exclzone?${exclQ().slice(1)}`).then(x => x.json()); } catch { exclZone = null; }
+  if (typeof drawAll === "function") drawAll();
+}
+const exclQ = () => `&edge=${lesFilter.edge}&head=${lesFilter.head ? 1 : 0}&head_mm=${lesFilter.headh}&bone=${lesFilter.bone ? 1 : 0}&spleen=${lesFilter.spleen ? 1 : 0}`;
 function setLesFilter(f) {
   lesFilter = { ...lesFilter, ...f };
   try { localStorage.setItem("lesfilter", JSON.stringify(lesFilter)); } catch {}
@@ -2891,11 +3143,19 @@ for (const r of document.querySelectorAll("input[name=relf]")) { r.checked = r.v
 $("hidephysio").checked = lesFilter.physio;
 $("hidephysio").onchange = () => setLesFilter({ physio: $("hidephysio").checked });
 // zones exclues : relance la détection (le serveur signale les points exclus) ; le suivi en tient compte au prochain « Appliquer »
-$("exedge").value = lesFilter.edge; $("exhead").checked = lesFilter.head; $("exheadmm").value = lesFilter.headmm; $("expeg").checked = lesFilter.peg;
-$("exedge").onchange = $("exhead").onchange = $("exheadmm").onchange = $("expeg").onchange = () => {
+$("exedge").value = lesFilter.edge; $("exhead").checked = lesFilter.head; $("exheadmm").value = lesFilter.headh; $("exbone").checked = lesFilter.bone; $("exspleen").checked = lesFilter.spleen;
+$("exedge").onchange = $("exhead").onchange = $("exheadmm").onchange = $("exbone").onchange = $("exspleen").onchange = () => {
   setLesFilter({ edge: Math.max(0, parseFloat($("exedge").value) || 0), head: $("exhead").checked,
-                 headmm: Math.max(0, parseFloat($("exheadmm").value) || 0), peg: $("expeg").checked });
+                 headh: Math.max(0, parseFloat($("exheadmm").value) || 0), bone: $("exbone").checked, spleen: $("exspleen").checked });
   if (lesionList.length) lesions();
+};
+// aperçu en direct pendant la frappe ou les flèches : les découpes se redessinent tout de suite (la détection est relancée au « change »)
+let exclT = 0;
+for (const id of ["exedge", "exheadmm", "exhead"]) $(id).oninput = () => {
+  lesFilter = { ...lesFilter, edge: Math.max(0, parseFloat($("exedge").value) || 0), head: $("exhead").checked,
+                headh: Math.max(0, parseFloat($("exheadmm").value) || 0) };
+  if (exclZone) { exclZone.edge = lesFilter.edge; drawAll(); }  // bord : calcul local, instantané
+  cancelAnimationFrame(exclT); exclT = requestAnimationFrame(loadExclZone);  // tête : indice z calculé par le serveur (cerveau segmenté)
 };
 
 // ===== Navigation entre lésions (J / K, ◀ ▶) : ordre courant du tableau (trié, filtré), même action que le clic sur la ligne =====
@@ -2958,7 +3218,7 @@ for (const [name, n] of Object.entries(NAV)) {
   $(n.box).addEventListener("click", e => {
     navActive = name;
     const el = e.target.closest(n.box === "fnew" ? "#fnew > *" : "tr.les");
-    if (!el || e.target.closest("td.fav, td.ok, td.rel, button[data-add]")) return;
+    if (!el || e.target.closest("td.ok, td.rel, td.refc, button[data-add]")) return;
     if (n.box === "fnew" && !e.target.closest('button[data-act="eye-line"]')) return;  // bouton « Voir » (icône)
     n.cur = n.rows[el.dataset.i ?? navEls(n).indexOf(el)];
     n.seq = n.rows; navMark(name);
@@ -3025,8 +3285,9 @@ async function srsPost(path, body = {}) {  // -> réponse JSON ; erreur : phrase
 }
 async function srsPoll() {
   clearTimeout(srsTimer);
-  try { srsSt = await (await fetch("/srs/status" + ($("srs-names").checked ? "?names=1" : ""))).json(); } catch { return; }
+  try { srsSt = await (await fetch("/srs/status")).json(); } catch { return; }
   srsRender();
+  renderSteps();  // l'étape « Séance ultérieure » dépend du nombre de séances prêtes
   // rien d'affiché et une séance prête : le serveur ouvre la 1re (State._series_ready) ; la page suit ce chargement
   if (!shape && !srsAutoA && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; watch().finally(() => { srsAutoA = false; }); }
   if (srsSt.running) srsTimer = setTimeout(srsPoll, 700);
@@ -3049,17 +3310,18 @@ function srsOpts(sel, list, val) {
   const sig = list.map(s => s.id + srsFmt(s) + s.ref + s.displayed).join("|"), keep = sel.value;
   if (sel.dataset.sig === sig) return;
   sel.dataset.sig = sig;
-  sel.replaceChildren(...list.map(s => Object.assign(document.createElement("option"), { value: s.id, textContent: srsFmt(s) + (s.ref ? " (référence)" : "") })));
+  sel.replaceChildren(...list.map(s => Object.assign(document.createElement("option"), { value: s.id, textContent: srsFmt(s) })));
   if (!list.length) sel.append(Object.assign(document.createElement("option"), { value: "", textContent: "Aucune séance prête" }));
   const v = [val, keep].find(x => list.some(s => s.id === x));
   if (v) sel.value = v;
   sel.disabled = !list.length;
 }
+const mo = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1).replace(".", ",") + " Go" : Math.round(b / 2 ** 20) + " Mo";
 function srsRender() {
   const list = $("srs-list"), act = document.activeElement, keep = list.contains(act) && act.dataset.k;  // focus gardé d'un rendu à l'autre
   const L = srsSt.sessions, el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
   list.replaceChildren(...L.map(s => {
-    const li = el("li", null, s.ref ? "srs-isref" : ""), head = el("div", null, "srs-head"), d = srsFmt(s);
+    const li = el("li"), head = el("div", null, "srs-head"), d = srsFmt(s);
     head.append(el("b", d), el("span", (SRS_STATE[s.status] || s.status) + (s.status === "loading" && s.progress != null ? ` ${Math.round(s.progress * 100)} %` : "") +
       (s.displayed ? " · affichée" : "") + (s.full ? " · volume complet en mémoire" : "")));
     if (s.name) head.append(el("span", s.name));
@@ -3068,15 +3330,12 @@ function srsRender() {
     if (s.status === "error") li.append(el("p", s.message, "warn"));
     if (s.status === "ready") li.append(el("p", srsAlignText(s), "hint"));
     for (const w of s.warnings || []) li.append(el("p", "⚠ " + w, "warn"));
-    const acts = el("div", null, "srs-acts"), lab = el("label", null, "check"), r = el("input");
-    r.type = "radio"; r.name = "srsref"; r.value = s.id; r.checked = s.ref; r.dataset.k = s.id + ":ref"; r.disabled = s.status === "error" || s.status === "cancelled";
-    r.setAttribute("aria-label", `Séance du ${d} comme référence` + (s.ref_default ? " (par défaut : la plus ancienne)" : ""));
-    lab.append(r, " ", el("span", "Référence"), ...(s.ref_default ? [" ", el("small", "(par défaut)", "hint")] : []));
-    acts.append(lab);
+    const acts = el("div", null, "srs-acts");
     const btn = (k, txt, label, dis = false) => { const b = el("button", txt); b.type = "button"; b.dataset.act = k; b.dataset.id = s.id; b.dataset.k = s.id + ":" + k;
       b.setAttribute("aria-label", `${label} la séance du ${d}`); b.disabled = dis; acts.append(b); };
     btn("show", s.displayed ? "Affichée" : "Afficher", "Afficher", s.status !== "ready" || !s.can_show || s.displayed);
     if (s.status === "error" || s.status === "cancelled" || ["cancelled", "error"].includes(s.align?.status)) btn("retry", "Réessayer", "Réessayer");
+    if (s.cache) btn("clean", `Vider le cache (${mo(s.cache)})`, "Vider le cache de");
     btn("rm", "Retirer", "Retirer");
     li.append(acts);
     return li;
@@ -3084,7 +3343,6 @@ function srsRender() {
   if (keep) list.querySelector(`[data-k="${keep}"]`)?.focus();
   const ready = L.filter(s => s.status === "ready").length, t = srsSt.task;
   $("srs-cancel").hidden = !srsSt.running;
-  $("srs-autoref").hidden = srsSt.ref_auto !== false;
   $("srs-reset").disabled = !L.length;
   // A et B : séances prêtes du pool (A : avec dossier, pour mesurer sur le volume natif ; B : toute autre que A)
   const R = L.filter(s => s.status === "ready"), A = R.find(s => s.displayed);
@@ -3092,12 +3350,6 @@ function srsRender() {
   srsOpts($("srs-b"), R.filter(s => !s.displayed));
   $("open").disabled = !$("srs-a").value || $("srs-a").value === (A && A.id);
   $("cload").disabled = !$("srs-b").value || !shape;
-  // mémoire : versions réduites + volumes complets gardés, sur le budget (réduites + part de la RAM)
-  const mo = b => b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1).replace(".", ",") + " Go" : Math.round(b / 2 ** 20) + " Mo";
-  const nf = L.filter(s => s.full).length;
-  $("srs-memm").value = srsSt.mem_budget ? Math.min(1, srsSt.mem_used / srsSt.mem_budget) : 0;
-  $("srs-mem").textContent = `Mémoire des séances : ${mo(srsSt.mem_used || 0)} sur ${mo(srsSt.mem_budget || 0)}` +
-    ` · ${nf} volume${nf > 1 ? "s" : ""} complet${nf > 1 ? "s" : ""} gardé${nf > 1 ? "s" : ""}` + (srsSt.full_budget ? "" : " (RAM inconnue : référence seule)");
   if (srsSt.running && t) $("srs-msg").textContent = t.step + (t.progress != null ? ` ${Math.round(t.progress * 100)} %` : "");
   else if (!L.length) $("srs-msg").textContent = "Aucune séance dans la liste : ajoutez les dossiers DICOM du patient, dans n'importe quel ordre (triés par date d'examen).";
 }
@@ -3141,15 +3393,12 @@ $("srs-multigo").onclick = async () => {
   srsSay(`${ok} séance(s) ajoutée(s), lecture en arrière-plan.` + (errs.length ? ` ${errs.length} refusée(s) : ${[...new Set(errs)].join(" ")}` : ""), !!errs.length);
   srsPoll();
 };
-$("srs-names").onchange = srsPoll;
 $("srs-cancel").onclick = async () => { await fetch("/cancel?what=series").catch(() => {}); srsSay("Annulation… (à la fin de l'étape en cours)"); };
-$("srs-autoref").onclick = async () => { if ((await srsPost("/srs/ref", { id: null })).ok) srsPoll(); };
 $("srs-reset").onclick = async () => {
   if (!await ux2dConfirm("Retirer toutes les séances de la liste ? Les dossiers DICOM ne sont pas touchés ; les alignements calculés sont oubliés.",
                          { titre: "Tout retirer", ok: "Tout retirer", danger: true })) return;
   if ((await srsPost("/srs/reset")).ok) { srsSay("Liste vidée."); srsPoll(); }
 };
-$("srs-list").onchange = async e => { if (e.target.name === "srsref" && (await srsPost("/srs/ref", { id: e.target.value })).ok) srsPoll(); };
 $("srs-list").onclick = async e => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
@@ -3159,6 +3408,11 @@ $("srs-list").onclick = async e => {
     if ((await srsPost("/srs/remove", { id: b.dataset.id })).ok) { srsSay(`Séance du ${d} retirée.`); srsPoll(); }
   } else if (b.dataset.act === "retry") {
     if ((await srsPost("/srs/retry", { id: b.dataset.id })).ok) srsPoll();
+  } else if (b.dataset.act === "clean") {
+    if (!await ux2dConfirm(`Vider le cache disque de la séance du ${d} (${mo(s.cache)}) ? Calculs et volume complet seront refaits à la prochaine ouverture ; le dossier DICOM n'est pas touché.`,
+                           { titre: "Vider le cache", ok: "Vider", danger: true })) return;
+    const r = await srsPost("/srs/clean", { id: b.dataset.id });
+    if (r.ok) { srsSay(`Cache de la séance du ${d} vidé (${r.deleted} fichier${r.deleted > 1 ? "s" : ""}).`); srsPoll(); }
   } else if (b.dataset.act === "show") srsShowA(b.dataset.id);
 };
 $("srs-a").onchange = () => srsRender();  // « Afficher » s'active pour une autre séance que A

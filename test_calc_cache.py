@@ -90,3 +90,44 @@ def test_state_organs_reused_from_disk_then_rebuild(env, monkeypatch):
             break
         time.sleep(0.05)
     assert len(calls) == 2  # recalculés une seule fois de plus
+
+
+def test_full_volume_roundtrip_exact_and_cleaned(env):
+    store.set_config(calc_cache=True)
+    fp = calc_cache.fingerprint(env)
+    rng = np.random.default_rng(1)
+    suv, ct = rng.random((4, 5, 6)).astype(np.float32) * 20, rng.integers(-1000, 1500, (4, 5, 6)).astype(np.int16)
+    origin = (np.array([1.5, 4.0, 6.5, 9.0]), -100.25, -90.5)
+    assert calc_cache.load_full(env, fp) is None and not calc_cache.full_cached(env, fp)
+    calc_cache.save_full(env, fp, suv, ct, (2.5, 1.5, 1.5), origin, "uid.1", [{"uid": "uid.1", "desc": "CT", "n": 4, "couverture": 1.0}])
+    z = calc_cache.load_full(env, fp)
+    assert np.array_equal(z["suv"], suv) and z["suv"].dtype == np.float32 and np.array_equal(z["ct"], ct)   # sans perte
+    assert z["spacing"] == (2.5, 1.5, 1.5) and z["uid"] == "uid.1" and np.array_equal(z["origin"][0], origin[0]) and z["origin"][1:] == origin[1:]
+    assert z["choices"][0]["desc"] == "CT" and calc_cache.full_cached(env, fp)
+    calc_cache.save_full(env, fp, suv * 2, None, (1, 1, 1), origin, None, [])   # déjà écrit : inchangé
+    assert np.array_equal(calc_cache.load_full(env, fp)["suv"], suv)
+    (env / "tep" / "f9").write_bytes(b"new")                                      # le dossier change : volume relu
+    assert calc_cache.load_full(env, calc_cache.fingerprint(env)) is None
+    assert any(f["nom"].endswith("full_suv.npy") for f in calc_cache.files([env]))
+    assert calc_cache.clean([env]) >= 4 and calc_cache.load_full(env, fp) is None
+
+
+def test_full_volume_without_ct_and_disabled(env):
+    store.set_config(calc_cache=True)
+    fp = calc_cache.fingerprint(env)
+    calc_cache.save_full(env, fp, np.ones((2, 2, 2), np.float32), None, (1, 1, 1), (np.array([0.0, 1.0]), 0.0, 0.0), None, [])
+    assert calc_cache.load_full(env, fp)["ct"] is None
+    store.set_config(calc_cache=False)
+    assert calc_cache.fingerprint(env) is None and calc_cache.load_full(env, None) is None
+
+
+def test_clean_one_folder_only(env, tmp_path):
+    store.set_config(calc_cache=True)
+    other = tmp_path / "autre"
+    (other / "tep").mkdir(parents=True)
+    (other / "tep" / "f0").write_bytes(b"y")
+    for f in (env, other):
+        calc_cache.save_nodes(f, calc_cache.fingerprint(f), [{"a": 1}])
+    assert calc_cache.folder_bytes(env) > 0 and calc_cache.folder_bytes(other) > 0
+    assert calc_cache.clean_folder(env) >= 1
+    assert calc_cache.folder_bytes(env) == 0 and calc_cache.folder_bytes(other) > 0   # l'autre séance garde son cache

@@ -121,3 +121,23 @@ def test_lesions_route_adds_relevance():
         assert any("débord" in c["valeur"] for c in vessie["pertinence_detail"])
     finally:
         srv.shutdown()
+
+
+def test_zone_edge_or_head_applies_minus_50():
+    from petscan import EXCL_EDGE, EXCL_HEAD, EXCL_BONE
+    base = {"suv_max": 6, "suv_mean": 3, "mtv_ml": 5.0}
+    s0 = score(base)["brut"]
+    for z in (EXCL_EDGE, EXCL_HEAD):
+        r = score({**base, "exclu": z})
+        assert r["brut"] == s0 - 50 and {"nom": "zone exclue", "valeur": z, "points": -50} in r["criteres"]
+    assert score({**base, "exclu": EXCL_BONE})["brut"] == s0   # moelle / rate : pas de malus
+
+
+def test_intense_focal_spike_penalized_not_rewarded():
+    base = {"suv_max": 20.0, "suv_mean": 5.0, "mtv_ml": 2.0}          # SUVmax 20, rapport 4 : excrétion / artefact
+    r = score(base)
+    assert {"nom": "pic focal intense (excrétion ou artefact probable)", "valeur": "SUVmax 20,0", "points": -30} in r["criteres"]
+    assert next(c for c in r["criteres"] if c["nom"].startswith("pic isolé"))["points"] == 0
+    plateau = score({**base, "suv_mean": 15.0})                       # même SUVmax, plateau : pas de pénalité
+    assert not any(c["nom"].startswith("pic focal") for c in plateau["criteres"])
+    assert not any(c["nom"].startswith("pic focal") for c in score({**base, "suv_max": 10.0, "suv_mean": 2.0})["criteres"])

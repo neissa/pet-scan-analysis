@@ -425,11 +425,18 @@ def test_reference_map_follow_three_dates_excretion_new_fixation_and_deletion():
         m = json.loads(_get(srv, f"/ref?key={key}")[1])
         assert m["dates_sorted"] == ["01/04/2026", "01/07/2026", "01/09/2026"] and "folder" not in m and m["folder_name"] == "refA"
         assert [m["dates"][d]["values"]["L1"]["suv_max"] for d in m["dates_sorted"]] == [8.0, 6.0, 4.0]
-        assert [l["name"] for l in m["lesions"]] == ["rate", "vessie ?", "L3"] and m["lesions"][2]["vox"] == [42, 42, 34]
+        assert [l["name"] for l in m["lesions"]] == ["rate", "vessie ?", "L3"] and max(abs(a - b) for a, b in zip(m["lesions"][2]["vox"], [42, 42, 34])) <= 1  # recalage global seul : ±1 voxel
         assert all(m["dates"][d]["unit"] == "SUV" and "acq" in m["dates"][d] for d in m["dates_sorted"])  # conditions par date
         a = json.loads(_get(srv, f"/avis?key={key}")[1])  # PERCIST sur les mesures réelles : L1 8 → 6 → 4, L2 (urine) exclue,
         d = a["details"]                                   # L3 retenue le 01/09 = nouvelle lésion
         assert [x["statut"] for x in d] == ["MMS", "PMP"] and d[1]["nouvelles"] == ["L3"], a
+        assert [(s["de"], s["a"]) for s in a["sequence"]] == [("01/04/2026", "01/07/2026"), ("01/07/2026", "01/09/2026")] and a["derniere"]["a"] == "01/09/2026"
+        assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": [40, 45, 30], "pending": True})["ok"]   # à valider : hors de tout avis
+        m = json.loads(_get(srv, f"/ref?key={key}")[1])
+        assert m["lesions"][-1]["status"] == "a_valider"
+        assert m["lesions"][-1]["seen"] == {"01/09/2026": [40, 45, 30]}   # voxel exact de la séance d'ajout : vignette fidèle
+        assert json.loads(_get(srv, f"/avis?key={key}")[1])["details"][1]["nouvelles"] == ["L3"]
+        assert _post(srv, "/ref/update", {"key": key, "op": "remove", "id": m["lesions"][-1]["id"]})["ok"]
         assert d[0]["exclues"] == ["vessie ? (excrétion possible)"] and d[1]["cible"] == ["rate", 4.0]
         assert all("ct" in m["dates"][x]["values"]["L1"] for x in m["dates_sorted"])          # diamètre CT enregistré par date
         assert _post(srv, "/ref/update", {"key": key, "op": "ganglion", "id": "L1", "value": True})["ok"]
@@ -805,7 +812,7 @@ def test_index_tablet_layout_guards():
     assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page   # zoom du navigateur non bloqué
     assert 'id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0"' in page
     assert 'localStorage.setItem("insph"' in page and "« insph »" in page               # clé unique, listée dans le panneau Données
-    assert 'LES_PRIO = new Set(["fav", "ok", "n", "pertinence", "suv_max", "organe"])' in page and 'aria-expanded="${open}"' in page
+    assert 'LES_PRIO = new Set(["inref", "ok", "n", "pertinence", "suv_max", "organe"])' in page and 'aria-expanded="${open}"' in page
     for gesture in ('"touchstart"', "pinch", "hold = setTimeout", "updateLoupe"):              # pincement, appui long, loupe
         assert gesture in page, gesture
 

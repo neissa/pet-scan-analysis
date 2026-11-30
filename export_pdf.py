@@ -432,7 +432,7 @@ def _thumbs(pg, th, title="Vignettes TEP/CT par lésion", legend=None):
     pg.text(title, size=10, fontweight="bold", gap=0.05)
     if not th or th.get("note") or not th.get("rows"):
         return pg.text((th or {}).get("note") or "Vignettes indisponibles.", color="#555", gap=0.1)
-    pg.text(legend or f"Coupe axiale au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV commune 0 → "
+    pg.text(legend or f"Coupe {'coronale' if th.get('view') == 'coronal' else 'axiale'} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV 0 → "
             f"{_f2(th.get('vmax'))}, repère au centre. « — » : séance ni ouverte avec le suivi dans cette session, ni dans la liste "
             "des séances.", size=6.5, color="#555", gap=0.05)
     if th.get("total", 0) > len(th["rows"]):

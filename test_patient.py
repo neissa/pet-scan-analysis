@@ -36,3 +36,11 @@ def test_uptake_across_midnight():
     rp = ds(RadiopharmaceuticalStartTime="233000")
     h = ds(RadiopharmaceuticalInformationSequence=[rp], AcquisitionTime="003000")
     assert patient_info([h])["Incorporation"] == "60 min"
+
+
+def test_one_header_plus_earliest_acquisition_equals_whole_series():
+    rp = ds(RadiopharmaceuticalStartTime="090000.00")
+    heads = [ds(Modality="PT", PatientID="X1", PatientWeight="70", RadiopharmaceuticalInformationSequence=[rp], AcquisitionTime=t)
+             for t in ("101500.00", "100000.00", "103000.00")]
+    assert patient_info(heads[:1], "100000.00") == patient_info(heads)   # relu vite depuis le cache : même résultat
+    assert patient_info(heads)["Incorporation"] == "60 min"
