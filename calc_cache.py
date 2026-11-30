@@ -153,6 +153,33 @@ def load_mips(folder, fp):
     return z and {int(a): f for a, f in z.items()}
 
 
+def save_reduced(folder, fp, q, c, meta):
+    """Séance réduite du pool (`series.reduce` : TEP uint8, CT uint8 ou None) et ses nombres (espacement, forme, k, SUV max).
+    Changer `series.reduce`, `factor` ou les constantes de réduction demande d'incrémenter ALGO_VERSION."""
+    save(folder, "reduced", fp, suv=q, ct=np.zeros(0, np.uint8) if c is None else c, meta=np.array(json.dumps(meta)))
+
+
+def load_reduced(folder, fp):
+    """(q, c ou None, meta) ou None."""
+    z = load(folder, "reduced", fp)
+    return z and (z["suv"], z["ct"] if z["ct"].size else None, json.loads(str(z["meta"])))
+
+
+def align_key(fp_session, fp_ref):
+    """Empreinte d'un alignement : la séance ET la référence sur lesquelles il a été calculé ; None si l'une est inconnue."""
+    return hashlib.sha256(f"{fp_session}|{fp_ref}".encode()).hexdigest() if fp_session and fp_ref else None
+
+
+def save_align(folder, key, A, b, info):
+    save(folder, "align", key, A=np.asarray(A, float), b=np.asarray(b, float), info=np.array(json.dumps(info, default=float)))
+
+
+def load_align(folder, key):
+    """(A, b, info) ou None."""
+    z = load(folder, "align", key)
+    return z and (z["A"], z["b"], json.loads(str(z["info"])))
+
+
 # --- gestion (panneau « Données ») : les dossiers viennent du serveur (séances ouvertes), jamais de la page ---
 
 def _dirs(folders):

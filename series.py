@@ -19,13 +19,19 @@ Alignement : chaque séance est recalée sur la référence (par défaut la plus
 (translation entière, squelette au CT) puis `refine_rigid` s'il gagne au moins 0,03, sur les CT réduits ; grilles
 différentes : CT de la séance rééchantillonné à l'espacement de la référence (jamais le TEP). Le résultat est une
 transformation affine (A, b) du voxel p de la référence (pleine résolution) vers le voxel q = A p + b de la séance
-(pleine résolution), qui place chaque lésion de la séance affichée dans les autres (vignettes du PDF). Rien n'est écrit
-sur disque : nombres et volumes restent en mémoire."""
+(pleine résolution), qui place chaque lésion de la séance affichée dans les autres (vignettes du PDF).
+
+Deux fils : un lit les dossiers (la référence d'abord), l'autre aligne les séances déjà lues pendant que la suivante se lit.
+Cache disque (`calc_cache`, activé par défaut) : la version réduite, sa date d'examen, une empreinte SHA-256 de l'identité (jamais
+l'identité) et chaque alignement (séance + référence) sont gardés ; une séance déjà vue se rajoute sans relire ses fichiers DICOM
+(le volume complet est alors relu à l'affichage de la séance). Hors cache, nombres et volumes restent en mémoire."""
+import hashlib
 import sys
 import threading
 
 import numpy as np
 
+import calc_cache
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid
 from patient import read_patient_info, read_sul
 from petscan import _headers, _headers_cache, ct_series, default_ct_uid, load_ct, load_suv
@@ -161,9 +167,10 @@ class Series:
     def __init__(self, cancel, on_ready=None):
         self.cancel, self.on_ready = cancel, on_ready
         self.items, self.ref_id = [], None  # ref_id : référence choisie, None = la plus ancienne (par défaut)
-        self.task = None                    # {"step", "progress"} du calcul en cours
+        self._ltask = self._atask = None    # {"step", "progress"} de la lecture et de l'alignement en cours (deux fils)
         self.rev = 0                        # change à chaque résultat nouveau : URL des images d'évolution
         self._lock, self._thread, self._n, self._loads = threading.RLock(), None, 0, 0  # _loads : ordre de lecture (FIFO)
+        self._athread = None                # fil d'alignement : aligne pendant que le fil de lecture lit la séance suivante
 
     # --- liste ---
     def sorted(self):
@@ -203,7 +210,12 @@ class Series:
 
     @property
     def busy(self):
-        return self._thread is not None
+        return self._thread is not None or self._athread is not None
+
+    @property
+    def task(self):
+        """{"step", "progress"} de ce qui se calcule : la lecture d'abord, sinon l'alignement ; None si rien."""
+        return self._ltask or self._atask
 
     def add(self, folder, pre=None):
         """Ajoute un dossier (lu en arrière-plan) ou, avec pre = (suv, spacing, ctv, patient), un volume déjà en mémoire
@@ -218,7 +230,7 @@ class Series:
             pat = pre[3] if pre else {}
             s = {"id": str(self._n), "order": self._n, "folder": folder or None, "date": pat.get("Date de l'examen"),
                  "pid": _pid(pat), "status": "pending", "progress": None, "message": "", "align": None,
-                 "removed": False, "pre": pre, "full": None, "loaded": 0}
+                 "removed": False, "pre": pre, "full": None, "loaded": 0, "fp": None}
             self.items.append(s)
             self.rev += 1
         self._kick()
@@ -274,55 +286,88 @@ class Series:
 
     # --- fil de travail ---
     def _kick(self):
+        """Démarre les deux fils de travail s'ils ne tournent pas : lecture (une séance à la fois) et alignement (les séances
+        déjà lues sont alignées pendant que la suivante se lit)."""
         with self._lock:
-            if self._thread is None:
+            if self._thread is None and self._athread is None:
                 self.cancel.clear()
-                self._thread = threading.Thread(target=self._run, daemon=True)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run_load, daemon=True)
                 self._thread.start()
+            if self._athread is None:
+                self._athread = threading.Thread(target=self._run_align, daemon=True)
+                self._athread.start()
 
-    def _next(self):
+    def _idle(self):
+        """Appelé sous verrou quand un fil s'arrête : si les deux sont arrêtés, l'annulation demandée est oubliée."""
+        if self._thread is None and self._athread is None:
+            self.cancel.clear()
+
+    def _next_load(self):
         with self._lock:
             for s in sorted(self.items, key=lambda s: s["order"]):
                 if s["status"] == "pending":
                     s["status"] = "loading"
-                    return "load", s, None
+                    return s
+            self._thread, self._ltask = None, None
+            self._idle()
+            return None
+
+    def _next_align(self):
+        with self._lock:
             ref = self.ref()
             if ref is not None and ref["status"] == "ready":
                 for s in self.ready():
                     if s["align"] is None or s["align"]["ref"] != ref["id"]:
-                        return "align", s, ref
-            self._thread, self.task = None, None
-            return None, None, None
+                        return s, ref
+            self._athread, self._atask = None, None
+            self._idle()
+            return None, None
 
-    def _run(self):
+    def _run_load(self):
         while True:
-            job, s, ref = self._next()
-            if job is None:
+            s = self._next_load()
+            if s is None:
                 return
             try:
-                self._load(s) if job == "load" else self._align(s, ref)
+                self._load(s)
             except Cancelled as e:
                 with self._lock:
                     if not (e.args and e.args[0] == "removed"):
-                        self._cancel_all(s, ref)
+                        self._cancel_all()
             except (Exception, SystemExit) as e:
                 with self._lock:
-                    if job == "load":
-                        s.update(status="error", message=load_error(e), progress=None, pre=None)
-                    else:
-                        s["align"] = {"ref": ref["id"], "status": "error", "warnings": [
-                            "Alignement impossible sur cette séance : affichée sans décalage ; réessayez ou réglez-la à la main."]}
+                    s.update(status="error", message=load_error(e), progress=None, pre=None)
                     self.rev += 1
 
-    def _cancel_all(self, cur, ref):
-        """Annulation demandée : la séance en cours et celles en attente sont marquées annulées (Réessayer les relance)."""
+    def _run_align(self):
+        while True:
+            s, ref = self._next_align()
+            if s is None:
+                return
+            try:
+                self._align(s, ref)
+            except Cancelled as e:
+                with self._lock:
+                    if not (e.args and e.args[0] == "removed"):
+                        self._cancel_all()
+            except (Exception, SystemExit):
+                with self._lock:
+                    s["align"] = {"ref": ref["id"], "status": "error", "warnings": [
+                        "Alignement impossible sur cette séance : affichée sans décalage ; réessayez ou réglez-la à la main."]}
+                    self.rev += 1
+
+    def _cancel_all(self):
+        """Annulation demandée : la séance en cours et celles en attente sont marquées annulées (Réessayer les relance). Le
+        drapeau reste levé tant que l'autre fil tourne : il s'arrête lui aussi à son prochain point de contrôle."""
         r = self.ref()
         for s in self.items:
             if s["status"] in ("pending", "loading"):
                 s.update(status="cancelled", message="Chargement annulé.", progress=None, pre=None)
             elif s["status"] == "ready" and r is not None and (s["align"] is None or s["align"]["ref"] != r["id"]):
                 s["align"] = {"ref": r["id"], "status": "cancelled", "warnings": []}
-        self.cancel.clear()
+        if self._thread is None or self._athread is None:
+            self.cancel.clear()
         self.rev += 1
 
     def _check(self, s):
@@ -338,39 +383,58 @@ class Series:
             def f(x):
                 self._check(s)
                 s["progress"] = a + (b - a) * x
-                self.task = {"step": f"{step} (séance {rank()})…", "progress": s["progress"]}
+                self._ltask = {"step": f"{step} (séance {rank()})…", "progress": s["progress"]}
             return f
         pre, s["pre"] = s.get("pre"), None
+        fp = hit = None
         if pre:
             suv, sp, ctv = pre[:3]
             full = {"suv": suv, "spacing": sp, "ct": ctv, "patient": pre[3], "sul": None, "origin": None, "cts": None, "uid": None}
             prog(0, 1, "Réduction")(0.5)
         else:
             folder = s["folder"]
-            _headers(folder, prog(0, 0.25, "Lecture des en-têtes"))  # rapide : donne la date, qui place la séance dans la liste
-            pat = read_patient_info(folder)
+            fp = calc_cache.fingerprint(folder)  # None : cache disque inactif
+            hit = calc_cache.load_reduced(folder, fp)
+            if hit is not None and "pid" not in hit[2]:  # écrit par une version sans date ni empreinte : relu
+                hit = None
+            if hit is None:
+                _headers(folder, prog(0, 0.25, "Lecture des en-têtes"))  # rapide : donne la date, qui place la séance dans la liste
+                pat = read_patient_info(folder)
+                date, pid = pat.get("Date de l'examen"), _pid(pat)
+            else:  # ni en-têtes ni identité à relire : la date et l'empreinte viennent du cache
+                date, pid = hit[2]["date"], hit[2]["pid"]
             with self._lock:
-                s["date"], s["pid"] = pat.get("Date de l'examen"), _pid(pat)
+                s["date"], s["pid"] = date, pid
                 self.rev += 1
-            suv, sp, origin = load_suv(folder, prog(0.25, 0.7, "Lecture du TEP"))
-            cts = ct_series(folder)
-            uid = default_ct_uid(cts, origin) if cts else None
-            ctv = load_ct(folder, suv.shape, sp, origin, uid, cts, prog(0.7, 0.95, "Lecture du CT"))
-            # tout ce que viewer.State._load lirait : la séance s'affiche ou se compare ensuite sans relire le dossier
-            full = {"suv": suv, "spacing": sp, "ct": ctv, "patient": pat, "sul": read_sul(folder), "origin": origin, "cts": cts, "uid": uid}
+            if hit is None:
+                suv, sp, origin = load_suv(folder, prog(0.25, 0.7, "Lecture du TEP"))
+                cts = ct_series(folder)
+                uid = default_ct_uid(cts, origin) if cts else None
+                ctv = load_ct(folder, suv.shape, sp, origin, uid, cts, prog(0.7, 0.95, "Lecture du CT"))
+                # tout ce que viewer.State._load lirait : la séance s'affiche ou se compare ensuite sans relire le dossier
+                full = {"suv": suv, "spacing": sp, "ct": ctv, "patient": pat, "sul": read_sul(folder), "origin": origin, "cts": cts, "uid": uid}
         self._check(s)
-        k = factor(suv.shape, ctv is not None)
-        q, c = reduce(suv, ctv, k)
+        if hit is not None:  # déjà lue et réduite lors d'une session précédente : pas de relecture DICOM (le volume complet
+            q, c, meta = hit  # est relu à l'affichage de la séance, comme quand le pool l'a lâché)
+            sp, shape, k, suv_max, full = meta["spacing"], tuple(meta["shape"]), meta["k"], meta["suv_max"], None
+        else:
+            shape, suv_max = tuple(suv.shape), float(suv.max())
+            k = factor(suv.shape, ctv is not None)
+            q, c = reduce(suv, ctv, k)
+            calc_cache.save_reduced(s["folder"], fp, q, c, {"spacing": [float(v) for v in sp], "shape": list(shape), "k": k,
+                                                            "suv_max": suv_max, "date": s["date"], "pid": s["pid"]})
         with self._lock:
             if s["removed"]:
                 return
             self._loads += 1
-            s.update(status="ready", progress=None, message="", spacing=tuple(float(v) for v in sp), shape=tuple(suv.shape), k=k,
-                     suv=q, ct=c, suv_max=float(suv.max()), align=None, full=full, loaded=self._loads)
+            s.update(status="ready", progress=None, message="", spacing=tuple(float(v) for v in sp), shape=shape, k=k,
+                     suv=q, ct=c, suv_max=suv_max, align=None, full=full, loaded=self._loads, fp=fp)
             self.rev += 1
-        del suv, ctv, pre, full  # ne reste que la version réduite et, si le budget le permet, `s["full"]`
+        del pre, full  # ne reste que la version réduite et, si le budget le permet, `s["full"]`
+        suv = ctv = None
         self._evict()
         _headers_cache.clear()  # en-têtes TEP complets du dossier lu : inutiles une fois la séance réduite
+        self._kick()  # la séance est prête : le fil d'alignement la prend sans attendre la fin des lectures
         if self.on_ready:
             self.on_ready(s)
 
@@ -378,12 +442,16 @@ class Series:
         others = [x for x in self.ready() if x is not ref]
         with self._lock:
             done = sum(1 for x in others if x["align"] is not None and x["align"]["ref"] == ref["id"])
-        self.task = {"step": "Référence…" if s is ref else f"Alignement {done + 1} sur {len(others)}…", "progress": None}
+        self._atask = {"step": "Référence…" if s is ref else f"Alignement {done + 1} sur {len(others)}…", "progress": None}
+        key = calc_cache.align_key(s.get("fp"), ref.get("fp"))  # séance + référence : un autre choix de référence recalcule
         if s is ref:
             A, b, info = np.eye(3), np.zeros(3), {"status": "ref", "method": "référence", "score": None, "rigid": None,
                                                   "shift_mm": [0.0] * 3, "warnings": []}
+        elif (hit := calc_cache.load_align(s["folder"], key)) is not None:
+            A, b, info = hit  # alignement déjà calculé pour cette paire lors d'une session précédente
         else:
             A, b, info = align_pair(ref, s, lambda: self._check(s))
+            calc_cache.save_align(s["folder"], key, A, b, info)
         with self._lock:
             if s["removed"] or self.ref() is not ref:
                 return  # référence changée entre-temps : recalculé au prochain tour
@@ -453,8 +521,9 @@ class Series:
 
 
 def _pid(pat):
-    """Identité réduite à (identifiant, naissance), gardée en mémoire seulement pour avertir d'un patient différent."""
-    return (pat.get("Identifiant"), pat.get("Naissance")) if pat.get("Identifiant") else None
+    """Empreinte SHA-256 de (identifiant, naissance), seulement pour avertir d'un patient différent : jamais l'identité en clair
+    (elle est aussi gardée dans le cache de calculs, qui ne doit contenir aucune identité)."""
+    return hashlib.sha256(f"{pat['Identifiant']}\0{pat.get('Naissance')}".encode()).hexdigest() if pat.get("Identifiant") else None
 
 
 def _name(folder):

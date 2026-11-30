@@ -3,6 +3,7 @@ Translation entière estimée par corrélation croisée (FFT) du squelette vu au
 rigide et translation sous-voxel ; pas de déformation.
 Grilles d'espacements différents : `resample` ramène un volume sur l'espacement de l'autre avant le recalage."""
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy import ndimage, optimize
@@ -23,7 +24,8 @@ def _bone(ct, step):
 def estimate_shift(ct_a, ct_b, step=2):
     """Décalage entier d = (dz, dy, dx) en voxels tel que b[z+dz, y+dy, x+dx] ≈ a[z, y, x], et un score de 0 à 1
     (corrélation normalisée du squelette ; un bon recalage dépasse nettement 0,3). Précision : `step` voxels."""
-    fa, fb = _bone(ct_a, step), _bone(ct_b, step)
+    with ThreadPoolExecutor(2) as ex:  # scipy libère le GIL : les deux squelettes se calculent en même temps
+        fa, fb = ex.map(lambda c: _bone(c, step), (ct_a, ct_b))
     corr = fftconvolve(fa, fb[::-1, ::-1, ::-1], mode="full")
     k = np.unravel_index(int(np.argmax(corr)), corr.shape)
     d = tuple((n - 1 - i) * step for n, i in zip(fb.shape, k))
@@ -93,12 +95,13 @@ def refine_shift(ct_a, ct_b, da=(0, 0, 0), db=(0, 0, 0), center=None, half=None,
     return tuple(int(i - margin) * step for i in k), float(ncc[k])
 
 
-def _soft_bone(ct, step):
+def _soft_bone(ct, step, spline=True):
     """Comme `_bone`, mais rampe 150 -> 350 HU au lieu d'un seuil : garde le volume partiel des bords, donc l'information
-    sous-voxel (un masque binaire ne bouge que par voxels entiers). Spline cubique préfiltrée, pour `map_coordinates`."""
+    sous-voxel (un masque binaire ne bouge que par voxels entiers). Spline cubique préfiltrée, pour `map_coordinates`
+    (seulement si spline : le volume qui sert de référence n'en a pas besoin)."""
     c = ct[::step, ::step, ::step]
     f = ndimage.gaussian_filter(_body(c) * np.clip((c.astype(np.float32) - 150) / 200, 0, 1), 1.0)
-    return f, ndimage.spline_filter(f, order=3)
+    return f, (ndimage.spline_filter(f, order=3) if spline else None)
 
 
 def _rot(angles):
@@ -132,9 +135,11 @@ def refine_rigid(ct_a, ct_b, shift, spacing, max_deg=10.0, max_mm=15.0, levels_m
     s = np.asarray(spacing, float)
     t0 = np.asarray(shift, float) * s
     levels = []
-    for mm in levels_mm:
-        k = max(1, int(round(mm / s.min())))
-        (fa, _), (fb, cb) = _soft_bone(ct_a, k), _soft_bone(ct_b, k)
+    ks = [max(1, int(round(mm / s.min()))) for mm in levels_mm]
+    with ThreadPoolExecutor(2 * len(ks)) as ex:  # les squelettes de A et de B, à chaque niveau, sont indépendants
+        fut = [(ex.submit(_soft_bone, ct_a, k, False), ex.submit(_soft_bone, ct_b, k)) for k in ks]
+        soft = [(a.result(), b.result()) for a, b in fut]
+    for k, ((fa, _), (fb, cb)) in zip(ks, soft):
         pts = np.argwhere(fa > 0.05)
         if len(pts) > max_points:  # sous-échantillonnage régulier des voxels d'os : coût borné
             pts = pts[:: -(-len(pts) // max_points)]

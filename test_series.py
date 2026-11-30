@@ -366,3 +366,64 @@ def test_page_no_native_dialogs_and_no_duplicate_globals():
     assert not dup, dup
     srs = [n for n in re.findall(r"^(?:const|let|function|async function)\s+([A-Za-z_$][\w$]*)", code, flags=re.M) if n.lower().startswith("srs")]
     assert len(srs) >= 8                                                        # nouveaux noms globaux préfixés srs
+
+
+def _real_dirs(tmp_path, n):
+    """n vrais dossiers (non vides : l'empreinte du cache lit leurs fichiers) dont le contenu DICOM est simulé par _fake_folders."""
+    out = []
+    for i in range(n):
+        d = tmp_path / f"seance{i}"
+        d.mkdir()
+        (d / "f").write_bytes(b"x" * (i + 1))
+        out.append(str(d))
+    return out
+
+
+def test_pool_reuses_reduced_sessions_and_alignments_from_disk(monkeypatch, tmp_path):
+    import store
+    monkeypatch.setattr(store, "DIR", tmp_path / "data")
+    dirs = _real_dirs(tmp_path, 3)
+    vols = {f: (*_sess((i * 2, 0, 0)), f"0{i + 1}/01/2026") for i, f in enumerate(dirs)}
+    _fake_folders(monkeypatch, vols)
+    s1 = State().series
+    for f in dirs:
+        s1.add(f)
+    st1 = _idle(s1)
+    assert all(s["status"] == "ready" for s in st1["sessions"]) and (Path(dirs[0]) / ".netscan_cache" / "reduced.npz").is_file()
+    assert (Path(dirs[1]) / ".netscan_cache" / "align.npz").is_file()
+    # 2e session : aucune lecture DICOM possible, tout vient du disque
+    boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("DICOM relu"))
+    for name in ("_headers", "read_patient_info", "load_suv", "load_ct", "align_pair"):
+        monkeypatch.setattr(series, name, boom)
+    s2 = State().series
+    for f in dirs:
+        s2.add(f)
+    st2 = _idle(s2)
+    key = lambda st: [(s["date"], s["status"], s["align"], s["warnings"]) for s in st["sessions"]]
+    assert key(st2) == key(st1)
+    assert all(not s["full"] for s in st2["sessions"])  # volumes complets non gardés : relus à l'affichage
+    for a, b in zip(s1.sorted(), s2.sorted()):
+        assert np.array_equal(a["suv"], b["suv"]) and np.array_equal(a["ct"], b["ct"]) and a["suv_max"] == b["suv_max"] and a["shape"] == b["shape"]
+        assert np.allclose(s1.transform(a)[0], s2.transform(b)[0]) and np.allclose(s1.transform(a)[1], s2.transform(b)[1])
+    # aucune identité en clair dans la mémoire du pool ni sur disque
+    assert all("PH-0001" not in str(s["pid"]) and len(s["pid"]) == 64 for s in s2.items)
+    assert b"PH-0001" not in (Path(dirs[0]) / ".netscan_cache" / "reduced.npz").read_bytes()
+
+
+def test_alignment_runs_while_next_session_is_still_loading(monkeypatch, tmp_path):
+    import threading
+    vols = {f"/g{i}": (*_sess((i * 2, 0, 0)), f"0{i + 1}/01/2026") for i in range(3)}
+    _fake_folders(monkeypatch, vols)
+    gate, real = threading.Event(), series.load_suv
+    monkeypatch.setattr(series, "load_suv", lambda folder, progress=None: (gate.wait(60), real(folder, progress))[1] if folder == "/g2" else real(folder, progress))
+    se = State().series
+    for f in vols:
+        se.add(f)
+    try:
+        # la 3e séance est bloquée en lecture : la 2e (déjà lue) doit quand même être alignée sur la référence
+        assert _wait(lambda: (se.get("2")["align"] or {}).get("status") == "aligned", 1500), se.status()
+        assert se.get("3")["status"] == "loading"
+    finally:
+        gate.set()
+    st = _idle(se)
+    assert [s["align"]["status"] for s in st["sessions"]] == ["ref", "aligned", "aligned"]
