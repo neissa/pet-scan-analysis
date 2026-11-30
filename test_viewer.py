@@ -6,6 +6,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
+import followup
 from viewer import State, demo, make_handler, measure, render
 
 PNG = b"\x89PNG"
@@ -586,7 +587,7 @@ def test_thumbnails_per_lesion_and_date_routes_and_pdf():
         c.request("POST", "/followup.pdf", body=json.dumps({"key": key}), headers={"Host": f"127.0.0.1:{srv.server_port}"})
         assert c.getresponse().read().startswith(b"%PDF")
         H = make_handler(state)
-        sheet = H.__new__(H)._thumb_sheet(None, key)                                          # planche du PDF
+        sheet = followup._thumb_sheet(state, None, key)                                          # planche du PDF
         assert [r[0] for r in sheet["rows"]] == ["L1"] and all(p.startswith(PNG) for p in sheet["rows"][0][1])
     finally:
         srv.shutdown()
@@ -743,7 +744,7 @@ def test_follow_progress_single_run_and_cooperative_cancel(monkeypatch):
             state.cancel["follow"].set()
             kw_tick("Mesure des lésions (2 sur 2)…", 0.5)
             raise AssertionError("aurait dû être annulé")
-        monkeypatch.setattr(viewer, "track", slow_track)
+        monkeypatch.setattr(followup, "track", slow_track)
         r = json.loads(_get(srv, "/follow?key=k")[1])
         assert r["cancelled"] and "annulé" in r["error"] and state.follow is None and state.ftask is None
         assert seen == [{"running": True, "step": "Mesure des lésions (1 sur 2)…", "progress": 0.0}]
@@ -780,7 +781,7 @@ def test_error_messages_are_json_sentences_without_paths_or_traces(tmp_path, mon
         state.set(*demo())
         st, body = _get(srv, "/nimporte")
         assert st == 404 and "rechargez" in json.loads(body)["error"]
-        monkeypatch.setattr(viewer, "analyze", lambda *a, **k: 1 / 0)                  # erreur imprévue dans une route
+        monkeypatch.setattr(followup, "analyze", lambda *a, **k: 1 / 0)                  # erreur imprévue dans une route
         st, body = _get(srv, "/lesions?thr=2")
         assert st == 500 and "ZeroDivision" not in body.decode() and "relancez" in json.loads(body)["error"]
     finally:

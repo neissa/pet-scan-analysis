@@ -7,6 +7,7 @@ from matplotlib.colors import to_hex
 from matplotlib.text import Text
 
 import export_pdf
+import followup
 import store
 import viewer
 from test_export_pdf import _map
@@ -53,19 +54,18 @@ def test_series_thumbs_and_new_lesion_read_back_on_older_dates(monkeypatch):
         for d in g["dates"]:
             for view in ("axial", "coronal"):
                 assert _get(srv, f"/thumb?key={key}&lesion=L2&date={d}&view={view}")[1].startswith(PNG)
-        h = make_handler(state).__new__(make_handler(state))
-        m, dates = h._avis_dates(state.vol, key)
+        m, dates = followup._avis_dates(state, state.vol, key)
         assert all("L2" not in dates[d]["values"] for d in dates)                # ajoutée après les deux enregistrements
-        r = h._retro(m, key, dates, state.vol)
+        r = followup._retro(state, m, key, dates, state.vol)
         for d in dates:                                                           # relue au même point aux deux dates
             v = r[d]["values"]["L2"]
             assert v["retro"] == "relue (liste, version réduite)" and abs(v["suv_max"] - 6.0) <= 0.1, (d, v)
         assert "L2" not in store.load_map(key)["dates"]["01/04/2026"]["values"]  # rien d'enregistré
         assert sum("‡" in x for x in _followup_cells(srv, key, monkeypatch)) == 2
         json.loads(_get(srv, f"/follow?key={key}&thr=3")[1])                     # suivi réappliqué : L2 mesurée en entier
-        v = h._retro(m, key, *h._avis_dates(state.vol, key)[1:], state.vol)["01/07/2026"]["values"]["L2"]
+        v = followup._retro(state, m, key, *followup._avis_dates(state, state.vol, key)[1:], state.vol)["01/07/2026"]["values"]["L2"]
         assert v["retro"] == "relue (séance affichée)" and v["suv_max"] == 6.0 and v["sul_peak"] is not None
-        sheet = h._thumb_sheet(state.vol, key)
+        sheet = followup._thumb_sheet(state, state.vol, key)
         assert [n for n, _ in sheet["rows"]] == ["L1", "L2"] and all(p and p.startswith(PNG) for _, ps in sheet["rows"] for p in ps)
     finally:
         srv.shutdown()

@@ -10,7 +10,7 @@ dependencies = ["numpy>=1.23", "scipy>=1.8.1", "pydicom", "matplotlib>=3.6", "pi
 chiffrement = ["cryptography>=3.4"]  # chiffrement optionnel du dossier de données (store.py)
 
 [tool.setuptools]
-py-modules = ["calc_cache", "compare", "export_pdf", "method_percist", "method_recist", "methods", "nodes", "organs", "patient", "petscan", "relevance", "series", "store", "thumbs", "tracking", "viewer"]
+py-modules = ["calc_cache", "compare", "export_pdf", "followup", "method_percist", "method_recist", "methods", "nodes", "organs", "patient", "petscan", "relevance", "render", "series", "store", "thumbs", "tracking", "viewer"]
 
 [tool.pytest.ini_options]
 filterwarnings = [

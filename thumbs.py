@@ -9,6 +9,7 @@ from collections import OrderedDict
 import numpy as np
 
 import calc_cache
+from render import thumb_png
 from series import CT_LO, CT_STEP, SUV_STEP
 
 THUMB_MM = 40  # demi-côté du recadrage, en mm
@@ -83,3 +84,8 @@ def series_crop(s, c, vmax):
     ct = None if s["ct"] is None else s["ct"][cut].astype(np.float32) * CT_STEP + CT_LO
     # pos : centre du bloc réduit c en voxels pleine résolution de la séance (à k/2 voxels près)
     return {**thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax), "pos": [int(a * s["k"] + s["k"] // 2) for a in c]}
+
+
+def series_thumb(s, c, vmax):
+    """Vignette axiale (`thumb_png`) d'une séance de la liste autour du voxel réduit c."""
+    return thumb_png(series_crop(s, c, vmax), "axial", max(vmax, 1.0))
