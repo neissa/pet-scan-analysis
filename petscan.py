@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+import threading
 import time
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
@@ -59,6 +60,16 @@ def _header(p):
 
 
 _pool = None
+_pool_lock = threading.Lock()
+
+
+def _get_pool():
+    """Pool de processus de lecture, créé une seule fois même si `warm_pool` et une ouverture de dossier le demandent ensemble."""
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = ProcessPoolExecutor(n_workers(), initializer=_worker_init)
+        return _pool
 
 
 def _worker_init():
@@ -72,8 +83,7 @@ def warm_pool():
     n = n_workers()
     if n > 1 and _pool is None:
         try:
-            _pool = ProcessPoolExecutor(n, initializer=_worker_init)
-            list(_pool.map(time.sleep, [0.2] * n))  # force la création des n processus
+            list(_get_pool().map(time.sleep, [0.2] * n))  # force la création des n processus
         except (BrokenExecutor, OSError):
             _pool = None
 
@@ -85,14 +95,14 @@ def _headers(folder, progress=None):
     """[(chemin, en-tête)] de tous les fichiers DICOM du dossier. Une seule lecture sert au TEP, au CT et au patient
     (elle se fait en parallèle sur plusieurs processus) ; le résultat du dernier dossier est gardé tant qu'il ne change pas."""
     global _pool
-    files = [p for p in Path(folder).rglob("*") if p.is_file()]
+    files = [p for p in Path(folder).rglob("*") if p.is_file() and ".netscan_cache" not in p.parts]  # hors cache de calculs
     sig = (str(folder), len(files))  # un dossier dont on remplace des fichiers sans changer leur nombre n'est pas relu : relancer le serveur
     if sig in _headers_cache:
         return _headers_cache[sig]
     heads = None
     if n_workers() > 1 and len(files) >= 200:  # en dessous, le démarrage des processus ne vaut pas le coup
         try:
-            _pool = _pool or ProcessPoolExecutor(n_workers(), initializer=_worker_init)
+            _pool = _get_pool()
             heads = []
             for k, h in enumerate(_pool.map(_header, files, chunksize=32)):
                 heads.append(h)
@@ -117,7 +127,7 @@ def _read_all(paths, progress=None):
     out = None
     if n_workers() > 1 and len(paths) >= 50:
         try:
-            _pool = _pool or ProcessPoolExecutor(n_workers(), initializer=_worker_init)
+            _pool = _get_pool()
             out = []
             for k, d in enumerate(_pool.map(pydicom.dcmread, paths, chunksize=8)):
                 out.append(d)
@@ -372,7 +382,9 @@ def analyze(suv, voxel_ml, thr=2.5, spacing=None, factor=1.0, organs=None, margi
         hm = [int(np.ceil(touch / s)) for s in spacing]
         for i, sl in enumerate(ndimage.find_objects(labels)):
             w = grow(sl, hp)
-            m = ndimage.correlate(suv[w].astype(np.float32), ker, mode="nearest")
+            # FFT plutôt que ndimage.correlate : mêmes valeurs, ~6 fois plus vite (une lésion à fenêtre de 4,5 M de voxels y passait 1 s) ;
+            # bords répliqués comme mode="nearest", noyau symétrique donc sans retournement
+            m = signal.fftconvolve(np.pad(suv[w].astype(np.float32), [(h, h) for h in hp], mode="edge"), ker, mode="valid")
             out[i]["sul_peak"] = float(m[labels[w] == i + 1].max()) * factor
             if organs is not None:
                 w = grow(sl, hm)

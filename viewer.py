@@ -43,13 +43,14 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+import calc_cache
 import methods
 import store
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
 from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, _f2, build_followup_pdf, build_pdf
 from method_recist import mark_node
 from nodes import detect_nodes, node_at
-from organs import ORGANS, segment_organs
+from organs import ORGANS, _body, segment_organs
 from patient import read_patient_info, read_sul
 from petscan import (warm_pool, _scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
                      _seg_dist, HEAD_MM, excluder, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
@@ -60,7 +61,7 @@ from store import recent, remember  # dossiers récents : désactivés par défa
 AXIS = {"axial": 0, "coronal": 1, "sagittal": 2}
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis")
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis")
 _STARTED = time.time()
 # build interne : lancé depuis le source (python viewer.py), ni application packagée ni Android ; seul build à offrir « Relancer le serveur »
 DEV = not getattr(sys, "frozen", False) and not (hasattr(sys, "getandroidapilevel") or "ANDROID_DATA" in os.environ)
@@ -110,6 +111,7 @@ def bar(cmap):
     return buf.getvalue()
 
 
+CACHE_MB = int(os.environ.get("PETSCAN_CACHE_MB") or 1024)  # cache d'images rendues, en Mo (option --cache-mb)
 UP = 2  # sur-échantillonnage (le navigateur réduit ensuite : plus net qu'un agrandissement)
 ROWCOL = {"axial": (1, 2), "coronal": (0, 2), "sagittal": (0, 1), "mip": (0, 2)}  # axes (ligne, colonne)
 
@@ -204,6 +206,14 @@ def _png(rgb):
     return buf.getvalue()
 
 
+def _jpeg(rgb):
+    """JPEG q90 en 4:4:4 (le 4:2:0 par défaut brouille les contours de la palette) : 5 à 8 fois plus petit que le PNG,
+    réservé au défilement ; l'image au repos est toujours en PNG (sans perte)."""
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, "JPEG", quality=90, subsampling=0)
+    return buf.getvalue()
+
+
 def _organs_overlay(rgb, lab):
     """Teinte translucide + contour de chaque organe (rgb : float32 en 0..255 ; lab : étiquettes de la même taille)."""
     for oid in np.unique(lab):
@@ -260,6 +270,28 @@ def _organ_at_peak(labels, spacing, peak, radius_mm=15):
 
 
 ANGLES = range(0, 360, 10)  # angles du MIP rotatif
+MIP_MIN = 0.3  # SUV : en dessous, le voxel n'entre pas dans le MIP rotatif (il reste noir)
+
+
+def mip_frames(sub, angles):
+    """(angle, image) du MIP de `sub` (z, y, x) tourné autour de l'axe vertical, comme `ndimage.rotate(...).max(axis=1)[::-1]`
+    mais ~16 fois plus vite : seuls les voxels >= MIP_MIN (environ 15 %) sont projetés, triés par valeur croissante, puis écrits
+    dans l'image (la dernière écriture d'un pixel est le max). Plus proche voisin, non interpolé : un pixel isolé très chaud
+    peut différer d'un demi-pixel de la rotation interpolée.
+    shortcut: seuil MIP_MIN et plus proche voisin, à remplacer par la rotation complète si un MIP fidèle au pixel est exigé."""
+    nz, ny, nx = sub.shape
+    z, y, x = np.nonzero(sub >= MIP_MIN)
+    v = sub[z, y, x]
+    o = np.argsort(v, kind="stable")
+    z, v = z[o], v[o]
+    y, x = y[o] - (ny - 1) / 2, x[o] - (nx - 1) / 2
+    for a in angles:
+        r = np.deg2rad(a)
+        xr = np.rint(np.cos(r) * x + np.sin(r) * y + (nx - 1) / 2).astype(np.intp)
+        ok = (xr >= 0) & (xr < nx)
+        img = np.zeros((nz, nx), np.float32)
+        img[z[ok], xr[ok]] = v[ok]
+        yield a, img[::-1]
 
 
 def _angle(i):
@@ -314,24 +346,25 @@ def _diff_rgb(a, b, view, i, vmax, spacing, box, alpha, oa=(0, 0, 0), ob=(0, 0, 
 
 
 def render_study(a, b, cmp, split, view, i, vmax, cmap, spacing, mode, alpha, box, labels=None, mip=None,
-                 oa=(0, 0, 0), ob=(0, 0, 0)):
+                 oa=(0, 0, 0), ob=(0, 0, 0), fmt="png"):
     """Rendu avec comparaison. a, b : (suv, ctv) des deux séances (b déjà recalée sur la grille de a, ou None).
     cmp : "a", "b", "swipe" (A à gauche du curseur `split` de 0 à 1, B à droite) ou "diff" (SUV A − B).
     oa, ob : décalages manuels (dz, dy, dx) en voxels de chaque séance, indépendants.
     Les organes et le MIP tourné ne concernent que la séance A."""
+    enc = _jpeg if fmt == "jpg" else _png
     if b is None or cmp == "a" or mip is not None:
-        return _png(render_rgb(a[0], view, i, vmax, cmap, spacing, a[1], mode, alpha, box, labels, mip, oa))
+        return enc(render_rgb(a[0], view, i, vmax, cmap, spacing, a[1], mode, alpha, box, labels, mip, oa))
     if cmp == "b":
-        return _png(render_rgb(b[0], view, i, vmax, cmap, spacing, b[1], mode, alpha, box, None, None, ob))
+        return enc(render_rgb(b[0], view, i, vmax, cmap, spacing, b[1], mode, alpha, box, None, None, ob))
     if cmp == "diff":
-        return _png(_diff_rgb(a, b, view, i, vmax, spacing, box, alpha, oa, ob))
+        return enc(_diff_rgb(a, b, view, i, vmax, spacing, box, alpha, oa, ob))
     ra = render_rgb(a[0], view, i, vmax, cmap, spacing, a[1], mode, alpha, box, labels, None, oa)
     out = render_rgb(b[0], view, i, vmax, cmap, spacing, b[1], mode, alpha, box, None, None, ob)
     x = int(round(split * out.shape[1]))
     out[:, :x] = ra[:, :x]
     if 0 < x < out.shape[1]:
         out[:, max(0, x - 1):x + 1] = 255  # trait de séparation
-    return _png(out)
+    return enc(out)
 
 
 # --- suivi multi-dates : carte de lésions de référence mesurée à chaque séance ---
@@ -605,6 +638,8 @@ class State:
         self.cmp_status, self.cmp_message = "idle", ""
         self._ctcache = {}  # {uid: CT rééchantillonné} : un changement de série déjà chargée est instantané
         self._orgcache = {} # {uid: (labels, infos)} : idem pour les organes
+        self._body, self._bodylock = None, threading.Lock()  # (volume, masque du corps) : voir `_body_of`
+        self.cache_fp = None  # (volume, empreinte du cache disque de ses calculs) : posé par `_organs`, lu par `nodes_of`
         self._nodecache, self._nodelock = {}, threading.Lock()  # {id(labels): (labels, ganglions candidats)}
         self.status, self.message = "idle", ""
         self.progress = self.cmp_progress = None  # avancement 0..1 du chargement en cours (None = inconnu)
@@ -664,8 +699,13 @@ class State:
 
     def _organs(self, vol, uid):
         cache = self._orgcache  # celui de ce dossier : si on change de dossier pendant le calcul, on n'y touche plus
+        fp = calc_cache.fingerprint(vol[4], uid)  # None : cache disque inactif
+        self.cache_fp = (vol, fp)
         try:
-            res = segment_organs(vol[0], vol[2], vol[1])
+            res = calc_cache.load_organs(vol[4], fp)
+            if res is None:
+                res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
+                calc_cache.save_organs(vol[4], fp, res)
         except Exception:  # une segmentation ratée ne doit pas gêner la visionneuse
             return
         cache[uid] = res
@@ -675,6 +715,13 @@ class State:
             self.nodes_of(vol, res[0])  # ganglions candidats, gardés avec ces organes (la page n'attend pas)
         except Exception:
             pass
+
+    def _body_of(self, vol):
+        """Masque du corps au pas 2 de la séance vol (CT requis), calculé une fois pour les organes et pour les ganglions."""
+        with self._bodylock:
+            if self._body is None or self._body[0] is not vol:
+                self._body = (vol, _body(vol[2][::2, ::2, ::2]))
+            return self._body[1]
 
     def nodes_of(self, vol, labels, compute=True):
         """Ganglions candidats (`nodes.detect_nodes`, approximatif) de la séance vol avec les organes `labels`, calculés une
@@ -688,8 +735,13 @@ class State:
             with self._nodelock:  # un seul calcul à la fois (le fil des organes et une requête /nodes)
                 hit = self._nodecache.get(id(labels))
                 if hit is None or hit[0] is not labels:
-                    ref = liver_reference(vol[0], labels, vol[1])
-                    hit = (labels, detect_nodes(vol[2], vol[0], vol[1], labels, ref["mean"] if ref else None))
+                    fp = self.cache_fp[1] if self.cache_fp and self.cache_fp[0] is vol else None
+                    nodes = calc_cache.load_nodes(vol[4], fp)
+                    if nodes is None:
+                        ref = liver_reference(vol[0], labels, vol[1])
+                        nodes = detect_nodes(vol[2], vol[0], vol[1], labels, ref["mean"] if ref else None, body=self._body_of(vol))
+                        calc_cache.save_nodes(vol[4], fp, nodes)
+                    hit = (labels, nodes)
                     self._nodecache[id(labels)] = hit
         return hit[1]
 
@@ -700,14 +752,37 @@ class State:
             frames = {}
             if self.vol is vol:
                 self.mips = frames  # remplie au fil du calcul : les premiers angles sont déjà utilisables
-            for a in ANGLES:
-                if a == 0:
-                    continue  # l'angle 0 est servi en pleine résolution, sans cache
-                if self.vol is not vol:
+            fp = calc_cache.fingerprint(vol[4])  # le MIP ne dépend pas du CT
+            hit = calc_cache.load_mips(vol[4], fp)
+            if hit is not None:
+                frames.update(hit)
+                return
+
+            for a, img in mip_frames(sub, [a for a in ANGLES if a]):  # l'angle 0 est servi en pleine résolution, sans cache
+                if self.vol is not vol:  # séance remplacée entre-temps : on n'ajoute plus rien
                     return
-                frames[a] = ndimage.rotate(sub, a, axes=(1, 2), reshape=False, order=1).max(axis=1)[::-1]
+                frames[a] = img
+            if self.vol is vol:
+                calc_cache.save_mips(vol[4], fp, frames)
         except Exception:
             pass
+
+    def known_folders(self):
+        """Dossiers des séances connues (affichée et liste) : seuls ceux-là sont vus ou vidés par le cache de calculs."""
+        return [f for f in dict.fromkeys([self.vol and self.vol[4]] + [s["folder"] for s in self.series.items]) if f]
+
+    def rebuild_calc(self):
+        """Vide le cache disque des calculs puis relance organes, ganglions et MIP de la séance affichée."""
+        vol = self.vol
+        n = calc_cache.clean(self.known_folders())
+        if vol is not None:
+            uid = self.cts["uid"] if self.cts else None
+            self.organs = self.mips = None
+            self._orgcache, self._nodecache = {}, {}
+            threading.Thread(target=self._mips, args=(vol,), daemon=True).start()
+            if vol[2] is not None:
+                threading.Thread(target=self._organs, args=(vol, uid), daemon=True).start()
+        return n
 
     def mip_frame(self, i):
         """Image du MIP à l'angle i (arrondi à 10°) ; None pour 0° (pleine résolution) ou si pas encore calculée."""
@@ -865,18 +940,22 @@ class State:
 
 def make_handler(state):
     cache, cache_lock = OrderedDict(), threading.Lock()  # images déjà rendues (coupes revues, coupes voisines préchargées)
+    used = [0]  # octets du cache ; borne : CACHE_MB
 
     def cached(key, make):
         with cache_lock:
             if key in cache:
                 cache.move_to_end(key)
                 return cache[key]
-        png = make()
+        img = make()
         with cache_lock:
-            cache[key] = png
-            while len(cache) > 300:
-                cache.popitem(last=False)
-        return png
+            if key in cache:  # même image rendue en parallèle par deux requêtes : on ne compte qu'une fois
+                used[0] -= len(cache.pop(key))
+            cache[key] = img
+            used[0] += len(img)
+            while used[0] > CACHE_MB * 2**20 and len(cache) > 1:
+                used[0] -= len(cache.popitem(last=False)[1])
+        return img
 
     class H(BaseHTTPRequestHandler):
         def _send(self, body, ct, code=200, extra=None):
@@ -922,7 +1001,7 @@ def make_handler(state):
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            if not self._allowed(u.path in ("/open", "/browse", "/subdirs", "/ctseries", "/compare", "/autoalign", "/data/delete", "/settings", "/follow",
+            if not self._allowed(u.path in ("/open", "/browse", "/subdirs", "/ctseries", "/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow",
                                             "/cancel")):
                 return self.send_error(403)
             gen = state.gen  # avant vol (voir State.set)
@@ -934,13 +1013,22 @@ def make_handler(state):
             try:
                 # --- données enregistrées (dossier unique de store.py) : inventaire sans identité, aperçu, suppression ---
                 if u.path == "/data":
-                    return self._json(store.inventory())
+                    cf = calc_cache.files(state.known_folders())
+                    return self._json({**store.inventory(), "calc": {"on": calc_cache.enabled(), "fichiers": len(cf), "octets": sum(f["octets"] for f in cf)}})
                 if u.path == "/data/preview":
+                    if q["what"] == "calc":  # cache de calculs : dossiers des séances connues + store.DIR/cache
+                        return self._json(calc_cache.files(state.known_folders()))
                     return self._json(store.preview(q["what"], q.get("key")))
                 if u.path == "/data/delete":
                     if q.get("confirm") != "1":
                         return self._json({"error": "Suppression non confirmée : relancez « Supprimer… » et confirmez."}, 400)
+                    if q["what"] in ("calc", "all"):
+                        n = calc_cache.clean(state.known_folders())  # « tout » : aussi le cache à côté des TEP des séances connues
+                        if q["what"] == "calc":
+                            return self._json({"deleted": n})
                     return self._json({"deleted": store.delete(q["what"], q.get("key"))})
+                if u.path == "/data/calc":  # vider puis recalculer (organes, ganglions, MIP) la séance affichée
+                    return self._json({"deleted": state.rebuild_calc()})
                 if u.path == "/data/export":  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
                     m = store.export_map(q["key"], q.get("dossier") == "1")
                     if not m:
@@ -948,8 +1036,8 @@ def make_handler(state):
                     return self._send(json.dumps(m, ensure_ascii=False, indent=1).encode(), "application/json",
                                       extra={"Content-Disposition": 'attachment; filename="suivi-pseudonymise.json"'})
                 if u.path == "/settings":
-                    store.set_config(recent_on=q["recent_on"] == "1")
-                    return self._json(store.config()["recent_on"])
+                    store.set_config(**{k: q[k] == "1" for k in ("recent_on", "calc_cache") if k in q})
+                    return self._json({k: store.config()[k] for k in ("recent_on", "calc_cache")})
                 if u.path == "/refs":  # références mémorisées et celle du patient courant (pseudonymes, jamais l'identité)
                     cur = store.patient_key(vol[3]) if vol else None
                     refs = [{"key": k, "ref_date": m["ref_date"], "n": len(m["lesions"]), "dates": sorted(m["dates"], key=store.date_key)}
@@ -1042,7 +1130,8 @@ def make_handler(state):
                 if u.path == "/bar" and q.get("cmap") in CMAPS:
                     return self._send(bar(q["cmap"]), "image/png")
                 if u.path == "/info" and vol is None:
-                    return self._json({"loaded": False, "browse": BROWSE, "recent": recent(), "stale": stale(), "dev": DEV})
+                    return self._json({"loaded": False, "browse": BROWSE, "recent": recent(), "stale": stale(), "dev": DEV,
+                                       "calc_cache": calc_cache.enabled(), "calc_cache_forced_off": calc_cache.FORCED_OFF})
                 if vol is None:
                     return self._json({"error": NO_VOLUME}, 503)
                 suv, spacing, ctv, patient, folder = vol
@@ -1050,7 +1139,8 @@ def make_handler(state):
                     return self._json({"loaded": True, "shape": suv.shape, "spacing": spacing, "suv_max": float(suv.max()),
                                        "ct": ctv is not None, "folder": folder, "browse": BROWSE, "recent": recent(),
                                        "ct_series": (state.cts or {}).get("choices", []), "ct_uid": (state.cts or {}).get("uid"),
-                                       "stale": stale(), "dev": DEV})
+                                       "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
+                                       "calc_cache_forced_off": calc_cache.FORCED_OFF})
                 if u.path == "/autoalign":
                     # Aligne B sur A à partir des décalages manuels actuels : renvoie le nouveau décalage de B (convention du serveur)
                     # et le résidu e. scope=local : zone de ±70 mm autour des coupes affichées (c = z,y,x), au voxel près ;
@@ -1133,14 +1223,17 @@ def make_handler(state):
                     labels = org[0] if q.get("organs") == "1" and org else None
                     i = (_angle(int(q["i"])) if cmpmode == "a" else 0) if q["view"] == "mip" else int(q["i"])
                     oa, ob = self._off(q, "oa"), self._off(q, "ob")  # décalages manuels de A et de B
+                    fmt = "jpg" if q.get("fmt") == "jpg" else "png"  # jpg : défilement ; png : image au repos (sans perte)
                     key = (q["view"], i, float(q["vmax"]), cmap, mode, float(q.get("alpha", 0.6)), box, gen, id(suv), id(ctv),
-                           id(labels), cmpmode, split if cmpmode == "swipe" else 0, id(b[0]) if b else 0, oa, ob)
+                           id(labels), cmpmode, split if cmpmode == "swipe" else 0, id(b[0]) if b else 0, oa, ob, fmt)
                     return self._send(cached(key, lambda: render_study(
                         (suv, ctv), b, cmpmode, split, q["view"], int(q["i"]), float(q["vmax"]), cmap, sp, mode,
-                        float(q.get("alpha", 0.6)), box, labels, frame, oa, ob)), "image/png")
+                        float(q.get("alpha", 0.6)), box, labels, frame, oa, ob, fmt)),
+                        "image/jpeg" if fmt == "jpg" else "image/png")
                 if u.path == "/organs":
                     org = state.organs
-                    return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing",
+                    nodes = "unavailable" if ctv is None else "ready" if org and state.nodes_of(vol, org[0], compute=False) is not None else "computing"
+                    return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing", "nodes": nodes,
                                        "organes": [dict(id=k, **v) for k, v in (org[1] if org else {}).items()]})
                 if u.path == "/nodes":  # ganglions candidats : détection approximative (règles CT + TEP), à vérifier sur les images
                     org = state.organs
@@ -1841,12 +1934,21 @@ def make_handler(state):
     return H
 
 
+def set_cache_mb(mb):
+    global CACHE_MB
+    CACHE_MB = max(16, mb)
+
+
 def main():
     ap =argparse.ArgumentParser(description=__doc__)
     ap.add_argument("folder", nargs="?", help="dossier de la série PET DICOM (sinon, à choisir dans la page)")
     ap.add_argument("--demo", action="store_true", help="volume synthétique")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--no-calc-cache", action="store_true", help="ne garde pas sur disque les calculs (organes, ganglions, MIP), quel que soit le réglage de la page")
+    ap.add_argument("--cache-mb", type=int, default=CACHE_MB, help="taille du cache d'images rendues, en Mo (défaut 1024)")
     a = ap.parse_args()
+    set_cache_mb(a.cache_mb)
+    calc_cache.FORCED_OFF = calc_cache.FORCED_OFF or a.no_calc_cache
     state = State()
     if a.demo:  # patient fictif, deux séances dans la liste : carte de référence, suivi, comparaison A/B et évolution
         suv, sp, ct = demo()
@@ -1859,9 +1961,9 @@ def main():
         state.series.add("demo-1", (suv, sp, ct, pat("01/01/2026")))
         state.series.add("demo-2", (suv2, sp, np.roll(ct, (2, -3, 4), axis=(0, 1, 2)), pat("01/04/2026")))
         threading.Thread(target=state._organs, args=(state.vol, None), daemon=True).start()  # le suivi attend les organes
-    elif a.folder:
+    threading.Thread(target=warm_pool, daemon=True).start()  # processus de lecture prêts avant le 1er dossier (avant l'ouverture d'un dossier donné en argument)
+    if a.folder and not a.demo:
         state.open(a.folder)
-    threading.Thread(target=warm_pool, daemon=True).start()  # processus de lecture prêts avant le 1er dossier
     # 127.0.0.1 : données patient, jamais exposées au réseau
     print(f"http://127.0.0.1:{a.port}", flush=True)
     if getattr(sys, "frozen", False):  # application packagée (double-clic) : on ouvre la page

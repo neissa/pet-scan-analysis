@@ -51,6 +51,14 @@
   #toast .bar i { display: block; height: 100%; width: 0; background: var(--focus); border-radius: 3px; transition: width .25s ease-out; }
   #toast .bar.indet i { width: 35%; animation: slide 1.1s ease-in-out infinite alternate; }   /* durée inconnue : la barre va et vient */
   #toast.err { color: var(--warn); }
+  /* Opérations d'arrière-plan (MIP, organes, ganglions) : un petit toast par opération, en bas à droite */
+  #bgt { position: fixed; right: 16px; bottom: 24px; z-index: 19; display: flex; flex-direction: column; gap: 8px; width: min(90vw, 280px); }
+  #bgt .bgi { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-radius: 12px; background: var(--toast);
+              border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.5); color: var(--label); font-size: .9em; }
+  #bgt .bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+  #bgt .bar i { display: block; height: 100%; width: 0; background: var(--focus); border-radius: 3px; transition: width .25s ease-out; }
+  #bgt .bar.indet i { width: 35%; animation: slide 1.1s ease-in-out infinite alternate; }
+  @media (prefers-reduced-motion: reduce) { #bgt .bar.indet i { animation: none; width: 100%; opacity: .5; } #bgt .bar i { transition: none; } }
   @keyframes slide { from { margin-left: 0; } to { margin-left: 65%; } }
   @media (prefers-reduced-motion: reduce) { #toast .bar.indet i { animation: none; width: 100%; opacity: .5; } #toast .bar i { transition: none; } }
   /* ux2 : une seule barre : outils à gauche (prennent la place restante et passent à la ligne entre eux), icônes groupées à droite, jamais séparées */
@@ -493,6 +501,7 @@
   <h2 id="ux2-sessh">Séances</h2>
   <!-- ===== srs : liste de N séances (series.py), triée par date ; référence = la plus ancienne par défaut ; dates seulement,
        jamais d'identité ; nom du dossier (dernier segment) sur demande. Un clic dans le champ ouvre le sélecteur natif, comme A et B ===== -->
+  <label class="check"><input type="checkbox" id="scalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté de chaque dossier ajouté</span></label>
   <div class="srs-add">
     <input id="sfolder" type="text" placeholder="Dossier d'une séance, ou dossier qui en contient plusieurs" aria-label="Dossier DICOM de la séance à ajouter">
     <button id="srs-add" type="button" class="primary" title="Choisir un dossier : une séance, ou un dossier qui contient plusieurs séances (un sous-dossier chacune) à cocher">Ajouter des séances…</button>
@@ -565,12 +574,13 @@
       <div class="card">
         <h1 id="emptyh">Ouvrir une étude TEP/CT</h1>
         <p>Choisissez le dossier DICOM de la séance : série TEP, avec le CT s'il est présent.</p>
+        <label class="check"><input type="checkbox" id="ecalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté du dossier DICOM, pour le rouvrir plus vite</span></label>
         <button id="eopen" type="button" class="primary">Ouvrir un dossier DICOM</button>
         <div id="erecentbox" hidden>
           <h2>Dossiers récents</h2>
           <ul id="erecent"></ul>
         </div>
-        <p class="privacy">Les images restent sur cet appareil : la page ne parle qu'au serveur local (127.0.0.1), rien n'est envoyé sur Internet et aucune image n'est écrite sur le disque.</p>
+        <p class="privacy">Les images restent sur cet appareil : la page ne parle qu'au serveur local (127.0.0.1), rien n'est envoyé sur Internet et aucune image n'est écrite sur le disque. Seuls les calculs dérivés (organes, ganglions, MIP) sont gardés, dans un dossier <code>.netscan_cache</code> à côté du dossier DICOM (ou dans le dossier de données de l'appli s'il est en lecture seule), sauf si la case ci-dessus est décochée avant l'ouverture.</p>
       </div>
     </section>
     <div id="views"></div>
@@ -799,9 +809,14 @@
     <details class="sec" id="datasec" open>
       <summary>Données enregistrées</summary>
       <p class="hint">Ce que NETScan garde sur cet appareil, jamais envoyé ailleurs : dans l'appli, les cartes de suivi (patients pseudonymisés) et les réglages ;
-        dans le navigateur, vos favoris et préférences d'affichage. Aucune image n'est enregistrée.</p>
+        dans le navigateur, vos favoris et préférences d'affichage. Aucune image n'est enregistrée ; seul le cache de calculs ci-dessous, si vous l'activez, garde des résultats dérivés des images.</p>
       <ul id="dinv" class="hint dinv" role="status"></ul>
       <label class="check"><input type="checkbox" id="drecent"> <span>Mémoriser les dossiers récents</span></label>
+      <label class="check"><input type="checkbox" id="dcalc" aria-describedby="dcalchint"> <span>Garder les calculs (organes, ganglions, MIP) sur disque</span></label>
+      <p id="dcalchint" class="hint">Rouvrir une séance déjà calculée est alors immédiat. Les fichiers sont dérivés des images du patient : écrits dans un
+        dossier <code>.netscan_cache</code> à côté du TEP si ce dossier est modifiable, sinon dans le dossier de données de l'appli ; non chiffrés,
+        donc inactifs si une protection des données est posée. Activé par défaut ; à décocher avant d'ouvrir un dossier (aussi sur l'écran d'accueil et dans « Séances »). Se vide avec « Supprimer… » (Cache de calculs).</p>
+      <div class="btns"><button id="dcalcrebuild" type="button">Vider et recalculer la séance affichée</button></div>
       <fieldset class="layers">
         <legend>Supprimer des données</legend>
         <label class="row"><span>Quoi</span><select id="dwhat" aria-describedby="dlist"></select></label>
@@ -852,6 +867,7 @@
 <div id="toast" hidden><div id="toasttxt"></div>
   <div class="trow"><div class="bar" role="progressbar" aria-labelledby="toasttxt" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
     <span id="toastpct" aria-hidden="true"></span><button id="tcancel" type="button" hidden>Annuler</button></div></div>
+<div id="bgt"></div>
 <div id="tip" hidden></div>
 <p id="navlive" class="vh" role="status" aria-live="polite"></p><!-- annonces de lecture (« lésion 3 sur 27 », A / B), lecteurs d'écran seulement -->
 
@@ -878,6 +894,21 @@ function toast(msg, busy = false, pct = null, opt = {}) {  // pct : avancement 0
   if (!show || c.dataset.what !== opt.cancel) { c.disabled = false; c.textContent = "Annuler"; }
   c.hidden = !show; c.dataset.what = show ? opt.cancel : "";
   if (msg && !busy) toastT = setTimeout(() => $("toast").hidden = true, 7000);
+}
+// Toast d'une opération d'arrière-plan (id : "mip", "organs", "nodes"), indépendant du toast principal ; msg vide = le retirer.
+// pct 0..1 : barre déterminée, sinon indéterminée. Annoncé une seule fois (à l'apparition), pas à chaque pourcentage.
+function bgToast(id, msg, pct = null) {
+  let el = $("bg-" + id);
+  if (!msg) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement("div"); el.id = "bg-" + id; el.className = "bgi";
+    el.innerHTML = '<span></span><div class="bar" role="progressbar" aria-label="Avancement"><i></i></div>';
+    $("bgt").append(el); say(msg);
+  }
+  const known = typeof pct === "number", p = known ? Math.round(clamp(pct, 0, 1) * 100) : 0, bar = el.querySelector(".bar");
+  el.firstElementChild.textContent = known ? `${msg} ${p} %` : msg;
+  bar.classList.toggle("indet", !known); bar.firstElementChild.style.width = known ? p + "%" : "";
+  if (known) bar.setAttribute("aria-valuenow", p); else bar.removeAttribute("aria-valuenow");
 }
 $("tcancel").onclick = async () => {
   const c = $("tcancel");
@@ -1018,26 +1049,35 @@ function setZoom(z) {
   SLICES.forEach(refreshView);
 }
 
-function imgUrl(v, r = "a", i = curFor(v, r)) {
+// fmt "jpg" : défilement (léger, mis en cache en masse) ; "png" : image au repos, sans perte
+function imgUrl(v, r = "a", i = curFor(v, r), fmt = "jpg") {
   const z = zoom[v];
-  return `/img?view=${v}&i=${i}&vmax=${$("vmax").value}&cmap=${$("cmap").value}` +
+  return `/img?fmt=${fmt}&view=${v}&i=${i}&vmax=${$("vmax").value}&cmap=${$("cmap").value}` +
     `&mode=${$("mode").value}&alpha=${$("alpha").value}&z=${z.z}&x0=${z.x0}&y0=${z.y0}&organs=${$("orgs").checked ? 1 : 0}&r=${rev}&cmp=${rowCmp(r)}&split=${split}&oa=${offParam("A")}&ob=${offParam("B")}`;
 }
 
 // Une seule requête d'image en vol par image, la dernière demande gagne : en faisant glisser un curseur, le serveur
 // ne calcule pas toutes les coupes intermédiaires (elles seraient abandonnées de toute façon).
-const imgBusy = {}, dirty = {}, busyT = {}, pfT = {};
+const imgBusy = {}, dirty = {}, busyT = {}, pfT = {}, pngT = {}, isPng = {};
 function settled(v, r) {
   const k = key(v, r);
   clearTimeout(busyT[k]); imgBusy[k] = false;
   if (dirty[k]) { dirty[k] = false; loadImg(v, r); }
 }
-function loadImg(v, r) {
+function loadImg(v, r, png = false) {
   const k = key(v, r);
+  clearTimeout(pngT[k]);  // une nouvelle demande annule le passage au PNG en attente
   if (imgBusy[k]) { dirty[k] = true; return; }
   imgBusy[k] = true;
+  isPng[k] = png;
   busyT[k] = setTimeout(() => settled(v, r), 8000);  // garde-fou si aucun événement load/error n'arrive
-  $("img-" + k).src = imgUrl(v, r);
+  $("img-" + k).src = imgUrl(v, r, curFor(v, r), png ? "png" : "jpg");
+}
+// Image arrivée en JPEG : après 250 ms sans nouvelle demande, la même image est rechargée en PNG (sans perte).
+function upgradePng(v, r) {
+  const k = key(v, r);
+  clearTimeout(pngT[k]);
+  if (!isPng[k]) pngT[k] = setTimeout(() => loadImg(v, r, true), 250);
 }
 function refreshView(v) {
   if (sliders[v]) {
@@ -1478,6 +1518,7 @@ async function start() {
   if (info.stale !== false && $("stale").hidden) { $("stale").hidden = false; toast($("stale").textContent + " Sinon, certaines fonctions (dont l'évolution) répondent « Adresse inconnue »."); }
   browseOk = !!info.browse;  // sélecteur de dossier natif disponible côté serveur (tkinter)
   $("sfolder").readOnly = browseOk || !!window.PetScanAndroid;
+  syncCalc(!!info.calc_cache, !!info.calc_cache_forced_off);
   srsPoll();  // liste des séances (aussi pour l'export PDF)
   if (!info.loaded) { showEmpty(info.recent || []); return watch(); }
   $("folder").value = info.folder || "";
@@ -1621,7 +1662,7 @@ function setupImg(v, r) {
   const k = key(v, r), img = $("img-" + k);
   let raf = 0;
   imgBusy[k] = dirty[k] = false;
-  img.onload = () => { drawCell(v, r); updateLoupe(); settled(v, r); prefetch(v, r); };
+  img.onload = () => { drawCell(v, r); updateLoupe(); settled(v, r); prefetch(v, r); upgradePng(v, r); };
   img.onerror = () => settled(v, r);
   img.onclick = e => {
     const b = img.getBoundingClientRect();
@@ -1760,13 +1801,16 @@ function setCmpReady(on) {
 let mipToken = 0, playTimer = 0;
 async function watchMips() {
   const my = ++mipToken, play = $("play");
-  mipsReady = false; syncMip(); play.textContent = "Calcul du MIP…";
+  mipsReady = false; syncMip(); play.textContent = "Calcul du MIP…"; bgToast("mip", "Calcul du MIP rotatif…", 0);
   for (let k = 0; k < 300 && my === mipToken; k++) {
     const r = await (await fetch("/mips")).json();
-    if (r.ready >= r.total) { mipsReady = true; syncMip(); play.textContent = playTimer ? "Pause" : "Lecture"; return; }
+    if (my !== mipToken) return;  // une autre séance a pris le relais (et son propre toast)
+    if (r.ready >= r.total) { mipsReady = true; syncMip(); play.textContent = playTimer ? "Pause" : "Lecture"; bgToast("mip", ""); return; }
     play.textContent = `Calcul du MIP… ${Math.round(100 * r.ready / r.total)} %`;
-    await new Promise(r => setTimeout(r, 1000));
+    bgToast("mip", "Calcul du MIP rotatif…", r.ready / r.total);
+    await new Promise(r => setTimeout(r, 500));
   }
+  if (my === mipToken) bgToast("mip", "");
 }
 // Alignement fin : trois curseurs (z, y, x) par séance. Chaque séance se décale indépendamment ; tableau et mesures suivent.
 const AXES = [["z", "tête (+) / pieds (−)"], ["y", "arrière (+) / avant (−)"], ["x", "gauche du patient (+) / droite (−)"]];
@@ -1874,10 +1918,13 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
   const my = ++orgToken, box = $("orgs"), was = keep && box.checked;
   box.checked = false; box.disabled = true; $("organs").hidden = true; $("tip").hidden = true;
   nodeList = []; renderNodes(); loadNodes();  // ganglions de la nouvelle séance (ou du nouveau CT) : calculés après les organes
+  bgToast("nodes", ""); bgToast("organs", "Segmentation des organes…");
   for (let k = 0; k < 180 && my === orgToken; k++) {
     const r = await (await fetch("/organs")).json();
-    if (r.status === "unavailable") { $("orgbox").hidden = true; return; }
+    if (my !== orgToken) return;
+    if (r.status === "unavailable") { $("orgbox").hidden = true; bgToast("organs", ""); return; }
     if (r.status === "ready") {
+      bgToast("organs", ""); watchNodesToast(my, r.nodes);
       $("orgmsg").textContent = ""; $("orgbox").removeAttribute("aria-busy");
       $("orgtbl").innerHTML = "<tr><th style='text-align:left'>Organe</th><th>Volume ml</th><th>SUVmax</th><th>SUVmean</th><th>HU moyen</th></tr>" +
         r.organes.map(o => `<tr><td style="text-align:left"><span style="color:${o.couleur}">■</span> ${o.nom}</td><td>${o.volume_ml.toFixed(0)}</td>` +
@@ -1890,6 +1937,16 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
     $("orgmsg").textContent = "Segmentation des organes…"; $("orgbox").setAttribute("aria-busy", "true");
     await new Promise(r => setTimeout(r, 1000));
   }
+  if (my === orgToken) bgToast("organs", "");
+}
+// Les ganglions candidats sont calculés par le serveur juste après les organes : un toast tant que ce n'est pas fini.
+async function watchNodesToast(my, state) {
+  for (let k = 0; k < 120 && my === orgToken && state === "computing"; k++) {
+    bgToast("nodes", "Détection des ganglions candidats…");
+    await new Promise(r => setTimeout(r, 1500));
+    state = (await fetch("/organs").then(x => x.json()).catch(() => ({}))).nodes;
+  }
+  if (my === orgToken) bgToast("nodes", "");
 }
 
 // Nom de l'organe sous la souris (si la surcouche est active) ; une requête à la fois.
@@ -2677,7 +2734,8 @@ const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // favoris et 
 let dataSt = { d: null, refs: [] };  // dernier inventaire : description de chaque choix du menu de suppression
 async function loadData() {
   const s = await loadSecu();
-  for (const id of ["ddel", "drecent", "dwhat", "xkey", "xdir", "xgo"]) $(id).disabled = !s.ouvert;
+  for (const id of ["ddel", "drecent", "dwhat", "xkey", "xdir", "xgo", "dcalc", "dcalcrebuild"]) $(id).disabled = !s.ouvert;
+  if (s.ouvert && s.verrou) { $("dcalc").disabled = true; $("dcalc").checked = false; }  // protection posée : cache non chiffré, donc inactif
   if (!s.ouvert) {
     $("dinv").innerHTML = "<li>Données verrouillées : saisissez la phrase secrète ci-dessous pour les voir.</li>";
     $("dwhat").replaceChildren(); $("xkey").replaceChildren(); $("dlist").textContent = ""; return;
@@ -2691,12 +2749,14 @@ async function loadData() {
     `<b>Cartes de suivi</b> : ${pl(d.patients, "patient")} pseudonymisé${d.patients > 1 ? "s" : ""}, ${pl(d.lesions, "lésion")}, ${pl(d.dates, "date")}`,
     `<b>Fichiers de l'appli</b> : ${pl(d.fichiers.length, "fichier")}, ${ko(d.octets)}`,
     `<b>Dossiers récents</b> : ${d.recents} (mémorisation ${d.recent_on ? "activée" : "désactivée"})`,
+    `<b>Cache de calculs</b> : ${pl(d.calc.fichiers, "fichier")}, ${ko(d.calc.octets)} (${d.calc.on ? "activé" : "désactivé"})`,
     `<b>Navigateur</b> : ${pl(favs, "liste")} de favoris ou de choix ✓, ${pl(prefs, "préférence")} d'affichage (thème, largeur et hauteur du panneau, panneau masqué, onglet actif, filtre des lésions)`]
     .map(t => `<li>${t}</li>`).join("");
   $("drecent").checked = d.recent_on;
+  if (!s.verrou) $("dcalc").checked = d.calc.on;
   const keep = $("dwhat").value;
   $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Carte de suivi · patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
-    `<option value="recent">Dossiers récents</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
+    `<option value="recent">Dossiers récents</option><option value="calc">Cache de calculs (organes, ganglions, MIP)</option><option value="fav">Favoris et choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
   if ([...$("dwhat").options].some(o => o.value === keep)) $("dwhat").value = keep;
   dataPreview();
 }
@@ -2705,6 +2765,7 @@ function dataDesc(what, key) {
   const { d, refs } = dataSt, r = refs.find(x => x.key === key);
   return what === "patient" ? (r ? `Carte de suivi du patient ${key.slice(0, 8)} : ${r.n} lésion(s), ${r.dates.length} date(s), référence du ${r.ref_date}.` : "Carte de suivi.")
     : what === "recent" ? `Liste des dossiers ouverts récemment : ${d ? d.recents : 0} dossier(s) (mémorisation ${d && d.recent_on ? "activée" : "désactivée"}).`
+    : what === "calc" ? "Calculs gardés sur disque (organes, ganglions, MIP) des séances ouvertes dans cette session et du dossier de données de l'appli ; ils seront recalculés à la prochaine ouverture."
     : what === "fav" ? "Favoris (★) et choix ✓ des points de fixation, gardés par le navigateur pour chaque dossier."
     : "Toutes les cartes de suivi, réglages et dossiers récents de l'appli, et tout ce que garde le navigateur (favoris, choix ✓, préférences d'affichage).";
 }
@@ -2732,6 +2793,23 @@ $("ddel").onclick = async () => {
   await loadData(); if (shape) loadRefs();
 };
 $("drecent").onchange = async () => { await fetch(`/settings?recent_on=${$("drecent").checked ? 1 : 0}`); loadData(); };
+// Cache de calculs : la même case à trois endroits (accueil, Séances, Données), réglable avant l'ouverture d'un dossier
+const CALC_BOXES = ["ecalc", "scalc", "dcalc"];
+function syncCalc(on, forced = false) {
+  for (const id of CALC_BOXES) { $(id).checked = on; $(id).disabled = forced; $(id).title = forced ? "Désactivé au lancement (option --no-calc-cache)" : ""; }
+}
+for (const id of CALC_BOXES) $(id).onchange = async () => {
+  const r = await fetch(`/settings?calc_cache=${$(id).checked ? 1 : 0}`).then(x => x.json()).catch(() => ({}));
+  syncCalc(!!r.calc_cache);  // sans réponse (données verrouillées) : décochée, le cache est alors inactif
+  if (id === "dcalc") loadData();
+};
+// Vider puis recalculer la séance affichée : organes, ganglions et MIP repartent de zéro (toasts d'arrière-plan)
+$("dcalcrebuild").onclick = async () => {
+  if (!shape || !await ux2dConfirm("Supprimer le cache de calculs des séances ouvertes, puis recalculer la séance affichée (organes, ganglions, MIP) ?",
+                                   { titre: "Vider et recalculer", ok: "Vider et recalculer", danger: true })) return;
+  await fetch("/data/calc");
+  watchOrgans(); watchMips(); loadData();
+};
 $("datasec").ontoggle = () => { if ($("datasec").open) loadData(); };
 // --- Protection des données : chiffrement (store.py). La phrase n'est envoyée qu'en corps POST, puis le champ est vidé. ---
 async function loadSecu() {

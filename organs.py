@@ -48,8 +48,9 @@ def _core(mask, soft, erode, dilate, region=None):
     return out & region if region is not None else out
 
 
-def segment_organs(suv, ct, spacing, step=2):
-    """suv, ct : volumes [z,y,x] de même grille ; spacing (z,y,x) en mm ; step : sous-échantillonnage de calcul.
+def segment_organs(suv, ct, spacing, step=2, body=None):
+    """suv, ct : volumes [z,y,x] de même grille ; spacing (z,y,x) en mm ; step : sous-échantillonnage de calcul ; body : masque
+    du corps déjà calculé, `_body(ct[::step, ::step, ::step])` (partagé avec `nodes.detect_nodes`).
     Retourne (labels uint8 de la taille de suv, {id: {nom, couleur, volume_ml, suv_max, suv_mean, hu_mean}}).
     Les organes introuvables sont simplement absents."""
     s3 = (slice(None, None, step),) * 3
@@ -66,7 +67,7 @@ def segment_organs(suv, ct, spacing, step=2):
     def zr(a, b):  # tranche de z bornée au volume
         return slice(max(0, int(a)), max(0, min(nz, int(b))))
 
-    body = _body(c)
+    body = _body(c) if body is None else body
     zs = np.flatnonzero(body.any(axis=(1, 2)))
     xs = np.flatnonzero(body.any(axis=(0, 1)))
     if not zs.size:

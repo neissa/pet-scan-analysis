@@ -102,7 +102,7 @@ def _write(path, obj, raw=False):
 
 def config():
     """Réglages {recent: [...], recent_on: bool} ; migre l'ancien fichier de dossiers récents (puis le supprime)."""
-    cfg = {"recent": [], "recent_on": False, **_read(DIR / "config.json", {})}
+    cfg = {"recent": [], "recent_on": False, "calc_cache": True, **_read(DIR / "config.json", {})}
     for old in LEGACY:
         if old.is_file():
             rec = _read(old, {}).get("recent", [])
@@ -277,7 +277,8 @@ def status(token=None):
 
 
 def _data_files():
-    return [p for p in _files("all") if p.name != SECU and not p.name.endswith(".tmp")]
+    # le cache de calculs (calc_cache.py) n'est jamais chiffré : il est désactivé tant qu'une protection est active
+    return [p for p in _files("all") if p.name != SECU and not p.name.endswith(".tmp") and p.relative_to(DIR).parts[0] != "cache"]
 
 
 def enable(phrase, chiffre=True, idle_min=15):

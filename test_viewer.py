@@ -68,6 +68,21 @@ def _get(srv, path, host=None, site=None):
     return r.status, r.read()
 
 
+def test_img_jpg_while_scrolling_png_at_rest_and_bounded_cache(monkeypatch):
+    import viewer
+    monkeypatch.setattr(viewer, "CACHE_MB", 0)  # borne minimale : le cache garde 1 image, les réponses restent justes
+    state = State()
+    state.set(*demo())
+    srv = _server(state)
+    try:
+        jpg = _get(srv, "/img?view=axial&i=30&vmax=10&mode=fusion&fmt=jpg")[1]
+        png = _get(srv, "/img?view=axial&i=30&vmax=10&mode=fusion")[1]
+        assert jpg.startswith(b"\xff\xd8") and png.startswith(PNG)
+        assert _get(srv, "/img?view=axial&i=30&vmax=10&mode=fusion&fmt=jpg")[1] == jpg  # relue après éviction
+    finally:
+        srv.shutdown()
+
+
 def test_routes_before_and_after_loading_and_host_check():
     state = State()
     srv = _server(state)
@@ -112,11 +127,27 @@ def test_render_with_organs_overlay_and_routes():
         assert json.loads(_get(srv, "/organs")[1])["status"] == "computing"
         state.organs = (lab, {3: {"nom": "Cœur (approx.)", "couleur": "#ff4a4a", "volume_ml": 1.0, "suv_max": 1.0, "suv_mean": 1.0, "hu_mean": 1.0}})
         assert json.loads(_get(srv, "/organs")[1])["organes"][0]["nom"] == "Cœur (approx.)"
+        assert json.loads(_get(srv, "/organs")[1])["nodes"] == "computing"  # ganglions pas encore calculés : toast de la page
+        state.nodes_of(state.vol, lab)
+        assert json.loads(_get(srv, "/organs")[1])["nodes"] == "ready"
         assert json.loads(_get(srv, "/organ_at?view=axial&i=30&fx=0.4&fy=0.4")[1]) == {"nom": "Cœur (approx.)"}
         assert json.loads(_get(srv, "/organ_at?view=axial&i=30&fx=0.02&fy=0.02")[1]) == {}
         assert _get(srv, "/img?view=axial&i=30&vmax=10&organs=1")[0] == 200
     finally:
         srv.shutdown()
+
+
+def test_mip_projection_matches_volume_rotation():
+    import numpy as np
+    from scipy import ndimage
+    from viewer import mip_frames
+    suv, *_ = demo()
+    sub = suv[:, ::2, ::2]
+    for a, img in mip_frames(sub, [40, 90, 200]):
+        ref = ndimage.rotate(sub, a, axes=(1, 2), reshape=False, order=1).max(axis=1)[::-1]
+        assert img.shape == ref.shape
+        assert np.corrcoef(img.ravel(), ref.ravel())[0, 1] > 0.97  # plus proche voisin contre interpolation linéaire
+        assert abs(float(img.max()) - float(ref.max())) <= 0.35 * float(ref.max())  # même pic à ±1 pixel près
 
 
 def test_rotating_mip_frames_routes_and_measure():

@@ -63,6 +63,18 @@ def test_nodes_detected_rejected_axes_chain_and_uptake(found):
     assert by["iliaque"][0]["confiance"] > by["axillaire"][0]["confiance"]  # fixant
 
 
+def test_crop_to_body_box_gives_identical_nodes():
+    """Corps plus petit que le volume (air autour) : le recadrage rend exactement les mêmes ganglions, aux mêmes positions."""
+    ct, suv, lab, _ = _phantom()
+    pad = [(0, 0), (25, 15), (20, 30)]
+    ct, suv, lab = (np.pad(a, pad, constant_values=v) for a, v in ((ct, -1000), (suv, 1.0), (lab, 0)))
+    full = detect_nodes(ct, suv, SP, lab, liver=2.0, crop=False)
+    assert len(full) >= 4
+    assert detect_nodes(ct, suv, SP, lab, liver=2.0) == full
+    from organs import _body
+    assert detect_nodes(ct, suv, SP, lab, liver=2.0, body=_body(ct[::2, ::2, ::2])) == full  # corps déjà calculé
+
+
 def test_node_at():
     nodes = [{"centre": [10, 10, 10]}, {"centre": [10, 10, 20]}]
     assert node_at(nodes, (10, 10, 19), SP) is nodes[1]

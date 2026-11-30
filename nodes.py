@@ -26,18 +26,27 @@ CHAINES = ("médiastinale", "hilaire", "axillaire", "para-aortique / rétropéri
            "mésentérique / péritonéale", "autre")
 
 
-def detect_nodes(ct, suv, spacing, organs_labels, liver=None, stats=None):
+def detect_nodes(ct, suv, spacing, organs_labels, liver=None, stats=None, body=None, crop=True):
     """ct, suv : volumes (z,y,x) de même grille ; spacing (z,y,x) mm ; organs_labels : `organs.segment_organs` ; liver :
     SUV moyen de la référence foie (None : critère « fixant » sur le fond seul). stats (dict facultatif) : rempli des
     comptes de rejets par motif. Retourne les candidats triés par confiance décroissante : {centre (voxels), centre_mm,
     petit_axe_mm, grand_axe_mm (plan axial, `petscan._describe` comme RECIST), axes (extrémités, coupe), coupe, volume_ml,
-    hu_median, suv_max, fond, fixant, chaine, confiance (0-1, heuristique)}."""
+    hu_median, suv_max, fond, fixant, chaine, confiance (0-1, heuristique)}.
+    body : masque du corps au pas 2 (`organs._body(ct[::2, ::2, ::2])`) s'il est déjà calculé. crop : tout est calculé dans la boîte
+    du corps (environ la moitié du volume : ouverture et étiquetage 2 fois plus rapides, résultat identique) ; les positions
+    rendues restent celles du volume entier."""
     sp = np.asarray(spacing, float)
     vox_ml = float(sp.prod()) / 1000
     lab = organs_labels
     stats = {} if stats is None else stats
     rej = lambda k: stats.__setitem__(k, stats.get(k, 0) + 1)
-    body = _upsample(_body(ct[::2, ::2, ::2]), ct.shape, 2)  # corps au pas 2 (comme les organes) : rapide, assez précis ici
+    body = _upsample(_body(ct[::2, ::2, ::2]) if body is None else body, ct.shape, 2)  # corps au pas 2 (comme les organes) : rapide, assez précis ici
+    o0 = (0, 0, 0)  # origine de la boîte dans le volume entier
+    if crop and body.any():
+        ext = [np.flatnonzero(body.any(axis=a)) for a in ((1, 2), (0, 2), (0, 1))]
+        box = tuple(slice(max(0, e[0] - 2), e[-1] + 3) for e in ext)  # marge de 2 voxels : rien de ce qui compte ne touche le bord de la boîte
+        o0 = tuple(s.start for s in box)
+        ct, suv, lab, body = ct[box], suv[box], lab[box], body[box]
     soft = body & (ct >= HU_TISSU[0]) & (ct <= HU_TISSU[1]) & (lab == 0)
     # fond : SUV médian des tissus mous hors organes (muscles surtout) ; pas la couronne, où la graisse fixe très peu
     bg = float(np.median(suv[soft])) if soft.any() else 0.0
@@ -110,13 +119,14 @@ def detect_nodes(ct, suv, spacing, organs_labels, liver=None, stats=None):
         smax = float(s[ndimage.binary_dilation(m)].max())  # +1 voxel : résolution du TEP
         # foie d'abord : sur les données réelles, 1,5 × le fond musculaire (~1 SUV) rendait « fixant » presque tout ganglion
         fix = bool(smax >= liver if liver is not None else smax >= 1.5 * bg)
-        cz, cy, cx = (float(a) + o.start for a, o in zip(ndimage.center_of_mass(m), w))
-        chain = _chain(int(round(cz)), int(round(cy)), int(round(cx)), lab, body, sp, lm)
+        rz, ry, rx = (float(a) + o.start for a, o in zip(ndimage.center_of_mass(m), w))  # dans la boîte
+        chain = _chain(int(round(rz)), int(round(ry)), int(round(rx)), lab, body, sp, lm)
+        cz, cy, cx = rz + o0[0], ry + o0[1], rx + o0[2]  # dans le volume entier
         conf = 0.3 + 0.35 * min(fat / 0.8, 1) + 0.15 * (1 - (long3 / short3 - 1) / (RAPPORT_MAX - 1)) + 0.1 * min(solid, 1) \
             + 0.1 * fix - 0.15 * (chain == CHAINES[6])  # mésentère : une anse collabée y ressemble à un ganglion
-        off = np.array([w[1].start, w[2].start])
+        off = np.array([w[1].start + o0[1], w[2].start + o0[2]])
         out.append({"centre": [round(cz, 1), round(cy, 1), round(cx, 1)], "centre_mm": [round(float(a * b), 1) for a, b in zip((cz, cy, cx), sp)],
-                    "petit_axe_mm": round(short, 1), "grand_axe_mm": round(long_, 1), "coupe": k + w[0].start,
+                    "petit_axe_mm": round(short, 1), "grand_axe_mm": round(long_, 1), "coupe": k + w[0].start + o0[0],
                     "axes": [[(np.array(p) + off).tolist() for p in d["axes"]], [(np.array(p) + off).tolist() for p in d["perp"]]],
                     "volume_ml": round(float(m.sum() * vox_ml), 2), "hu_median": round(float(np.median(c[m])), 0),
                     "suv_max": round(smax, 2), "fond": round(bg, 2), "fixant": fix, "chaine": chain,
