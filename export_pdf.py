@@ -259,35 +259,37 @@ _f2 = lambda v: "—" if v is None else f"{v:.2f}".replace(".", ",")
 
 
 class _Pages:
-    """Pages A4 remplies de haut en bas (y en pouces depuis le haut) ; nouvelle page quand la place manque."""
+    """Pages A4 remplies de haut en bas (y en pouces depuis le haut) ; nouvelle page quand la place manque.
+    `land` : les pages suivantes sont en paysage (planche de vignettes à beaucoup de dates) ; w, h : taille de la page courante."""
 
     def __init__(self, n=0):
-        self.fig, self.n, self.figs = None, n, []  # n : pages déjà produites avant (numérotation)
+        self.fig, self.n, self.figs, self.land = None, n, [], False  # n : pages déjà produites avant (numérotation)
         self.new()
 
     def new(self):
         self.n += 1
-        self.fig = f = Figure(figsize=(W, H))
+        self.w, self.h = (H, W) if self.land else (W, H)
+        self.fig = f = Figure(figsize=(self.w, self.h))
         self.figs.append(f)
         _watermark(f)
-        f.text(0.5, 0.5 * M / H, f"Recherche uniquement — aide à la lecture, pas un avis médical ni un dispositif médical · page {self.n}",
+        f.text(0.5, 0.5 * M / self.h, f"Recherche uniquement — aide à la lecture, pas un avis médical ni un dispositif médical · page {self.n}",
                fontsize=7, ha="center", color="#777")
         self.y = M
 
     def need(self, h):
-        if self.y + h > H - M:
+        if self.y + h > self.h - M:
             self.new()
 
     def text(self, s, size=7.5, width=118, gap=0.0, **kw):
         for ln in textwrap.wrap(str(s), int(width * 7.5 / size), subsequent_indent="   ") or [""]:
             self.need(size / 72 * 1.45)
-            self.fig.text(M / W, 1 - self.y / H, ln, fontsize=size, va="top", **kw)
+            self.fig.text(M / self.w, 1 - self.y / self.h, ln, fontsize=size, va="top", **kw)
             self.y += size / 72 * 1.45
         self.y += gap
 
     def axes(self, h, w=None, x=M):
         self.need(h)
-        ax = self.fig.add_axes([x / W, 1 - (self.y + h) / H, (w or W - 2 * M) / W, h / H])
+        ax = self.fig.add_axes([x / self.w, 1 - (self.y + h) / self.h, (w or self.w - 2 * M) / self.w, h / self.h])
         self.y += h
         return ax
 
@@ -428,6 +430,9 @@ def _trend(v, b):
 def _thumbs(pg, th, title="Vignettes TEP/CT par lésion", legend=None):
     """Planche de vignettes, une lésion par ligne et ses dates côte à côte : colonnes par blocs de THUMB_MAX dates, en-tête
     des dates répété à chaque bloc et à chaque page ; th = {dates, rows: [(nom, [PNG ou None])], vmax, total?} ou {note}."""
+    if th and not th.get("note") and th.get("rows") and len(th["dates"]) > THUMB_MAX:  # trop de séances pour la largeur du portrait
+        pg.land = True
+        pg.new()
     pg.need(1.6)  # titre et première ligne sur la même page
     pg.text(title, size=10, fontweight="bold", gap=0.05)
     if not th or th.get("note") or not th.get("rows"):
@@ -438,23 +443,24 @@ def _thumbs(pg, th, title="Vignettes TEP/CT par lésion", legend=None):
     if th.get("total", 0) > len(th["rows"]):
         pg.text(f"{len(th['rows'])} premières lésions sur {th['total']} : les suivantes sont à consulter à l'écran.", color="#b00", gap=0.05)
     c, lab, gap = 0.95, 1.1, 0.08
-    for k in range(0, len(th["dates"]), THUMB_MAX):
-        cols = th["dates"][k:k + THUMB_MAX]
+    per = int((pg.w - 2 * M - lab + gap) / (c + gap)) if pg.land else THUMB_MAX  # colonnes par bloc (9 en paysage)
+    for k in range(0, len(th["dates"]), per):
+        cols = th["dates"][k:k + per]
 
         def head():
             for j, d in enumerate(cols):
-                pg.fig.text((M + lab + j * (c + gap) + c / 2) / W, 1 - pg.y / H, d, fontsize=6.5, ha="center", va="top")
+                pg.fig.text((M + lab + j * (c + gap) + c / 2) / pg.w, 1 - pg.y / pg.h, d, fontsize=6.5, ha="center", va="top")
             pg.y += 0.17
 
         pg.need(0.17 + c + gap)
         head()
         for name, pngs in th["rows"]:
-            if pg.y + c + gap > H - M:
+            if pg.y + c + gap > pg.h - M:
                 pg.new()
                 head()
-            pg.fig.text(M / W, 1 - (pg.y + c / 2) / H, str(name)[:18], fontsize=6.5, va="center")
+            pg.fig.text(M / pg.w, 1 - (pg.y + c / 2) / pg.h, str(name)[:18], fontsize=6.5, va="center")
             for j, png in enumerate(pngs[k:k + len(cols)]):
-                ax = pg.fig.add_axes([(M + lab + j * (c + gap)) / W, 1 - (pg.y + c) / H, c / W, c / H])
+                ax = pg.fig.add_axes([(M + lab + j * (c + gap)) / pg.w, 1 - (pg.y + c) / pg.h, c / pg.w, c / pg.h])
                 ax.set_xticks([]); ax.set_yticks([])
                 if png:
                     ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
@@ -502,6 +508,9 @@ def followup_figures(m, avis, dates=None, thumbs=None):
     _curves(pg, m, rec, det)
     _table(pg, m, dates)
     _thumbs(pg, thumbs)
+    if pg.land:  # la suite (avertissements) repart en portrait
+        pg.land = False
+        pg.new()
     pg.text("Avertissements de comparabilité", size=10, fontweight="bold", gap=0.03)
     for w in avis.get("avertissements", []) or ["Aucun."]:
         pg.text(f"• {w}")

@@ -118,11 +118,11 @@ def test_followup_thumbs_side_by_side_in_blocks_and_trend_icons():
     m = _map(4)
     m["dates"]["01/04/2026"]["values"]["L2"] = {**m["dates"]["01/04/2026"]["values"]["L2"], "suv_max": 8.0, "sul_max": 6.4, "sul_peak": 5.6}
     png = render(suv, "axial", 30, 10)
-    dates = [f"J{d}" for d in range(1, 9)]                                      # 8 dates : deux blocs de colonnes
-    th = {"dates": dates, "vmax": 8.0, "rows": [("rate", [png] * 8), ("L2", [None] * 7 + [png])]}
+    dates = [f"J{d}" for d in range(1, 12)]                                     # 11 dates : paysage, deux blocs de colonnes
+    th = {"dates": dates, "vmax": 8.0, "rows": [("rate", [png] * 11), ("L2", [None] * 10 + [png])]}
     figs = export_pdf.followup_figures(m, methods.avis(m, m["dates"]), None, th)
     imgs = [ax for f in figs for ax in f.axes if ax.images]
-    assert len(imgs) == 9 and all(ax.get_position().x1 <= 1 for f in figs for ax in f.axes)   # rien hors de la page
+    assert len(imgs) == 12 and any(f.get_size_inches()[0] > f.get_size_inches()[1] for f in figs) and all(ax.get_position().x1 <= 1 for f in figs for ax in f.axes)   # rien hors de la page
     texts = [t.get_text() for f in figs for t in f.findobj(Text)]
     assert all(texts.count(d) == 1 for d in dates) and texts.count("rate") >= 2              # une ligne par lésion et par bloc
     cells = {c.get_text().get_text().split(" ")[0]: to_hex(c.get_text().get_color())
