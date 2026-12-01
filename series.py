@@ -131,10 +131,11 @@ def align_pair(r, s, check=lambda: None):
     warn = []
     er, es = sp_r * r["k"], sp_s * s["k"]  # espacements des CT réduits
     a, b = _hu(r["ct"]), _hu(s["ct"])
-    if not same_grid(er, es):
-        mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
-        warn.append(f"Grille différente de la référence ({mm(sp_s)} mm contre {mm(sp_r)}) : CT rééchantillonné (linéaire) pour "
-                    "le recalage ; TEP jamais interpolé hors de l'image affichée")
+    if not same_grid(er, es):  # grilles réduites différentes (le facteur de réduction `k` est propre à chaque séance) : rééchantillonnage
+        if not same_grid(sp_r, sp_s):  # avertissement seulement si les espacements d'origine, ceux qu'on affiche, diffèrent
+            mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
+            warn.append(f"Grille différente de la référence ({mm(sp_s)} mm contre {mm(sp_r)}) : CT rééchantillonné (linéaire) pour "
+                        "le recalage ; TEP jamais interpolé hors de l'image affichée")
         b = resample(b, es, er, order=1, fill=-1000)
     check()
     d, score = estimate_shift(a, b, step=2 if r["k"] == 1 else 1)  # précision ≈ 2 voxels pleine résolution
