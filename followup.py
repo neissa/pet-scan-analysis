@@ -14,7 +14,7 @@ from nodes import node_at
 from petscan import _seg_dist, analyze, excluder, measure_at, ureter_paths
 from render import CMAPS, _add_b, _organ_at_peak, thumb_png
 from thumbs import _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, series_thumb, thumb_crop
-from tracking import NEW_MAX, _hu_at, _vals, _with_ct, origin_of, rigid_shift, track
+from tracking import NEW_MAX, _hu_at, _vals, _with_ct, origin_info, origin_of, rigid_shift, track
 
 
 def to_mm(vox, origin, spacing):
@@ -329,9 +329,13 @@ def _thumb_grid(state, vol, key):
     # une SEULE fenêtre SUV pour toutes les vignettes (lésions et dates comparables d'un coup d'œil) : le plus grand SUVmax des recadrages
     gmax = max([c["suv_max"] for c in crops.values()] + [1.0])
     vm = {l["id"]: gmax for l in les}  # "vmaxes" gardé par lésion pour les appelants, identique pour toutes
-    return {"dates": sorted(set(m["dates"]) | set(got), key=store.date_key), "lesions": [{"id": l["id"], "name": l["name"]} for l in les],
+    return {"dates": sorted(set(m["dates"]) | set(got), key=store.date_key), "lesions": [{"id": l["id"], "name": l["name"], "origine": origin_info(l, m.get("ref_date"))} for l in les],
             "have": {d: [l["id"] for l in les if l["id"] in c] for d, c in got.items()}, "crops": crops, "vmaxes": vm,
             "vmax": max([c["suv_max"] for c in crops.values()] + [1.0])}
+
+def _origin_txt(o):
+    """« tr. 123 · 01/01/2026 » : tranche TEP et date de la séance d'origine d'une lésion ; "" si inconnue."""
+    return f"tr. {o[1]} · {o[0]}" if o else ""
 
 def _thumb_sheet(state, vol, key, cmap="hot", vmax=None, view="axial"):
     """Planche du PDF (`export_pdf._thumbs`) : une ligne par lésion, une colonne par date (par blocs de THUMB_MAX dates),
@@ -343,7 +347,7 @@ def _thumb_sheet(state, vol, key, cmap="hot", vmax=None, view="axial"):
     vm = vmax or g["vmax"]  # mêmes vignettes qu'à l'écran : fenêtre SUV du curseur, palette et coupe choisies dans la page
     png = lambda d, l: (d, l["id"]) in g["crops"] and thumb_png(g["crops"][(d, l["id"])], view, vm, cmap)
     les = g["lesions"][:PDF_LESIONS_MAX]
-    return {"dates": g["dates"], "vmax": vm, "view": view, "rows": [(l["name"], [png(d, l) or None for d in g["dates"]]) for l in les],
+    return {"dates": g["dates"], "vmax": vm, "view": view, "rows": [(l["name"], [png(d, l) or None for d in g["dates"]], _origin_txt(l.get("origine"))) for l in les],
             "total": len(g["lesions"])}
 
 # --- sections par séance de l'export PDF (POST /export.pdf, corps `seances` et `lesions`). Sans identité quoi qu'il

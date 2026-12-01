@@ -2895,7 +2895,9 @@ async function renderThumbs() {
   box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV de l'image (0 → ${$("vmax").value}, curseur « Fenêtre SUV max »), ` +
     `croix au centre ; un clic sur une vignette y amène les trois coupes (la séance de cette date est affichée si elle est dans la liste). « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
-    t.lesions.map(l => `<tr><th>${esc(l.name)}</th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
+    t.lesions.map(l => `<tr><th>${esc(l.name)}` +
+      (l.origine ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">tr. ${l.origine[1]} · ${esc(l.origine[0])}</small>` : "") +
+      `<br><button type="button" class="evob" data-l="${esc(l.id)}" title="Évolution de ${esc(l.name)} à chaque date">Évolution</button></th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
       : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
 }
 let thumbsT = null;  // dernière grille /thumbs (positions par date, séances de la liste) : clic sur une vignette, évolution d'une lésion
@@ -2903,6 +2905,8 @@ const thumbsGet = () => fetch("/thumbs?key=" + fkey).then(x => x.json()).then(t 
 const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`;
 $("vmax").addEventListener("change", () => { if (fmap && $("fthumbs").open) renderThumbs(); });
 $("fthumbgrid").onclick = e => {
+  const ev = e.target.closest("button.evob");
+  if (ev) return evoLesion(fmap.lesions.find(l => l.id === ev.dataset.l) || { id: ev.dataset.l, name: ev.dataset.l });
   const b = e.target.closest("button.thb");
   if (b && thumbsT) goDate(b.dataset.d, thumbsT.pos?.[b.dataset.d]?.[b.dataset.l], thumbsT.srs?.[b.dataset.d]);
 };

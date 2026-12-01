@@ -454,11 +454,13 @@ def _thumbs(pg, th, title="Vignettes TEP/CT par lésion", legend=None):
 
         pg.need(0.17 + c + gap)
         head()
-        for name, pngs in th["rows"]:
+        for name, pngs, *sub in th["rows"]:
             if pg.y + c + gap > pg.h - M:
                 pg.new()
                 head()
-            pg.fig.text(M / pg.w, 1 - (pg.y + c / 2) / pg.h, str(name)[:18], fontsize=6.5, va="center")
+            pg.fig.text(M / pg.w, 1 - (pg.y + c / 2) / pg.h, str(name)[:18], fontsize=6.5, va="center" if not sub or not sub[0] else "bottom")
+            if sub and sub[0]:  # tranche et date d'origine sous le nom
+                pg.fig.text(M / pg.w, 1 - (pg.y + c / 2) / pg.h, str(sub[0]), fontsize=5, va="top", color="#555555")
             for j, png in enumerate(pngs[k:k + len(cols)]):
                 ax = pg.fig.add_axes([(M + lab + j * (c + gap)) / pg.w, 1 - (pg.y + c) / pg.h, c / pg.w, c / pg.h])
                 ax.set_xticks([]); ax.set_yticks([])

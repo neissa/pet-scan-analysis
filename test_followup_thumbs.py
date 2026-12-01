@@ -66,7 +66,8 @@ def test_series_thumbs_and_new_lesion_read_back_on_older_dates(monkeypatch):
         v = followup._retro(state, m, key, *followup._avis_dates(state, state.vol, key)[1:], state.vol)["01/07/2026"]["values"]["L2"]
         assert v["retro"] == "relue (séance affichée)" and v["suv_max"] == 6.0 and v["sul_peak"] is not None
         sheet = followup._thumb_sheet(state, state.vol, key)
-        assert [n for n, _ in sheet["rows"]] == ["L1", "L2"] and all(p and p.startswith(PNG) for _, ps in sheet["rows"] for p in ps)
+        assert [r[0] for r in sheet["rows"]] == ["L1", "L2"] and all(p and p.startswith(PNG) for r in sheet["rows"] for p in r[1])
+        assert all(r[2].startswith("tr. ") and "/" in r[2] for r in sheet["rows"]), sheet["rows"]  # tranche et date d'origine
     finally:
         srv.shutdown()
         state.series.reset()

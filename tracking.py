@@ -15,6 +15,15 @@ def origin_of(les, date, is_ref=False):
     return (les.get("seen") or {}).get(date) or (les["vox"] if date and is_ref else None)
 
 
+def origin_info(les, ref_date=None):
+    """(date, tranche) de la séance d'origine d'une lésion : tranche = n° de coupe axiale (à partir de 1) du voxel exact ;
+    None si inconnue. La date est celle de la découverte (`seen`), à défaut la séance de référence de la carte."""
+    seen = les.get("seen") or {}
+    d = next(iter(seen), None) or ref_date
+    p = origin_of(les, d, d == ref_date) if d else None
+    return (d, int(p[0]) + 1) if p is not None else None
+
+
 def _vals(r):
     """Ce qui est enregistré d'une mesure : des nombres et des drapeaux, jamais d'image. "ct" : diamètres au CT (RECIST),
     None sans CT ; absent des dates enregistrées avant leur mesure (« diamètre non enregistré »)."""
