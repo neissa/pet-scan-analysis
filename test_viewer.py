@@ -888,6 +888,7 @@ def test_session_root_is_parent_holding_pet_and_ct(tmp_path):
         d.save_as(str(path))
 
     dcm(tmp_path / "ex" / "tep" / "1", "1.1"); dcm(tmp_path / "ex" / "ct" / "1", "1.1")
+    dcm(tmp_path / "ex" / ".netscan_cache" / "1", "9.9")  # le cache disque n'est pas une séance et ne casse pas le regroupement
     assert viewer.session_root(str(tmp_path / "ex" / "tep")) == str(tmp_path / "ex")  # cache au niveau qui contient tep et ct
     dcm(tmp_path / "lot" / "a" / "1", "1.1"); dcm(tmp_path / "lot" / "b" / "1", "1.2")
     assert viewer.session_root(str(tmp_path / "lot" / "a")) == str(tmp_path / "lot" / "a")  # examens différents : inchangé

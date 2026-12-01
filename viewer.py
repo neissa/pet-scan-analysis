@@ -204,14 +204,15 @@ def subdirs(folder, cap=5000):
         for e in sorted(p.iterdir(), key=lambda e: e.name.lower()):
             if e.is_file():
                 own = True
-            elif e.is_dir():
+            elif e.is_dir() and not e.name.startswith("."):  # « .netscan_cache » n'est pas une séance
                 n = sum(1 for _ in itertools.islice((f for f in e.rglob("*") if f.is_file()), cap))
                 if n:
                     dirs.append({"name": e.name, "path": str(e), "n": n})
                     studies.append(_study(e))
     except OSError:
         return {"error": "Dossier illisible : vérifiez les droits d'accès."}
-    single = bool(dirs) and None not in studies and len({s[:2] for s in studies}) == 1
+    # même examen = même patient et même date (le TEP et le CT d'une séance n'ont pas toujours le même UID d'étude)
+    single = bool(dirs) and None not in studies and len({(s[2], s[1]) if s[2] and s[1] else s[:2] for s in studies}) == 1
     return {"folder": str(p), "own": own, "single": single, "dirs": dirs, "groupes": _groups(dirs, studies)}
 
 
@@ -500,6 +501,7 @@ class State:
     def open(self, folder, pre=None):
         """Lance le chargement ; False si un chargement est déjà en cours. pre : volume complet gardé par le pool
         (`series`, mêmes données que la lecture du dossier) : affiché sans relecture."""
+        folder = session_root(folder)  # le sous-dossier du TEP seul : on prend le parent qui contient aussi le CT (sinon pas de foie PERCIST)
         with self._lock:
             if self.status == "loading":
                 return False
