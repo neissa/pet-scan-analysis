@@ -2938,12 +2938,12 @@ $("evogrid").onclick = e => {
 // point de la séance affichée (voxel de A) : relu dans chaque séance prête de la liste (/srs/evo, versions réduites)
 async function evoPoint(peak, name) {
   toast("Évolution : préparation des images…", true);
-  const r = await fetch(`/srs/evo?c=${peak.join(",")}&cmap=${$("cmap").value}`).then(x => x.json()).catch(() => ({ error: OFFLINE }));
+  const r = await fetch(`/srs/evo?c=${peak.join(",")}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`).then(x => x.json()).catch(() => ({ error: OFFLINE }));
   toast(r.error || "");
   if (r.error) return;
   const exam = (window.patientInfo || {})["Date de l'examen"];
   evoShow(`Évolution · ${name}`, `Coupe axiale au même point anatomique dans chaque séance de la liste (alignée sur la référence), fusion TEP sur CT, ` +
-    `fenêtre SUV commune 0 → ${fnum(r.vmax)}, croix au centre ; versions réduites (affichage seulement, pas de mesure). Un clic sur une image y amène les trois coupes.` +
+    `fenêtre SUV de l'image (0 → ${fnum(r.vmax)}, curseur « Fenêtre SUV max »), croix au centre ; versions réduites (affichage seulement, pas de mesure). Un clic sur une image y amène les trois coupes.` +
     (r.exact ? "" : " ⚠ Séance affichée absente de la liste : point pris tel quel sur la grille de la référence, alignement non garanti."),
     r.items.map(it => ({ date: it.date || "date inconnue", src: it.png && "data:image/png;base64," + it.png,
       sub: [it.displayed && "affichée", it.suv_max != null ? `SUVmax ≈ ${n2(it.suv_max)}` : null].filter(Boolean).join(" · "),

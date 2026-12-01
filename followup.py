@@ -272,7 +272,7 @@ def _retro(state, m, key, dates, vol):
         out[d] = {**e, "values": vals}
     return out
 
-def _evo(state, vol, p, cmap="hot"):
+def _evo(state, vol, p, cmap="hot", vmax=None):
     """Vignette axiale du point p (voxel de la séance affichée) dans chaque séance prête de la liste, au même point
     anatomique (séance affichée -> référence -> séance, `Series.transform`), fenêtre SUV commune : {items [{id, date,
     ref, displayed, can_show, pos (voxel de la séance), suv_max, png (base64) ou None hors champ}], vmax, exact}."""
@@ -288,7 +288,7 @@ def _evo(state, vol, p, cmap="hot"):
         inside = all(-0.5 <= v <= n - 0.5 for v, n in zip(q, s["shape"]))
         v, c = se.max_at(s, q) if inside else (None, None)
         got.append((s, v, c and series_crop(s, c, v)))
-    vmax = max([v for _, v, _ in got if v is not None] + [1.0])
+    vmax = vmax or max([v for _, v, _ in got if v is not None] + [1.0])  # vmax : fenêtre SUV de la page
     return {"exact": exact, "vmax": vmax, "items": [
         {"id": s["id"], "date": s["date"], "ref": s is r, "displayed": s is disp, "can_show": bool(s["folder"]),
          "pos": crop and crop["pos"], "suv_max": v,

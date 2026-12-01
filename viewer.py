@@ -864,7 +864,7 @@ def make_handler(state):
         def _get_srs_evo(self, q, vol):
             if q.get("cmap", "hot") not in CMAPS:
                 return self.send_error(400)
-            return self._json(followup._evo(state, vol, self._off(q, "c", 100_000), q.get("cmap", "hot")))
+            return self._json(followup._evo(state, vol, self._off(q, "c", 100_000), q.get("cmap", "hot"), float(q.get("vmax") or 0)))
 
         @route("/follow", vol=True)
         def _get_follow(self, q, vol):
