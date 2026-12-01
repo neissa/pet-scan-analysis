@@ -1,5 +1,5 @@
 """Cache disque facultatif (activé par défaut, décochable avant d'ouvrir un dossier) des calculs d'une séance : organes, ganglions candidats, MIP rotatif.
-Emplacement : `.netscan_cache/` à côté du TEP (le dossier ouvert) s'il est modifiable, sinon `<dossier de données>/cache/<empreinte
+Emplacement : `.netscan_cache/` dans le dossier de la séance (le niveau qui contient le TEP et le CT quand ils sont côte à côte ; `viewer.session_root`) s'il est modifiable, sinon `<dossier de données>/cache/<empreinte
 du chemin>/` (store.DIR). Ce sont des données dérivées du patient : rien n'est écrit si l'option est décochée ou forcée (`--no-calc-cache`), et jamais
 quand une protection (verrou ou chiffrement) du dossier de données est active. Un résultat n'est relu que si l'empreinte du
 dossier (nombre, taille et date des fichiers), de la série CT et de ALGO_VERSION n'a pas changé. Se vide depuis « Données »."""

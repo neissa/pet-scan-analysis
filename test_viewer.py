@@ -873,6 +873,26 @@ def test_subdirs_single_session_vs_batch(tmp_path):
     assert viewer.subdirs(str(lot))["single"] is False
 
 
+def test_session_root_is_parent_holding_pet_and_ct(tmp_path):
+    import viewer
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+
+    def dcm(path, study):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
+        m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"; m.MediaStorageSOPInstanceUID = generate_uid()
+        d = FileDataset(str(path), {}, file_meta=m, preamble=b"\0" * 128)
+        d.StudyInstanceUID, d.StudyDate = study, "20260101"
+        d.is_little_endian, d.is_implicit_VR = True, False
+        d.save_as(str(path))
+
+    dcm(tmp_path / "ex" / "tep" / "1", "1.1"); dcm(tmp_path / "ex" / "ct" / "1", "1.1")
+    assert viewer.session_root(str(tmp_path / "ex" / "tep")) == str(tmp_path / "ex")  # cache au niveau qui contient tep et ct
+    dcm(tmp_path / "lot" / "a" / "1", "1.1"); dcm(tmp_path / "lot" / "b" / "1", "1.2")
+    assert viewer.session_root(str(tmp_path / "lot" / "a")) == str(tmp_path / "lot" / "a")  # examens différents : inchangé
+
+
 def test_subdirs_groups_pet_and_ct_by_patient_and_date():
     import viewer
     studies = [("1.1", "20260101", "aaa", "CT"), ("1.2", "20260101", "aaa", "PT"),

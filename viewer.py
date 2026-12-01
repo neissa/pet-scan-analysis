@@ -215,6 +215,18 @@ def subdirs(folder, cap=5000):
     return {"folder": str(p), "own": own, "single": single, "dirs": dirs, "groupes": _groups(dirs, studies)}
 
 
+def session_root(folder):
+    """Dossier d'une séance : si `folder` (par ex. « tep ») a des voisins du même examen (« ct »), c'est leur dossier parent, qui porte
+    aussi le cache disque ; sinon `folder` lui-même."""
+    p = Path(folder).resolve()
+    if p.parent == p:
+        return str(folder)
+    r = subdirs(str(p.parent), cap=50)
+    if r.get("single") and len(r["dirs"]) > 1 and any(Path(d["path"]).resolve() == p for d in r["dirs"]):
+        return r["folder"]
+    return str(folder)
+
+
 class State:
     """Volume courant, remplaçable à chaud : `vol` est un tuple (suv, spacing, ctv, patient, folder) échangé d'un bloc,
     donc lisible sans verrou. Le chargement d'un dossier se fait en arrière-plan ; en cas d'erreur l'ancien volume reste."""
@@ -997,7 +1009,7 @@ def make_handler(state):
                     if not folder or not Path(folder).is_dir():
                         return self._json({"error": NOT_FOLDER}, 400)
                     try:
-                        return self._json({"id": se.add(folder)})
+                        return self._json({"id": se.add(session_root(folder))})
                     except ValueError as e:  # liste pleine, dossier déjà présent : phrase pour la page
                         return self._json({"error": str(e)}, 409)
                 if path == "/srs/reset":
