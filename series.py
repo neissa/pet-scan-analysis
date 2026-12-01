@@ -182,10 +182,21 @@ class Series:
     def get(self, sid):
         return next((s for s in self.items if s["id"] == sid), None)
 
-    def ref(self):
-        """Référence effective : celle choisie si elle est encore valable, sinon la plus ancienne (dates connues d'abord)."""
+    def default_ref(self):
+        """Référence par défaut : la plus ancienne des séances prêtes dont la grille (espacement, ±0,5 %) est partagée par le plus
+        grand nombre de séances ; sans séance prête, la plus ancienne non en échec."""
         ok = [s for s in self.sorted() if s["status"] not in ("error", "cancelled")]
-        return next((s for s in ok if s["id"] == self.ref_id), ok[0] if ok else None)
+        rdy = [s for s in ok if s["status"] == "ready" and s.get("spacing") is not None]
+        if not rdy:
+            return ok[0] if ok else None
+        n = {s["id"]: sum(same_grid(s["spacing"], t["spacing"]) for t in rdy) for s in rdy}
+        best = max(n.values())  # rdy est trié par date : la 1re à égalité est la plus ancienne
+        return next(s for s in rdy if n[s["id"]] == best)
+
+    def ref(self):
+        """Référence effective : celle choisie si elle est encore valable, sinon `default_ref`."""
+        ok = [s for s in self.sorted() if s["status"] not in ("error", "cancelled")]
+        return next((s for s in ok if s["id"] == self.ref_id), self.default_ref())
 
     def ready(self):
         return [s for s in self.sorted() if s["status"] == "ready"]
@@ -543,7 +554,7 @@ class Series:
         """État lisible par la page : jamais d'identité ni de chemin (nom du dernier segment du dossier si names)."""
         with self._lock:
             r = self.sorted()
-            ref, oldest = self.ref(), next((s for s in r if s["status"] not in ("error", "cancelled")), None)
+            ref, oldest = self.ref(), self.default_ref()
             disp = self.displayed(folder)
             out = []
             for s in r:

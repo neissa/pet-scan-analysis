@@ -37,7 +37,7 @@ def test_modals_keep_ids_and_pdf_contract():
         assert f'["{k}", ' in PAGE, k
     assert "sans_identite: state.sans_identite, ...opts" in PAGE
     assert '$("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions")' in PAGE
-    assert "showModal()" in PAGE and 'if ($("ux2-sessions").open) $("ux2-sessions").close()' in PAGE
+    assert "showModal()" in PAGE and 'if ($("ux2-sessions").open) $("ux2-sessions").close()' not in PAGE  # reste ouverte pendant le chargement
 
 
 def test_favorites_removed():

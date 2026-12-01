@@ -139,6 +139,17 @@ def sequence(meth, ref, dates):
     return out
 
 
+def couverture(lesions, r):
+    """Pertinence de l'avis selon la méthode : lésions prises en compte / lésions suivies au total. RECIST ne compte que ses cibles
+    (`cibles` : noms) ; PERCIST, les lésions validées. {prises, total, pct, niveau} ; None sans lésion. Heuristique, pas une probabilité."""
+    total = len(lesions)
+    if not total:
+        return None
+    prises = len(r["cibles"]) if "cibles" in r else sum(l.get("status") == "valide" for l in lesions)
+    pct = round(100 * prises / total)
+    return {"prises": prises, "total": total, "pct": pct, "niveau": "haute" if pct >= 75 else "moyenne" if pct >= 40 else "faible"}
+
+
 def avis(m, dates, contexte=None):
     """Avis de statut de la carte `m` (store) ; dates : {date: mesures} dans l'ordre chronologique, référence comprise.
     Sans choix mémorisé : type « Autre / général » et sa méthode par défaut."""
@@ -158,4 +169,5 @@ def avis(m, dates, contexte=None):
             r["avertissements"] = [*r.get("avertissements", []), *_grille(sp0, e.get("spacing"), d)]
     last = {**(r.get("details") or [{}])[-1], "cibles": r.get("cibles", [])}
     seq = sequence(meth, ref, dates)
-    return {**r, "sequence": seq, "derniere": seq[-1] if seq else None, "choix": ch, "methode": meth.nom, "mention": MENTION, "reserve": RESERVE, "pertinence": pertinence(ref, dates, last)}
+    return {**r, "sequence": seq, "derniere": seq[-1] if seq else None, "choix": ch, "methode": meth.nom, "mention": MENTION, "reserve": RESERVE, "pertinence": pertinence(ref, dates, last),
+            "couverture": couverture(m["lesions"], r)}

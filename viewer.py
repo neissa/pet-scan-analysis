@@ -18,6 +18,7 @@ if __name__ == "__main__" and "--browse" in sys.argv:
 
 import argparse
 import base64
+import hashlib
 import multiprocessing
 import importlib.util
 import io
@@ -159,16 +160,36 @@ def browse():
 
 
 def _study(d):
-    """(StudyInstanceUID, StudyDate) du premier fichier DICOM lisible sous le dossier d, sinon None."""
+    """(StudyInstanceUID, StudyDate, empreinte du patient, Modality) du premier fichier DICOM lisible sous le dossier d, sinon None.
+    L'empreinte (SHA-256 de identifiant + naissance) ne sert qu'à regrouper : l'identité ne quitte pas cette fonction."""
     import pydicom
     for f in d.rglob("*"):
         if f.is_file():
             try:
-                h = pydicom.dcmread(f, stop_before_pixels=True, specific_tags=["StudyInstanceUID", "StudyDate"])
+                h = pydicom.dcmread(f, stop_before_pixels=True,
+                                    specific_tags=["StudyInstanceUID", "StudyDate", "PatientID", "PatientBirthDate", "Modality"])
             except Exception:
                 return None
-            return (str(h.get("StudyInstanceUID", "")), str(h.get("StudyDate", ""))) if "StudyDate" in h or "StudyInstanceUID" in h else None
+            if "StudyDate" not in h and "StudyInstanceUID" not in h:
+                return None
+            who = hashlib.sha256(f"{h.get('PatientID', '')}|{h.get('PatientBirthDate', '')}".encode()).hexdigest()[:12]
+            return (str(h.get("StudyInstanceUID", "")), str(h.get("StudyDate", "")), who, str(h.get("Modality", "")))
     return None
+
+
+def _groups(dirs, studies):
+    """Regroupe les sous-dossiers par examen (même patient, même date ; à défaut le dossier seul) : un TEP et son CT rangés côte à
+    côte forment un seul examen. [{date, modalites, path, n, separe}] ; `path` : le dossier du TEP (celui qui s'ajoute au pool),
+    `separe` : l'examen tient en plusieurs sous-dossiers, dont le CT n'est lu que s'il est sous celui du TEP."""
+    g = {}
+    for d, s in zip(dirs, studies):
+        g.setdefault((s[2], s[1]) if s and s[1] else ("", d["path"]), []).append((d, s))
+    out = []
+    for (_, date), items in g.items():
+        pt = next((d for d, s in items if s and s[3] == "PT"), items[0][0])
+        out.append({"date": date if len(date) == 8 else "", "modalites": sorted({s[3] for _, s in items if s and s[3]}),
+                    "path": pt["path"], "n": sum(d["n"] for d, _ in items), "separe": len(items) > 1})
+    return sorted(out, key=lambda x: x["date"])
 
 
 def subdirs(folder, cap=5000):
@@ -190,8 +211,8 @@ def subdirs(folder, cap=5000):
                     studies.append(_study(e))
     except OSError:
         return {"error": "Dossier illisible : vérifiez les droits d'accès."}
-    single = bool(dirs) and None not in studies and len(set(studies)) == 1
-    return {"folder": str(p), "own": own, "single": single, "dirs": dirs}
+    single = bool(dirs) and None not in studies and len({s[:2] for s in studies}) == 1
+    return {"folder": str(p), "own": own, "single": single, "dirs": dirs, "groupes": _groups(dirs, studies)}
 
 
 class State:
@@ -961,7 +982,7 @@ def make_handler(state):
 
         # --- pool de N séances (series.py) ---
         def _srs_post(self, path):
-            """POST /srs/add {folder}, /srs/remove {id}, /srs/reset, /srs/ref {id ou null : la plus ancienne}, /srs/retry {id},
+            """POST /srs/add {folder}, /srs/remove {id}, /srs/reset, /srs/ref {id ou null : automatique}, /srs/retry {id},
             /srs/show {id} (la séance devient A, la séance affichée), /srs/compare {id} (la séance devient B, recalée sur A).
             A et B viennent du volume complet gardé par le pool s'il l'est encore, sinon de leur dossier."""
             se, gone = state.series, "Séance introuvable dans la liste : rouvrez la liste des séances (icône dossier), puis réessayez."

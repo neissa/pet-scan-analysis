@@ -100,6 +100,19 @@ def test_sort_reference_alignment_incremental_and_no_ct(monkeypatch):
     assert not se.set_ref("999") and se.set_ref(None) and _idle(se)["ref"] == "2"
 
 
+def test_default_reference_is_oldest_of_the_largest_grid_group():
+    se = State().series
+    def it(i, date, sp, status="ready"):
+        return {"id": str(i), "order": i, "date": date, "status": status, "spacing": sp}
+    se.items = [it(1, "01/01/2026", (3.0, 3.0, 3.0)), it(2, "01/02/2026", (2.0, 2.0, 2.0)),
+                it(3, "01/03/2026", (2.0, 2.0, 2.01)), it(4, "01/04/2026", (4.0, 4.0, 4.0), "error")]
+    assert se.default_ref()["id"] == "2" and se.ref()["id"] == "2"   # 2 séances à 2 mm (±0,5 %) battent la plus ancienne, seule à 3 mm
+    se.items[0]["spacing"] = (2.0, 2.0, 2.0)
+    assert se.default_ref()["id"] == "1"                             # trois à égalité de grille : la plus ancienne
+    se.ref_id = "3"
+    assert se.ref()["id"] == "3" and se.default_ref()["id"] == "1"   # le choix de l'utilisateur prime
+
+
 def test_patient_warning_grid_difference_and_coverage():
     state = State()
     se = state.series

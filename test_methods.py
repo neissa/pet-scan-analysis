@@ -82,6 +82,13 @@ def test_avis_nuance_reserve_et_pertinence():
     assert methods.avis(m, {R: dates[R]})["pertinence"] is None  # pas de date de suivi : rien ne motive l'avis
 
 
+def test_couverture_lesions_prises_en_compte():
+    les3 = [les("L1"), les("L2"), les("L3", D, "exclu")]
+    assert methods.couverture(les3, {}) == {"prises": 2, "total": 3, "pct": 67, "niveau": "moyenne"}  # PERCIST : validées
+    assert methods.couverture(les3, {"cibles": ["L1"]})["niveau"] == "faible"  # RECIST : cibles seulement (1/3)
+    assert methods.couverture([], {}) is None
+
+
 def test_croissance_nette_et_fenetre():
     assert run([les("L1")], {"L1": v(10, vol=2)}, {"L1": v(10, vol=5)})["statut"] == "PMP"
     r = run([les("L1")], {"L1": v(10, vol=2)}, {"L1": v(10, vol=5, flags=["volume limité à la fenêtre"])})

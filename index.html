@@ -541,13 +541,15 @@
     <div class="btns"><button id="srs-multigo" type="button" class="primary">Ajouter la sélection</button>
       <button id="srs-multino" type="button">Annuler</button></div>
   </fieldset>
+  <progress id="srs-bar" max="1" hidden aria-label="Progression globale : lecture et alignement des séances"></progress>
   <p id="srs-msg" class="hint" role="status" aria-live="polite"></p>
+  <label class="row" id="srs-refrow" hidden><span>Référence de l'alignement</span><select id="srs-ref" aria-label="Séance de référence de l'alignement"></select></label>
   <ol id="srs-list" class="srs-list" aria-label="Séances, de la plus ancienne à la plus récente"></ol>
   <div class="btns">
     <button id="srs-cancel" type="button" hidden>Annuler le chargement</button>
     <button id="srs-reset" type="button">Tout retirer…</button>
   </div>
-  <details class="subsec" id="srs-ab" open>
+  <details class="subsec" id="srs-ab">
     <summary>Comparer deux séances (A/B)</summary>
   <!-- A et B : choisies parmi les séances prêtes du pool ; #folder (caché) garde le dossier de A, clé des choix ✓ du navigateur.
        Une seule ligne : A, B, Comparer (A est affichée d'abord si ce n'est pas déjà la séance affichée) ; « Afficher » reste pour le code, masqué -->
@@ -1658,12 +1660,11 @@ function ux2Open(id) {
   d.append($("toast"));
   d.showModal();
 }
-// Séances : bouton-icône du haut et « Ouvrir un dossier DICOM » de l'écran d'accueil ; refermée par build() après le chargement de A
+// Séances : bouton-icône du haut et « Ouvrir un dossier DICOM » de l'écran d'accueil ; reste ouverte pendant le chargement (barre globale)
 $("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions");
 
 async function build(info) {
   document.body.classList.remove("noimg"); $("empty").hidden = true;
-  if ($("ux2-sessions").open) $("ux2-sessions").close();  // ux2 : séance A chargée, la modale « Séances » se referme
   $("glob").textContent = "SUVmax global : " + info.suv_max.toFixed(2);
   shape = info.shape; spacing = info.spacing;
   rev++;  // autre séance : nouvelles URL d'images (même URL = le navigateur peut resservir l'image de la séance précédente, ex. MIP de face)
@@ -2741,6 +2742,9 @@ async function renderAnalyse() {
   $("favis").innerHTML = `<p class="hint"><b>Avis global</b> depuis la première séance (${esc(fmap.ref_date)})${lastD ? ` jusqu'au ${esc(lastD.date)}` : ""}</p><div class="verdict v-${tone}"><span class="vsym" aria-hidden="true">${sym}</span>` +
     `<span class="vcode">${esc(a.statut)}</span><span class="vword">${esc(a.libelle)}</span><span class="vmeth">${esc(a.methode)}</span></div>` +
     (a.reserve ? `<p class="vres">⚠ ${esc(a.reserve)}</p>` : "") +
+    // pertinence de l'avis : lésions prises en compte par la méthode (PERCIST : validées ; RECIST : cibles) sur le total suivi
+    (a.couverture ? `<p class="hint cov-${esc(a.couverture.niveau)}" title="Pertinence de l'avis (heuristique) : plus la part de lésions suivies prises en compte est faible, moins l'avis représente la maladie">` +
+      `Pertinence de l'avis : <b>${a.couverture.prises} / ${a.couverture.total}</b> lésions prises en compte (${a.couverture.pct} %, ${esc(a.couverture.niveau)})</p>` : "") +
     // indice de pertinence des lésions qui motivent l'avis (relevance.py, calculé par le serveur) : moyenne, max, puis chaque lésion
     (p ? `<p class="hint" title="${esc(p.libelle)}">Pertinence des lésions qui motivent l'avis (indice heuristique 0–100, pas une probabilité) : ` +
       `moyenne <b>${p.moyenne}</b>, max <b>${p.max}</b> · ${p.lesions.map(x => `${esc(x.nom)} ${x.score} (${esc(x.classe)})`).join(", ")}</p>` : "") +
@@ -3350,6 +3354,20 @@ function srsRender() {
   srsOpts($("srs-b"), R.filter(s => !s.displayed));
   $("open").disabled = !$("srs-a").value || $("srs-a").value === (A && A.id);
   $("cload").disabled = !$("srs-b").value || !shape;
+  // barre globale : par séance, lecture (0→1) puis alignement (0 ou 1) ; visible tant que le serveur travaille, la modale reste ouverte
+  const part = s => (["error", "cancelled"].includes(s.status) ? 2 : (s.status === "ready" ? 1 : s.status === "loading" ? s.progress || 0 : 0) + (s.status === "ready" && s.align && s.align.status !== "pending" ? 1 : 0));
+  $("srs-bar").hidden = !srsSt.running || !L.length;
+  if (L.length) $("srs-bar").value = L.reduce((a, s) => a + part(s), 0) / (2 * L.length);
+  // référence d'alignement : « Automatique » (la plus ancienne parmi les plus nombreuses à partager la même grille) ou une séance prête
+  const rsel = $("srs-ref"), rdy = R.filter(s => s.align || s.ref), auto = L.find(s => s.ref_default);
+  const rsig = rdy.map(s => s.id + srsFmt(s)).join("|") + "|" + (auto && srsFmt(auto)) + "|" + srsSt.ref_auto + "|" + srsSt.ref;
+  $("srs-refrow").hidden = R.length < 2;
+  if (rsel.dataset.sig !== rsig) {
+    rsel.dataset.sig = rsig;
+    rsel.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Automatique" + (auto ? ` (${srsFmt(auto)})` : "") }),
+      ...R.map(s => Object.assign(document.createElement("option"), { value: s.id, textContent: srsFmt(s) })));
+    rsel.value = srsSt.ref_auto ? "" : srsSt.ref;
+  }
   if (srsSt.running && t) $("srs-msg").textContent = t.step + (t.progress != null ? ` ${Math.round(t.progress * 100)} %` : "");
   else if (!L.length) $("srs-msg").textContent = "Aucune séance dans la liste : ajoutez les dossiers DICOM du patient, dans n'importe quel ordre (triés par date d'examen).";
 }
@@ -3364,7 +3382,10 @@ async function srsAddFolder(direct = false) {
   if (!f) return srsSay("Choisissez un dossier (clic dans le champ) ou saisissez son chemin, puis « Ajouter des séances ».", true);
   const r = direct ? {} : await fetch("/subdirs?folder=" + encodeURIComponent(f)).then(x => x.json()).catch(() => ({ error: OFFLINE }));
   if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
-    const items = [{ name: "Ce dossier entier (une seule séance)", path: r.folder, on: r.own }, ...r.dirs.map(d => ({ ...d, on: !r.own }))];
+    // un examen = un patient + une date : le TEP et son CT rangés dans deux sous-dossiers ne font qu'une ligne (le dossier du TEP est ajouté)
+    const nom = g => (g.date ? `${g.date.slice(6)}/${g.date.slice(4, 6)}/${g.date.slice(0, 4)}` : "Date inconnue") + " · " +
+      (g.modalites.map(m => ({ PT: "TEP" }[m] || m)).join(" + ") || "?") + (g.separe ? " (CT dans un autre sous-dossier : lu seulement s'il est sous celui du TEP)" : "");
+    const items = [{ name: "Ce dossier entier (une seule séance)", path: r.folder, on: r.own }, ...r.groupes.map(g => ({ ...g, name: nom(g), on: !r.own }))];
     $("srs-multilist").replaceChildren(...items.map(it => {
       const l = document.createElement("label"), c = document.createElement("input");
       c.type = "checkbox"; c.checked = it.on; c.value = it.path; l.className = "check";
@@ -3372,7 +3393,7 @@ async function srsAddFolder(direct = false) {
       return l;
     }));
     $("srs-multibox").hidden = false;
-    return srsSay(`${r.dirs.length} sous-dossier(s) trouvé(s) : décochez ceux à ignorer, puis « Ajouter la sélection ».`);
+    return srsSay(`${r.groupes.length} examen(s) trouvé(s) (TEP et CT regroupés par patient et par date) : décochez ceux à ignorer, puis « Ajouter la sélection ».`);
   }
   const a = await srsPost("/srs/add", { folder: f });
   if (a.id) { $("sfolder").value = ""; srsSay("Séance ajoutée : lecture en arrière-plan."); srsPoll(); }
@@ -3414,6 +3435,9 @@ $("srs-list").onclick = async e => {
     const r = await srsPost("/srs/clean", { id: b.dataset.id });
     if (r.ok) { srsSay(`Cache de la séance du ${d} vidé (${r.deleted} fichier${r.deleted > 1 ? "s" : ""}).`); srsPoll(); }
   } else if (b.dataset.act === "show") srsShowA(b.dataset.id);
+};
+$("srs-ref").onchange = async () => {  // l'alignement des autres séances repart sur la nouvelle référence (suivi par le polling)
+  if ((await srsPost("/srs/ref", { id: $("srs-ref").value || null })).ok) { srsSay("Référence de l'alignement changée : réalignement en cours."); srsPoll(); }
 };
 $("srs-a").onchange = () => srsRender();  // « Afficher » s'active pour une autre séance que A
 $("ux2-sessbtn").addEventListener("click", srsPoll);

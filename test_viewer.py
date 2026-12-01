@@ -873,6 +873,17 @@ def test_subdirs_single_session_vs_batch(tmp_path):
     assert viewer.subdirs(str(lot))["single"] is False
 
 
+def test_subdirs_groups_pet_and_ct_by_patient_and_date():
+    import viewer
+    studies = [("1.1", "20260101", "aaa", "CT"), ("1.2", "20260101", "aaa", "PT"),
+               ("1.3", "20260401", "aaa", "PT"), ("1.4", "20260101", "bbb", "PT")]
+    dirs = [{"name": n, "path": f"/x/{n}", "n": 2} for n in ("ct1", "pt1", "pt2", "autre")]
+    g = viewer._groups(dirs, studies)
+    assert [(x["date"], x["path"], x["separe"]) for x in g] == [
+        ("20260101", "/x/pt1", True), ("20260101", "/x/autre", False), ("20260401", "/x/pt2", False)]
+    assert g[0]["modalites"] == ["CT", "PT"] and g[0]["n"] == 4 and "aaa" not in str(g)  # l'identité ne sort pas
+
+
 def test_get_routes_table_covers_data_and_mutating_routes():
     """Table de routes GET : toute route de données et toute route qui change l'état y figure (sinon 404 silencieux)."""
     import viewer
