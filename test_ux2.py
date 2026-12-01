@@ -114,3 +114,9 @@ def test_resize_grip_merged_into_tab_bar():
     for k in ("ArrowUp:", "PageUp:", "Home:", "End:"):
         assert k in PAGE
     assert 'localStorage.setItem("insph"' in PAGE and "#vgrip { min-height: 44px; }" in PAGE
+
+
+def test_lesions_tab_shows_origin_and_followed_evolution():
+    """Onglet Lésions : tranche et date d'origine d'une lésion suivie sous son nom ; son bouton Évolution ouvre l'évolution de la lésion."""
+    assert "function originTxt(l)" in PAGE and "originTxt(l.reflesion)" in PAGE
+    assert "rows[tr.dataset.i].reflesion ? evoLesion(rows[tr.dataset.i].reflesion)" in PAGE

@@ -1370,13 +1370,18 @@ function sortBy(k) {
   renderLesions();
   $("tbl").querySelector(`th[data-k="${k}"] button`)?.focus();  // le tableau est reconstruit : le focus reste sur l'en-tête
 }
+// « tr. 41 · 01/04/2026 » : coupe axiale (à partir de 1) et date de la séance où la lésion suivie a été découverte (comme tracking.origin_info)
+function originTxt(l) {
+  const d = l && (Object.keys(l.seen || {})[0] || (fmap && fmap.ref_date)), p = d && ((l.seen || {})[d] || (fmap && d === fmap.ref_date ? l.vox : null));
+  return p ? `tr. ${p[0] + 1} · ${esc(d)}` : "";
+}
 function renderLesions() {
   const cc = lesionList.length && lesionList[0].suv_b !== undefined;  // séance B chargée : colonnes d'évolution
   const cols = LES_COLS.filter(([k]) => (cc || (k !== "suv_b" && k !== "delta_pct")) && (percist.sul !== false || k !== "sul_max"));  // repli SUV : SULmax = SUVmax
   if (!cols.some(([k]) => k === lesSort.key)) lesSort = LES_SORT0;  // colonne B disparue : tri par défaut
   const { key, dir } = lesSort;
   const vals = valMap(), rp = refPeaks();
-  lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM); l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
+  lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM); l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
   const vmin = parseFloat($("volmin").value) || 0;
   const shown = lesionList.filter(l => l.mtv_ml >= vmin);
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
@@ -1416,7 +1421,7 @@ function renderLesions() {
       `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="sortb" title="${k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne"}">` +
       `${k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u)}` +
       `${k === key ? `<span aria-hidden="true">${dir > 0 ? " ▲" : " ▼"}</span>` : ""}</button></th>`).join("") + "</tr>" +
-    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (à valider dans l'onglet Suivi)">＋</button>`}</td>` +
+    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTxt(l.reflesion) ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${originTxt(l.reflesion)}</small>` : ""}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (à valider dans l'onglet Suivi)">＋</button>`}</td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${l.sul_peak.toFixed(2)}</td>${percist.sul !== false ? `<td>${l.sul_max.toFixed(2)}</td>` : ""}<td>${l.suv_max.toFixed(2)}</td>` +
       `<td>${l.suv_mean.toFixed(2)}</td><td>${l.mtv_ml.toFixed(1)}</td><td>${l.tlg.toFixed(1)}</td>` +
@@ -1441,7 +1446,7 @@ function renderLesions() {
     tr.onmouseenter = tr.onfocus = () => { hover = { z: rows[tr.dataset.i].peak[0], y: rows[tr.dataset.i].peak[1], x: rows[tr.dataset.i].peak[2] }; drawAll(); };
     tr.onmouseleave = tr.onblur = () => { hover = null; drawAll(); };
     tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.more") ? toggleDet(rows[tr.dataset.i])
-      : e.target.closest("td.evo") ? evoPoint(rows[tr.dataset.i].peak, `Point n° ${rows[tr.dataset.i].n}`)
+      : e.target.closest("td.evo") ? (rows[tr.dataset.i].reflesion ? evoLesion(rows[tr.dataset.i].reflesion) : evoPoint(rows[tr.dataset.i].peak, `Point n° ${rows[tr.dataset.i].n}`))
       : e.target.closest("td.refc") ? (e.target.closest("button") ? addRef(rows[tr.dataset.i]) : null)
       : e.target.closest("td.ok") ? toggleValid(rows[tr.dataset.i]) : gotoLesion(rows[tr.dataset.i]);
     // la ligne elle-même seulement : case et détail ont déjà leur action clavier native
