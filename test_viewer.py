@@ -878,19 +878,19 @@ def test_session_root_is_parent_holding_pet_and_ct(tmp_path):
     from pydicom.dataset import FileDataset, FileMetaDataset
     from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 
-    def dcm(path, study):
+    def dcm(path, study, date="20260101"):
         path.parent.mkdir(parents=True, exist_ok=True)
         m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
         m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"; m.MediaStorageSOPInstanceUID = generate_uid()
         d = FileDataset(str(path), {}, file_meta=m, preamble=b"\0" * 128)
-        d.StudyInstanceUID, d.StudyDate = study, "20260101"
+        d.StudyInstanceUID, d.StudyDate = study, date
         d.is_little_endian, d.is_implicit_VR = True, False
         d.save_as(str(path))
 
     dcm(tmp_path / "ex" / "tep" / "1", "1.1"); dcm(tmp_path / "ex" / "ct" / "1", "1.1")
     dcm(tmp_path / "ex" / ".netscan_cache" / "1", "9.9")  # le cache disque n'est pas une séance et ne casse pas le regroupement
     assert viewer.session_root(str(tmp_path / "ex" / "tep")) == str(tmp_path / "ex")  # cache au niveau qui contient tep et ct
-    dcm(tmp_path / "lot" / "a" / "1", "1.1"); dcm(tmp_path / "lot" / "b" / "1", "1.2")
+    dcm(tmp_path / "lot" / "a" / "1", "1.1"); dcm(tmp_path / "lot" / "b" / "1", "1.2", "20260201")
     assert viewer.session_root(str(tmp_path / "lot" / "a")) == str(tmp_path / "lot" / "a")  # examens différents : inchangé
 
 
