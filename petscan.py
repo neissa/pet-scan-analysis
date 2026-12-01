@@ -228,8 +228,8 @@ def ct_choices(series, origin):
 
 
 def default_ct_uid(series, origin):
-    """Série qui recouvre le mieux le TEP ; à égalité, noyau STANDARD (tissus mous)."""
-    return max(series, key=lambda u: (_ct_overlap(series[u], origin[0]), series[u][0][1].get("ConvolutionKernel") == "STANDARD"))
+    """Série qui recouvre le mieux le TEP (à 1 cm près) ; à couverture égale, noyau STANDARD (tissus mous), puis la plus de coupes."""
+    return max(series, key=lambda u: (round(_ct_overlap(series[u], origin[0]) / 10), series[u][0][1].get("ConvolutionKernel") == "STANDARD", len(series[u])))
 
 
 def load_ct(folder, shape, spacing, origin, uid=None, series=None, progress=None):
