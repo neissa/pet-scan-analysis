@@ -9,6 +9,8 @@ import numpy as np
 from matplotlib import image as mpimg
 from matplotlib.figure import Figure
 
+from relevance import CLASSES
+
 VIEWS = ("axial", "coronal", "sagittal")
 W, H, M = 8.27, 11.69, 0.6  # page A4 et marge, en pouces
 
@@ -236,7 +238,7 @@ def _section(pg, sec):
             cells.append([str(r["n"]), r.get("why") or "lésion non retrouvée à ce seuil"] + ["—"] * (len(cols) - 2))
             continue
         cells.append([str(r["n"]), str(r.get("loc") or "—")[:32], _f2(r.get("suv_max")), _f2(r.get("sul_peak")), _f2(r.get("vol_ml")),
-                      "—" if r.get("pertinence") is None else f"{r['pertinence']} ({r.get('classe')})",
+                      CLASSES.get(r.get("classe"), "—"),
                       ", ".join(r.get("flags") or [])[:44] or "—"] + ([pct(r.get("delta"))] if delta else []))
     _cells(pg, cols, cells, [0.06, 0.24, 0.1, 0.1, 0.11, 0.14, 0.25] if not delta else [0.05, 0.21, 0.09, 0.09, 0.1, 0.13, 0.22, 0.11])
     if sec.get("thumbs") is None:
@@ -497,7 +499,7 @@ def followup_figures(m, avis, dates=None, thumbs=None):
         pg.text(f"{avis.get('libelle', '—')} ({avis.get('statut', '—')}) à la dernière date", size=9, fontweight="bold", gap=0.04)
         p = avis.get("pertinence")
         if p:
-            pg.text(f"Pertinence des lésions qui motivent l'avis : moyenne {p['moyenne']}, max {p['max']} / 100 ({p['libelle']})", size=8, gap=0.03)
+            pg.text("Lésions qui motivent l'avis : " + ", ".join(f"{x['nom']} ({x['classe']})" for x in p["lesions"]) + f" ; {p['libelle']}", size=8, gap=0.03)
         if avis.get("reserve"):
             pg.text(avis["reserve"], size=8, fontweight="bold", gap=0.04)
         for x in avis.get("details", []):

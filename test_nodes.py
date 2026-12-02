@@ -100,10 +100,9 @@ def test_manual_ganglion_choice_wins_and_recist_warns():
 def test_relevance_node_criterion():
     import relevance
     base = {"suv_max": 6.0, "suv_mean": 4.0, "mtv_ml": 2.0}
-    crit = lambda ctx: {c["nom"]: c["points"] for c in relevance.score(base, ctx)["criteres"]}
-    assert crit({"ganglion": True})["ganglion candidat au CT (≤ 10 mm)"] == relevance.GANGLION_PTS
-    assert crit({"ganglion": False})["ganglion candidat au CT (≤ 10 mm)"] == 0
-    assert "ganglion candidat au CT (≤ 10 mm)" not in crit({})   # non calculés : critère absent
+    noms = lambda ctx: [c["nom"] for c in relevance.score(base, ctx)["criteres"]]
+    assert "ganglion candidat au CT (≤ 10 mm)" in noms({"ganglion": True})
+    assert "ganglion candidat au CT (≤ 10 mm)" not in noms({"ganglion": False}) + noms({})
 
 
 def test_nodes_route_auto_flag_on_reference_and_lesions():

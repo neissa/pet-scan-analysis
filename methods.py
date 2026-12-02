@@ -101,26 +101,24 @@ def _grille(a, b, d):
 
 
 def pertinence(ref, dates, last):
-    """Indice de pertinence (`relevance.score`) des lésions qui motivent l'avis de la dernière date `last` : cible, nouvelles,
-    croissance (RECIST : cibles), mesurées à leur dernière date ; {moyenne, max, lesions: [{nom, score, classe}], libelle} ou None."""
+    """Classe de pertinence (`relevance.score`) des lésions qui motivent l'avis de la dernière date `last` : cible, nouvelles,
+    croissance (RECIST : cibles), mesurées à leur dernière date ; {comptes, lesions: [{nom, classe}], libelle} ou None."""
     noms = set(last.get("nouvelles", []) + last.get("croissance", []) + last.get("cibles", [])
                + ([last["cible"][0]] if "cible" in last else []))
     r0, out = ref["date"], []
     for l in ref["lesions"]:
         if l["name"] not in noms:
             continue
-        seen = [(d, e) for d, e in dates.items() if (e.get("values") or {}).get(l["id"])]
+        seen = [e for e in dates.values() if (e.get("values") or {}).get(l["id"])]
         if not seen:
             continue
-        d, e = seen[-1]
-        foie = (e.get("liver") or (dates.get(r0) or {}).get("liver") or {}).get("mean")
-        s = relevance.score(e["values"][l["id"]], {"foie": foie, "suivi": {
-            "status": l.get("status"), "dates": len(seen), "ref": any(x == r0 for x, _ in seen)}})
-        out.append({"nom": l["name"], "score": s["score"], "classe": s["classe"]})
+        e = seen[-1]
+        s = relevance.score(e["values"][l["id"]], {"foie": e.get("liver") or (dates.get(r0) or {}).get("liver")})
+        out.append({"nom": l["name"], "classe": relevance.CLASSES[s["classe"]]})
     if not out:
         return None
-    sc = [x["score"] for x in out]
-    return {"moyenne": round(sum(sc) / len(sc)), "max": max(sc), "lesions": out, "libelle": relevance.LIBELLE}
+    comptes = {c: sum(x["classe"] == c for x in out) for c in relevance.CLASSES.values()}
+    return {"comptes": comptes, "lesions": out, "libelle": relevance.LIBELLE}
 
 
 def sequence(meth, ref, dates):

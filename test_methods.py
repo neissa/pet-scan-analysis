@@ -74,8 +74,7 @@ def test_avis_nuance_reserve_et_pertinence():
     assert a["reserve"] == "Analyse automatique non validée cliniquement : à confirmer par l'oncologue / le médecin nucléaire."
     p = a["pertinence"]
     assert [x["nom"] for x in p["lesions"]] == ["L1", "L9"]  # cible + nouvelle ; L2 ne motive pas l'avis
-    sc = [x["score"] for x in p["lesions"]]
-    assert p["max"] == max(sc) and p["moyenne"] == round(sum(sc) / 2) and sc[0] > sc[1]  # L1 : 2 dates et référence
+    assert sum(p["comptes"].values()) == 2 and all(x["classe"] in p["comptes"] for x in p["lesions"])
     assert all(not x.endswith(("complète", "partielle", "stable", "Progression métabolique")) for x in
                __import__("method_percist").LIBELLES.values())
     m["lesions"] = [les("L1")]

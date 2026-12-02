@@ -11,7 +11,7 @@ from compare import estimate_shift, refine_rigid, resample, same_grid
 from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, _f2, build_followup_pdf
 from method_recist import mark_node
 from nodes import node_at
-from petscan import _seg_dist, analyze, excluder, measure_at, ureter_paths, vol_floor
+from petscan import _seg_dist, analyze, blood_pool_reference, excluder, measure_at, ureter_paths, vol_floor
 from render import CMAPS, _add_b, _organ_at_peak, thumb_png
 from thumbs import _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, series_thumb, thumb_crop
 from tracking import NEW_MAX, _hu_at, _vals, _with_ct, origin_info, origin_of, rigid_shift, track
@@ -100,7 +100,7 @@ def _follow(state, vol, key, thr, vmin, q=None):
         f = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
              "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
     rows, new, total = track(m, suv, spacing, state.sul["factor"], labels, f["shift"], f["ct_ref"], ctv, thr, vmin, f["cache"],
-                             sp_ref if regrid else None, _liver_mean(state, vol, labels), f["rigid"], tick,
+                             sp_ref if regrid else None, _refs(state, vol, labels), f["rigid"], tick,
                              why=_why(state, vol, labels, q or {}), date=date, floor=_floor(state, vol, labels))
     state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
     f["rows"], f["date"] = rows, date
@@ -119,7 +119,7 @@ def _follow(state, vol, key, thr, vmin, q=None):
                              "angles": [round(a, 1) for a in ri["angles"]], "shift_mm": [round(v, 1) for v in ri["shift_mm"]]}}
 
 def _lesions(state, vol, thr, q=None):
-    """Points de fixation de la séance A au seuil `thr` (SUV) : organe, indice de pertinence ; sans la séance B.
+    """Points de fixation de la séance A au seuil `thr` (SUV) : organe, classe de pertinence ; sans la séance B.
     q : zones exclues (`_why`) : lésion signalée (champ « exclu ») et non retenue par défaut (valide False)."""
     suv, spacing, ctv = vol[:3]
     org = state.organs  # organes pas encore calculés : pas de champs « organe » ni « physio »
@@ -135,9 +135,9 @@ def _lesions(state, vol, thr, q=None):
     if org is not None:
         for lesion in les:
             lesion["organe"] = _organ_at_peak(org[0], spacing, lesion["peak"])
-    # indice de pertinence : foie, CT au pic, trajet urétéral (< 20 mm, comme `measure_at`), lésion suivie à ≤ 15 mm
-    foie, sp = _liver_mean(state, vol, org[0] if org is not None else None), np.array(spacing)
-    ure, sui = ureter_paths(org[0], spacing) if org is not None else [], _suivi(state, vol, sp)
+    # classe de pertinence : foie, sang, CT au pic, trajet urétéral (< 20 mm, comme `measure_at`)
+    refs, sp = _refs(state, vol, org[0] if org is not None else None), np.array(spacing)
+    ure = ureter_paths(org[0], spacing) if org is not None else []
     nd = state.nodes_of(vol, org[0], compute=False) if org is not None else None  # sans attendre leur calcul
     why = _why(state, vol, org[0] if org is not None else None, q or {})
     for lesion in les:
@@ -146,8 +146,7 @@ def _lesions(state, vol, thr, q=None):
             lesion["valide"] = False
         pmm = np.array(lesion["peak"]) * sp
         lesion["excretion"] = any(_seg_dist(pmm, a, b) < 20 for a, b in ure)
-        relevance.annotate(lesion, {"foie": foie, "hu": _hu_at(ctv, lesion["peak"]), "excretion": lesion["excretion"],
-                                    "suivi": next((c for p, c in sui if np.linalg.norm(p - pmm) <= 15), None),
+        relevance.annotate(lesion, {**refs, "hu": _hu_at(ctv, lesion["peak"]), "excretion": lesion["excretion"],
                                     **({} if nd is None else {"ganglion": node_at(nd, lesion["peak"], spacing) is not None})})
     return les
 
@@ -158,32 +157,17 @@ def _liver(state, vol, labels):
     except Exception:
         return None
 
-def _liver_mean(state, vol, labels):
-    """SUL moyen de la référence foie (indice de pertinence) ; None sans foie."""
-    ref = _liver(state, vol, labels)
-    return ref["mean"] if ref else None
+def _refs(state, vol, labels):
+    """Références de `relevance.score` : {foie, sang} = {mean, sd} en SUL, None si introuvables."""
+    try:
+        sang = None if labels is None else blood_pool_reference(vol[0], labels, vol[1], state.sul["factor"])
+    except Exception:
+        sang = None
+    return {"foie": _liver(state, vol, labels), "sang": sang}
 
 def _floor(state, vol, labels):
     """Plancher (SUV) du seuil de volume des lésions suivies sur cette séance."""
     return vol_floor(_liver(state, vol, labels), state.sul["factor"])
-
-def _suivi(state, vol, spacing):
-    """Lésions de la carte suivie appliquée à cette séance : [(pic, ctx suivi de l'indice de pertinence)]."""
-    f = state.follow
-    try:
-        m = f and f["vol"] is vol[0] and "rows" in f and store.load_map(f["key"])
-    except store.Locked:  # données verrouillées entre-temps : pertinence sans contexte de suivi
-        m = None
-    if not m:
-        return []
-    out = []
-    for l in m["lesions"]:
-        r = f["rows"].get(l["id"])
-        if r:
-            n = sum(1 for d, e in m["dates"].items() if d != f["date"] and (e.get("values") or {}).get(l["id"])) + 1
-            out.append((np.array(r["peak"]) * spacing, {"status": l.get("status"), "dates": n,
-                                                        "ref": l.get("since", m["ref_date"]) == m["ref_date"]}))
-    return out
 
 def _cond(state, vol, labels):
     """Conditions de la séance enregistrées avec ses mesures (comparabilité des dates) : en-têtes d'acquisition sans

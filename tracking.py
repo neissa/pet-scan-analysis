@@ -74,7 +74,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
     cache : {id: décalage raffiné}, réutilisé d'un appel à l'autre. ref_spacing : espacement de la grille de la référence s'il
     diffère (positions converties en mm sur l'espacement de cette séance, ct_ref déjà `resample`-é ; SUV mesurées sur la
-    grille native, jamais interpolées). liver : SUL moyen de la référence foie (indice de pertinence des nouvelles).
+    grille native, jamais interpolées). liver : références {foie, sang} de `relevance.score` (classe des nouvelles).
     rigid : (M, off) de `refine_rigid` si retenue, appliquée aux positions mémorisées (`rigid_shift`) : TEP jamais rééchantillonné.
     Retourne ({id: mesure ou None hors champ}, [nouvelles, par pertinence décroissante], nombre de nouvelles détectées) ;
     seules les NEW_SCAN plus intenses (SUVmax) sont mesurées et triées.
@@ -123,6 +123,6 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
             if len(new) >= NEW_SCAN:  # shortcut: au-delà, comptées sans être mesurées ni dédoublonnées entre elles
                 continue
             r = measure_at(suv, spacing, p, factor, labels, ure, floor=floor)
-            new.append(relevance.annotate({**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}, {"foie": liver, "hu": _hu_at(ctv, r["peak"])}))
+            new.append(relevance.annotate({**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}, {**(liver or {}), "hu": _hu_at(ctv, r["peak"])}))
             found.append((np.array(r["peak"]), 20.0))
     return rows, sorted(new, key=lambda n: (bool(n["exclu"]), -n["pertinence"])), total

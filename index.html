@@ -227,7 +227,7 @@
   #secu input { font: inherit; color: var(--label); min-height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); padding: 3px 10px; }
   #secu input[type=checkbox] { min-height: 0; } #smsg:empty { display: none; }
   td.up { color: var(--up); } td.down { color: var(--down); }   /* évolution d'un point de fixation : hausse / baisse */
-  /* indice de pertinence : nombre + classe écrite (la couleur ne porte pas seule l'information) */
+  /* pertinence : classe écrite (la couleur ne porte pas seule l'information) */
   td.rel { text-align: left; white-space: nowrap; } td.rel summary { cursor: pointer; list-style: none; } td.rel summary::-webkit-details-marker { display: none; }
   td.rel b { display: inline-block; min-width: 2.2em; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; text-align: center; }
   .rel-haute { color: var(--s3); } .rel-moyenne { color: var(--warn); } .rel-faible { color: var(--label-3); }
@@ -832,7 +832,7 @@
         <label class="check"><input type="checkbox" id="exbone"> <span>Exclure la moelle osseuse (pegfilgrastim, G-CSF)</span></label>
         <label class="check"><input type="checkbox" id="exspleen"> <span>Exclure la rate (pegfilgrastim, G-CSF)</span></label>
         <label class="check"><input type="checkbox" id="hidephysio"> <span>Masquer les excrétions et fixations physiologiques</span></label>
-        <p class="hint">Points exclus : signalés (barrés, « exclu : … ») et non retenus (✓ décoché, modifiable), jamais supprimés ; bord du champ et tête retirent aussi 50 points à l'indice de pertinence ; au suivi, nouvelles fixations exclues en fin de liste et lésions suivies signalées (écartées de l'avis PERCIST).
+        <p class="hint">Points exclus : signalés (barrés, « exclu : … ») et non retenus (✓ décoché, modifiable), jamais supprimés ; bord du champ et tête classent aussi le point « ambiguë » au mieux ; au suivi, nouvelles fixations exclues en fin de liste et lésions suivies signalées (écartées de l'avis PERCIST).
           Tête : au-dessus du bas du cerveau segmenté. Pegfilgrastim : pic dans l'os, une cavité médullaire ou la rate segmentés (CT nécessaire) ; heuristique non validée cliniquement, elle écarte aussi les vraies lésions osseuses et spléniques. « Masquer » ne change que l'affichage.</p>
       </fieldset>
       </details>
@@ -850,15 +850,15 @@
         <legend>Afficher</legend>
         <div class="seg">
           <label><input type="radio" name="relf" value="all" checked><span>Toutes</span></label>
-          <label><input type="radio" name="relf" value="mid"><span>Moyennes et hautes</span></label>
-          <label><input type="radio" name="relf" value="high"><span>Hautes</span></label>
+          <label><input type="radio" name="relf" value="mid"><span>À examiner et ambiguës</span></label>
+          <label><input type="radio" name="relf" value="high"><span>À examiner</span></label>
         </div>
-        <p class="hint">Pertinence : indice heuristique, non calibré. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
+        <p class="hint">Pertinence : classes d'après des critères publiés, non calibrées. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
       </fieldset>
       <!-- navigation entre lignes (navStep) : ◀ ▶ ou K / J -->
       <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
       <div class="tscroll"><table id="tbl" aria-label="Points de fixation"></table></div>
-      <p class="note">Pertinence : indice heuristique 0–100 (réglé à la main, pas une probabilité calibrée ni un avis médical) ; cliquer sur l'indice pour le détail des critères.</p>
+      <p class="note">Pertinence : « à examiner » (mesurable selon PERCIST, sans confusion repérée), « ambiguë », « fond ou physio » ; ni une probabilité ni un avis médical. Cliquer sur la classe pour ses raisons.</p>
       <!-- étape suivante du parcours : toujours visible en bas du volet (voir renderSteps) -->
       <div class="tofollow"><button id="tofollow" type="button" class="primary" disabled>Valider la séance et appliquer le suivi</button></div>
     </details>
@@ -1378,9 +1378,11 @@ const LES_COLS =[["inref", "Réf."], ["ok", "✓"], ["n", "#"], ["pertinence", "
 const LES_SORT0 = { key: "pertinence", dir: -1 };
 let lesSort = LES_SORT0, lesFolder = null;
 // détail de l'indice : critères et points (infobulle et liste repliable)
-const relPts = c => `${c.nom}${c.valeur ? ` (${c.valeur})` : ""} : ${c.points > 0 ? "+" : ""}${c.points}`;
+const REL = { haute: "à examiner", moyenne: "ambiguë", faible: "fond ou physio" };  // classes de relevance.py
+const relPts = c => `${c.nom} : ${c.valeur}${c.effet ? ` → ${c.effet}` : ""}`;
+const REL_NOTE = "Classe d'après des critères publiés : ni une probabilité ni un avis médical";
 const relCell = l => l.pertinence == null ? "<td>—</td>" : `<td class="rel rel-${l.pertinence_classe}"><details><summary title="${esc(
-  "Indice heuristique (pas une probabilité calibrée ni un avis médical)\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${l.pertinence}</b> ${l.pertinence_classe}</summary>` +
+  REL_NOTE + "\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${REL[l.pertinence_classe]}</b></summary>` +
   `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul></details></td>`;
 // tablette : colonnes toujours visibles du tableau des points ; détails ouverts (par position du pic, conservés au nouveau rendu)
 const LES_PRIO = new Set(["inref", "ok", "n", "pertinence", "suv_max", "organe"]), lesOpen = new Set();
@@ -2638,8 +2640,8 @@ function renderFollow() {
     const row = document.createElement("div");
     row.className = "mrow" + (n.exclu ? " nexcl" : "");
     const rel = document.createElement("span");
-    rel.className = `rel-${n.pertinence_classe}`; rel.textContent = `pertinence ${n.pertinence} (${n.pertinence_classe})`;
-    rel.title = "Indice heuristique (pas une probabilité calibrée ni un avis médical)\n" + n.pertinence_detail.map(relPts).join("\n");
+    rel.className = `rel-${n.pertinence_classe}`; rel.textContent = REL[n.pertinence_classe];
+    rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
     row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : n.vol_ml.toFixed(1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
     for (const [t, i, f] of [["Voir", "eye-line", () => gotoLesion(n)], ["Évolution", "line-chart-line", () => evoPoint(n.peak, "Nouvelle fixation")],
                              ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", () => { fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
@@ -2703,7 +2705,7 @@ async function applyFollow(ask = true) {
     fsay(`Recalage : ${r.method}, décalage (z ; y ; x) = ${r.shift_mm.map(v => String(v).replace(".", ",")).join(" ; ")} mm` +
       (r.score != null ? `, corrélation du squelette ${n2(r.score)}` : "") +
       (r.rigid ? `. Rotation rigide ${r.rigid.applied ? "appliquée aux positions" : "non retenue"} : ${n2(r.rigid.before)} → ${n2(r.rigid.after)}, ` +
-        `angles (z ; y ; x) ${r.rigid.angles.map(v => String(v).replace(".", ",")).join(" ; ")}°, translation ${r.rigid.shift_mm.map(v => String(v).replace(".", ",")).join(" ; ")} mm` : "") + `. ${r.new_total} nouvelle(s) fixation(s) détectée(s) (≥ ${$("thr").value} SUV), ${r.new.length} affichée(s) par pertinence décroissante` +
+        `angles (z ; y ; x) ${r.rigid.angles.map(v => String(v).replace(".", ",")).join(" ; ")}°, translation ${r.rigid.shift_mm.map(v => String(v).replace(".", ",")).join(" ; ")} mm` : "") + `. ${r.new_total} nouvelle(s) fixation(s) détectée(s) (≥ ${$("thr").value} SUV), ${r.new.length} affichée(s), les « à examiner » d'abord` +
       `${r.new.some(n => n.exclu) ? `, dont ${r.new.filter(n => n.exclu).length} exclue(s) (zones exclues, en fin de liste)` : ""}.` + (r.warning ? ` ⚠ ${r.warning}.` : ""));
     await showMap();
     return true;  // suivi appliqué (goNext n'enchaîne que dans ce cas)
@@ -2841,9 +2843,8 @@ async function renderAnalyse() {
     // pertinence de l'avis : lésions prises en compte par la méthode (PERCIST : validées ; RECIST : cibles) sur le total suivi
     (a.couverture ? `<p class="hint cov-${esc(a.couverture.niveau)}" title="Pertinence de l'avis (heuristique) : plus la part de lésions suivies prises en compte est faible, moins l'avis représente la maladie">` +
       `Pertinence de l'avis : <b>${a.couverture.prises} / ${a.couverture.total}</b> lésions prises en compte (${a.couverture.pct} %, ${esc(a.couverture.niveau)})</p>` : "") +
-    // indice de pertinence des lésions qui motivent l'avis (relevance.py, calculé par le serveur) : moyenne, max, puis chaque lésion
-    (p ? `<p class="hint" title="${esc(p.libelle)}">Pertinence des lésions qui motivent l'avis (indice heuristique 0–100, pas une probabilité) : ` +
-      `moyenne <b>${p.moyenne}</b>, max <b>${p.max}</b> · ${p.lesions.map(x => `${esc(x.nom)} ${x.score} (${esc(x.classe)})`).join(", ")}</p>` : "") +
+    // classe de pertinence des lésions qui motivent l'avis (relevance.py, calculée par le serveur)
+    (p ? `<p class="hint" title="${esc(p.libelle)}">Lésions qui motivent l'avis : ${p.lesions.map(x => `${esc(x.nom)} (${esc(x.classe)})`).join(", ")}</p>` : "") +
     (seq.length ? `<details class="subsec avseq"${open(".avseq") || " open"}><summary>Avis de séance à séance (${seq.length})</summary>${seq.map(sline).join("")}</details>` : "") +
     (a.derniere ? `<p class="hint"><b>Dernière séance, à titre d'information</b> (${esc(a.derniere.de)} → ${esc(a.derniere.a)}) : ${esc(a.derniere.statut)} · ${esc(a.derniere.libelle)}. L'avis officiel reste celui depuis la référence.</p>` : "") +
     (warns.length ? `<details class="warnbox"${open(".warnbox")}><summary>⚠ ${warns.length} avertissement${warns.length > 1 ? "s" : ""} ` +
@@ -3234,7 +3235,7 @@ const LESF0 = { rel: "all", physio: false, edge: 5, head: false, headh: 0, bone:
 let lesFilter = LESF0;
 try { lesFilter = { ...LESF0, ...JSON.parse(localStorage.getItem("lesfilter") || "{}") }; } catch {}
 // physiologique : au contact d'un organe à fixation physiologique, ou critère « localisation » / « excrétion possible » pénalisé
-const isPhysio = l => !!l.physio || (l.pertinence_detail || []).some(c => c.points < 0 && (c.nom === "localisation" || c.nom === "excrétion possible"));
+const isPhysio = l => !!l.physio || (l.pertinence_detail || []).some(c => c.effet && (c.nom === "localisation" || c.nom === "excrétion possible"));
 const lesKeep = l => ({ all: true, high: l.pertinence_classe === "haute",
                         mid: l.pertinence_classe === "haute" || l.pertinence_classe === "moyenne" })[lesFilter.rel] && !(lesFilter.physio && isPhysio(l));
 let exclZone = null;  // {edge mm, head_z} : découpes dessinées sur les vues
