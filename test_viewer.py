@@ -1033,5 +1033,10 @@ def test_review_and_merge_routes(tmp_path, monkeypatch):
         m = json.loads(_get(srv, f"/ref?key={key}")[1])
         assert [x["id"] for x in m["lesions"]] == ["L2"] and m["lesions"][0]["absent"] == ["01/04/2026"]
         assert list(m["dates"]["01/04/2026"]["values"]) == ["L2"]
+        assert _post(srv, "/ref/update", {"key": key, "op": "ignore", "vox": [20, 20, 20]})["ok"]
+        assert json.loads(_get(srv, f"/ref?key={key}")[1])["ignores"] == [{"date": "01/04/2026", "vox": [20, 20, 20]}]
+        _get(srv, f"/follow?key={key}&thr=2.5")
+        assert _post(srv, "/ref/record", {"key": key, "reviewed": True}) == {"ok": True}
+        assert json.loads(_get(srv, f"/ref?key={key}")[1])["seances_revues"] == ["01/04/2026"]
     finally:
         srv.shutdown()

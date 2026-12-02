@@ -599,6 +599,7 @@
   <h2 id="evoh">Évolution</h2>
   <p id="evohint" class="hint"></p>
   <div id="evogrid" class="evogrid"></div>
+  <div id="evocurve" class="curve"></div>
   <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
 </dialog>
 
@@ -2707,7 +2708,10 @@ function renderFollow() {
     rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
     row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : n.vol_ml.toFixed(1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
     for (const [t, i, f] of [["Voir", "eye-line", () => gotoLesion(n)], ["Évolution", "line-chart-line", () => evoPoint(n.peak, "Nouvelle fixation")],
-                             ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", () => { fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
+                             ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", async () => {
+                              const r = await post("/ref/update", { key: fkey, op: "ignore", vox: n.peak });
+                              if (r.error) return fsay(r.error, true);
+                              fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
       const b = document.createElement("button"); b.className = "ib"; b.dataset.act = i; b.title = t; b.innerHTML = ico(i); b.onclick = f;
       (row.querySelector(".acts") || row.appendChild(Object.assign(document.createElement("span"), { className: "acts" }))).append(b);
       b.setAttribute("aria-label", `${t} : nouvelle fixation SUVmax ${n2(n.suv_max)}`);
@@ -2777,16 +2781,9 @@ async function applyFollow(ask = true) {
 }
 // --- Revue des séances : on passe de séance en séance (ordre chronologique) pour ajouter et valider les lésions de chaque date ---
 const dKey = d => String(d).split("/").reverse().join("");
-const revKey = () => "rev:" + (fkey || "");
-const revSet = () => { try { return new Set(JSON.parse(localStorage.getItem(revKey()) || "[]")); } catch { return new Set(); } };
+const revSet = () => new Set((fmap && fmap.seances_revues) || []);
 const poolSorted = () => ((srsSt || {}).sessions || []).filter(s => s.status === "ready" && s.can_show && s.date).sort((a, b) => dKey(a.date).localeCompare(dKey(b.date)));
 const nextSess = () => { const L = poolSorted(), i = L.findIndex(s => s.displayed); return i >= 0 ? L[i + 1] : undefined; };
-function markReviewed() {
-  const d = (poolSorted().find(s => s.displayed) || {}).date;
-  if (!d || !fkey) return;
-  const s = revSet(); s.add(d);
-  try { localStorage.setItem(revKey(), JSON.stringify([...s])); } catch {}
-}
 // bouton du bas du volet Fixations « Valider la séance et appliquer le suivi » : suivi appliqué à la séance affichée et enregistré
 // à sa date, séance marquée vue, puis séance suivante (recalée sur la référence pour voir où sont les lésions), ou le Suivi après
 // la dernière ; rien n'enchaîne si le suivi échoue
@@ -2796,9 +2793,9 @@ async function goNext() {
   b.dataset.busy = "1"; b.disabled = true;
   try {
     if (!await applyFollow(false)) return toast($("fmsg").textContent || "Suivi non appliqué : la séance reste affichée.");
-    const r = await post("/ref/record", { key: fkey });
+    const r = await post("/ref/record", { key: fkey, reviewed: true });
     if (r.error) return toast(r.error);
-    markReviewed(); loadData();
+    await showMap(); loadData();
     const n = nextSess();
     if (!n) { await showMap(); return $("tab-suivi").click(); }
     if (await srsShowA(n.id) === "ready") { await loadRefs(); if (fkey && frefsN) await applyFollow(false); }  // positions et mesures des lésions suivies sur cette séance
@@ -3095,7 +3092,7 @@ async function goDate(d, pos, sid) {
 // fenêtre SUV commune ; un clic sur une image affiche la séance de cette date avec les coupes sur le point (goDate) =====
 let evoItems = [];
 function evoShow(title, hint, items) {  // items : [{date, src ou null, sub, pos, sid}]
-  evoItems = items;
+  evoItems = items; $("evocurve").innerHTML = "";
   $("evoh").textContent = title; $("evohint").textContent = hint;
   $("evogrid").innerHTML = items.length ? items.map((it, i) => `<figure>` + (it.src
       ? vignette(it.src, `${title}, ${it.date}`, `Afficher la séance du ${it.date} avec les trois coupes sur ce point`, { i })
@@ -3134,7 +3131,14 @@ async function evoLesion(l) {
     `Un clic sur une image y amène les trois coupes.`,
     t.dates.map(d => { const v = (fmap.dates[d]?.values || {})[l.id], have = (t.have[d] || []).includes(l.id);
       return { date: d, src: have ? thumbSrc(l.id, d) : null, none: "pas d'image", pos: t.pos?.[d]?.[l.id], sid: t.srs?.[d],
-               sub: [v ? `SUVmax ${n2(v.suv_max)}` : null].filter(Boolean).join(" · ") }; }));
+               sub: [v ? `SUVmax ${n2(v.suv_max)}` : null, revDone(revLes(l.id) || {}, d)].filter(Boolean).join(" · ") }; }));
+  $("evocurve").innerHTML = [["sul_peak", `SULpeak (${fmap.unit || "SUL"})`], ["vol_ml", "Volume (ml)"]].map(([k, titre], n) => {
+    const pts = t.dates.map(d => { const v = (fmap.dates[d]?.values || {})[l.id]?.[k]; return v == null ? null : { v, tip: `${d} : ${fnum(v)}` }; });
+    if (!pts.some(Boolean)) return "";
+    const s = [{ nom: titre, c: "var(--label)", sh: "circle", lw: 2, pts }];
+    return `<p class="hint"><b>${esc(titre)}</b></p>` + curveSvg("evoc" + n, t.dates, s, titre, null,
+      `${l.name}, ${titre} : ` + pts.map((p, i) => `${t.dates[i]} ${p ? fnum(p.v) : "non mesuré"}`).join(", "));
+  }).join("");
 }
 $("fthumbs").ontoggle = renderThumbs;
 $("fthumbco").onchange = renderThumbs;

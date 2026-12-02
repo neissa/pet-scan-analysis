@@ -103,6 +103,9 @@ def _follow(state, vol, key, thr, vmin, q=None):
                              sp_ref if regrid else None, _refs(state, vol, labels), f["rigid"], tick,
                              why=_why(state, vol, labels, q or {}), date=date, floor=_floor(state, vol, labels))
     state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
+    skip = [np.array(x["vox"]) * spacing for x in m.get("ignores", []) if x["date"] == date]  # écartées par le lecteur à cette date
+    kept = [n for n in new if not any(np.linalg.norm(np.array(n["peak"]) * spacing - p) <= 10 for p in skip)]
+    new, total = kept, total - (len(new) - len(kept))
     f["rows"], f["date"] = rows, date
     state.follow = f  # seulement une fois complet : une annulation laisse le suivi précédent intact
     # chaque « Appliquer le suivi » refait la capture de chaque lésion à cette date, tout de suite (sans attendre que la page les demande :
@@ -542,6 +545,8 @@ def _ref_post(state, path, req, vol):
         kept = {k: v for k, v in m["dates"].get(date, {}).items() if k == "pe_non_cible"}  # jugement du lecteur : survit à la remesure
         m["dates"][date] = {**kept, "shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing), "values": {k: _vals(r) for k, r in f["rows"].items()},
                          **_cond(state, vol, labels)}
+        if req.get("reviewed"):  # « Valider la séance » : sa revue est terminée
+            m["seances_revues"] = sorted(set(m.get("seances_revues", [])) | {date}, key=store.date_key)
         for l in m["lesions"]:
             if f["rows"].get(l["id"]):
                 node(l, f["rows"][l["id"]]["peak"])
@@ -614,6 +619,8 @@ def _ref_post(state, path, req, vol):
         m["lesions"].remove(src)
         if followed:
             f["rows"].pop(src["id"], None)
+    elif req["op"] == "ignore":  # nouvelle fixation écartée sur la séance affichée
+        m.setdefault("ignores", []).append({"date": date, "vox": [int(v) for v in req["vox"]]})
     elif req["op"] == "pe_non_cible":  # RECIST : progression sans équivoque des non-cibles, jugée par le lecteur
         m["dates"][req["date"]]["pe_non_cible"] = bool(req["value"])
     else:

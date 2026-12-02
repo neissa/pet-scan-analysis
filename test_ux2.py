@@ -83,7 +83,7 @@ def test_fixations_tab_validate_session_and_followed_card():
     assert '$("pane-suivies").prepend(c); c.open = true;' in PAGE and '$("lescount").before(c); c.open = refOpen;' in PAGE
     assert ">Valider la séance et appliquer le suivi<" in PAGE
     nxt = PAGE[PAGE.index("async function goNext"):PAGE.index("async function rerunRef")]
-    assert nxt.index("applyFollow(false)) return") < nxt.index('"/ref/record"') < nxt.index("markReviewed()") < nxt.index("nextSess()")
+    assert nxt.index("applyFollow(false)) return") < nxt.index('"/ref/record", { key: fkey, reviewed: true }') < nxt.index("nextSess()")
     assert "b.dataset.busy" in nxt and "finally" in nxt
     assert "a_valider" not in PAGE and "pendingN" not in PAGE and '$("fapply").disabled = !has || !frefsN;' in PAGE
     assert 'id="fstep4"' in PAGE and 'id="fstep5"' not in PAGE
