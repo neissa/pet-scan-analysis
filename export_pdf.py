@@ -191,11 +191,7 @@ def _grid(pg, items, title):
                 pg.text(title + " (suite)", size=10, fontweight="bold", gap=0.08)
         x = M + (k % THUMB_COLS) * (c + gap)
         ax = pg.fig.add_axes([x / W, 1 - (pg.y + c) / H, c / W, c / H])
-        ax.set_xticks([]); ax.set_yticks([])
-        if png:
-            ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
-        else:
-            ax.text(0.5, 0.5, "—", ha="center", va="center", fontsize=9, color="#777", transform=ax.transAxes)
+        _vignette(ax, png)
         pg.fig.text((x + c / 2) / W, 1 - (pg.y + c + 0.05) / H, cap, fontsize=6.5, ha="center", va="top")
     if items:
         pg.y += row + 0.1
@@ -418,13 +414,22 @@ def _trend(v, b):
     ou sans mesure comparable."""
     if not v or not b or v is b:
         return None
-    ks = ("sul_peak" if min(v.get("vol_ml") or 0, b.get("vol_ml") or 0) >= 1 else "sul_max", "suv_max")
+    ks = ("sul_peak" if min((x["vol_ml"] or 1) if "vol_ml" in x else 0 for x in (v, b)) >= 1 else "sul_max", "suv_max")
     k = next((k for k in ks if v.get(k) is not None and b.get(k) is not None), None)
     if k is None or b[k] <= 0:
         return None
     d = v[k] - b[k]
     p = d / b[k] * 100
     return TREND["hausse" if p >= 30 and d >= 0.8 else "baisse" if p <= -30 and d <= -0.8 else "stable"]
+
+
+def _vignette(ax, png):
+    """Composant unique des vignettes du PDF : l'image (`thumb_png`) ou « — » si absente."""
+    ax.set_xticks([]); ax.set_yticks([])
+    if png:
+        ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
+    else:
+        ax.text(0.5, 0.5, "—", ha="center", va="center", fontsize=9, color="#777", transform=ax.transAxes)
 
 
 def _thumbs(pg, th, title="Vignettes TEP/CT par lésion", legend=None):
@@ -463,11 +468,7 @@ def _thumbs(pg, th, title="Vignettes TEP/CT par lésion", legend=None):
                 pg.fig.text(M / pg.w, 1 - (pg.y + c / 2) / pg.h, str(sub[0]), fontsize=5, va="top", color="#555555")
             for j, png in enumerate(pngs[k:k + len(cols)]):
                 ax = pg.fig.add_axes([(M + lab + j * (c + gap)) / pg.w, 1 - (pg.y + c) / pg.h, c / pg.w, c / pg.h])
-                ax.set_xticks([]); ax.set_yticks([])
-                if png:
-                    ax.imshow(mpimg.imread(io.BytesIO(png), format="png"), interpolation="bilinear")
-                else:
-                    ax.text(0.5, 0.5, "—", ha="center", va="center", fontsize=9, color="#777", transform=ax.transAxes)
+                _vignette(ax, png)
             pg.y += c + gap
         pg.y += 0.1
 

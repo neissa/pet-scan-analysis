@@ -112,7 +112,7 @@ def test_data_panel_toolbar_and_evolution_contract():
     assert 'id="dprev"' not in PAGE and ">Aperçu<" not in PAGE and '$("dwhat").onchange = dataPreview;' in PAGE
     assert 'id="alphabox" title=' in PAGE and '$("alphabox").hidden' not in PAGE
     assert "if (autoCenter && cmpReady) autoAlign(true);" in PAGE and '$("autoalign").onclick = () => autoAlign();' in PAGE
-    assert 'class="thb"' in PAGE and "goDate(b.dataset.d" in PAGE and "return watch();" in PAGE
+    assert PAGE.count("vignette(") >= 3 and 'class="vignette"' in PAGE and PAGE.count('class="vignette"') == 1 and "goDate(b.dataset.d" in PAGE and "return watch();" in PAGE
     assert '<td class="evo">' in PAGE and '["evo", "line-chart-line"' in PAGE and "/srs/evo?c=" in PAGE and 'id="evodlg"' in PAGE
 
 

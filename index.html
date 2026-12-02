@@ -267,16 +267,17 @@
   #fcurves .curve { margin-top: 10px; } #fcurves svg { display: block; }
   #fcurves .lg { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
   .dinv { margin: 0 0 8px; padding-left: 18px; } #dlist p { margin: 4px 0; }
-  #fthumbgrid button.thb { padding: 0; border: 0; background: none; cursor: pointer; } #ftbl button.evob { padding: 0 4px; }
+  /* composant vignette (vignette()) : seule mise en forme d'une vignette ; --vw : sa largeur dans le conteneur */
+  .vignette { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+  .vignette img, .evonone { display: block; width: var(--vw, 128px); height: auto; border-radius: 4px; background: #000; }
+  #ftbl button.evob { padding: 0 4px; }
   #evodlg { width: min(760px, calc(100vw - 32px)); }
   .evogrid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; } .evogrid figure { margin: 0; width: 150px; text-align: center; }
-  .evogrid button { padding: 0; border: 0; background: none; cursor: pointer; display: block; }
-  .evogrid img, .evonone { display: block; width: 150px; height: auto; border-radius: 4px; background: #000; }
+  .evogrid { --vw: 150px; }
   .evonone { height: 150px; line-height: 150px; color: #aaa; font-size: 13px; }
   .evogrid figcaption { position: static; padding: 4px 0 0; background: none; backdrop-filter: none; color: var(--label-2); }
   .evogrid figcaption b { color: var(--label); }
   #fthumbgrid > div { overflow-x: auto; } #fthumbgrid table { width: auto; } #fthumbgrid td { padding: 2px; }
-  #fthumbgrid img { display: block; width: 128px; height: auto; border-radius: 4px; background: #000; }
   #fcurves .lg button { padding: 0 8px; font-size: 12px; } #fcurves .lg button.off { opacity: .5; text-decoration: line-through; }
   th[data-k] { cursor: pointer; user-select: none; white-space: nowrap; } th[data-k]:hover { color: var(--label); }
   tr.les { cursor: pointer; }
@@ -913,7 +914,7 @@
       <div id="fnew"></div>
       <div id="fcurves"></div>
       <p class="hint">Mesure aux positions mémorisées, sans seuil global : SUVmax et SULmax dans 12 mm (voxels de la vessie, des reins, du cœur et du cerveau écartés),
-        SULpeak (1 cm³) et volume à 50 % du max local. MTV et TLG ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
+        SULpeak (1 cm³) et volume à 50 % du max local (au moins foie + 2 écarts-types, sinon « &lt; seuil » ; « non délimitable » si la région fuit). MTV et TLG ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
         (vessie, rein, trajet urétéral) ; la lésion reste mesurée.</p>
       <div class="btns fbtns"><button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button></div>
     </details>
@@ -1703,8 +1704,8 @@ async function build(info) {
   $("miprow").innerHTML = "<div></div>" + ROWS.map(r => fig("mip", r)).join("") + `<div class="miptools"><button id="play" disabled>Lecture</button> <button id="avatarbtn" type="button">Avatar 3D</button>` +
     `<p class="hint">Le curseur d'angle (ou la molette sur le MIP, 10° par cran) fait tourner le MIP de A autour de l'axe vertical ; B et le mix restent de face.</p></div>`;
   $("play").onclick = togglePlay;
-  $("avatarbtn").onclick = () => {  // lésions au seuil et avec les zones exclues de la page (PERCIST si choisi et disponible)
-    $("avatarfr").src = `/avatar?thr=${$("thrmode").value === "percist" && percist.ref ? "percist" : encodeURIComponent($("thr").value)}${exclQ()}`;
+  $("avatarbtn").onclick = () => {  // mêmes lésions que la page : seuil, volume mini, zones exclues, choix de validation (clé dans le fragment, non envoyée au serveur)
+    $("avatarfr").src = `/avatar?thr=${$("thrmode").value === "percist" && percist.ref ? "percist" : encodeURIComponent($("thr").value)}&vmin=${parseFloat($("volmin").value) || 0}${exclQ()}#${encodeURIComponent(valKey())}`;
     $("avatardlg").showModal();
   };
   for (const z of document.querySelectorAll(".zoomr")) z.oninput = () => setZoom(+z.value);
@@ -2545,11 +2546,13 @@ function renderFollow() {
   const sul = fmap.unit === "SUL";
   // une colonne = 5 lignes de 20 px, toujours dans le même ordre (SUVmax, SULpeak, volume, CT, alertes) : on suit une information en lisant la ligne
   const L5 = (a, b, c, d, e) => `<div class="fc"><div>${a}</div><div>${b}</div><div>${c}</div><div>${d}</div><div>${e}</div></div>`;
-  const vol = v => v.vol_ml.toFixed(1).replace(".", ",");
+  const vol = v => v.vol_ml == null ? (v.flags.includes("sous le seuil de volume") ? "&lt; seuil" : "non délimitable") : `${v.vol_ml.toFixed(1).replace(".", ",")} ml`;
   const trend = (v, p) => {  // volume vs la mesure précédente de la lésion : ▲ hausse, ▼ baisse, = stable (± 25 %)
-    if (!p || !(p.vol_ml > 0)) return "";
-    const g = (v.vol_ml - p.vol_ml) / p.vol_ml * 100, cl = g > 25 ? "tr-up" : g < -25 ? "tr-down" : "";
-    return ` <span class="${cl}" title="Volume vs la mesure précédente : ${g > 0 ? "+" : ""}${g.toFixed(0)} %">${g > 25 ? "▲" : g < -25 ? "▼" : "="} ${g > 0 ? "+" : ""}${g.toFixed(0)} %</span>`;
+    if (!p || v.vol_ml == null || !(p.vol_ml > 0)) return "";
+    // départ sous 1 ml : écart en ml (± 0,5), un pourcentage n'y a pas de sens
+    const small = p.vol_ml < 1, g = small ? v.vol_ml - p.vol_ml : (v.vol_ml - p.vol_ml) / p.vol_ml * 100, lim = small ? 0.5 : 25;
+    const cl = g > lim ? "tr-up" : g < -lim ? "tr-down" : "", txt = `${g > 0 ? "+" : ""}${small ? g.toFixed(1).replace(".", ",") + " ml" : g.toFixed(0) + " %"}`;
+    return ` <span class="${cl}" title="Volume vs la mesure précédente : ${txt}">${g > lim ? "▲" : g < -lim ? "▼" : "="} ${txt}</span>`;
   };
   const alerts = v => {  // icône + infobulle, jamais de texte dans le tableau
     const t = [...v.flags, ...(v.contact.length ? ["au contact : " + v.contact.join(", ")] : []), ...(v.dist_mm > 6 ? [`pic à ${v.dist_mm.toFixed(0)} mm de la position attendue`] : [])];
@@ -2559,7 +2562,7 @@ function renderFollow() {
     : `<span title="Diamètres au CT (plan axial, tolérance HU) : plus grand × petit axe">${n1(v.ct.long_mm)} × ${n1(v.ct.short_mm)} mm</span>`;
   const cell = (v, p) => !v ? `<td>${L5("—", "", "", "", "")}</td>` : `<td>${L5(
     `<span title="SUVmax${sul ? " / SULmax" : ""}">${n2(v.suv_max)}${sul ? " / " + n2(v.sul_max) : ""}</span>`, `${n2(v.sul_peak)}`,
-    `<span title="Volume à 50 % du max local">${vol(v)} ml</span>${trend(v, p)}`, ctl(v), alerts(v))}</td>`;
+    `<span title="Volume à 50 % du max local, au moins foie + 2 écarts-types (2,5 SUV sans foie)">${vol(v)}</span>${trend(v, p)}`, ctl(v), alerts(v))}</td>`;
   const pct = (a, b) => a && b && b.suv_max >= 0.5 ? (a.suv_max - b.suv_max) / b.suv_max * 100 : null;
   const dl = v => v == null ? `<td>${L5("—", "", "", "", "")}</td>` : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${L5(`${v > 0 ? "+" : ""}${v.toFixed(0)}`, "", "", "", "")}</td>`;
   $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th>Δ % réf.</th><th>Δ % préc.</th><th><span class="vh">Menu</span></th></tr>` +
@@ -2590,7 +2593,7 @@ function renderFollow() {
     const rel = document.createElement("span");
     rel.className = `rel-${n.pertinence_classe}`; rel.textContent = `pertinence ${n.pertinence} (${n.pertinence_classe})`;
     rel.title = "Indice heuristique (pas une probabilité calibrée ni un avis médical)\n" + n.pertinence_detail.map(relPts).join("\n");
-    row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml.toFixed(1)} ml` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
+    row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : n.vol_ml.toFixed(1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
     for (const [t, i, f] of [["Voir", "eye-line", () => gotoLesion(n)], ["Évolution", "line-chart-line", () => evoPoint(n.peak, "Nouvelle fixation")],
                              ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", () => { fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
       const b = document.createElement("button"); b.className = "ib"; b.dataset.act = i; b.title = t; b.innerHTML = ico(i); b.onclick = f;
@@ -2935,9 +2938,8 @@ async function renderThumbs() {
   const t = await thumbsGet().finally(() => box.removeAttribute("aria-busy"));
   if (t.error || !t.lesions.length) return box.innerHTML = `<p class="hint">${esc(t.error || "Aucune lésion retenue.")}</p>`;
   const view = $("fthumbco").checked ? "coronal" : "axial", vn = view === "axial" ? "axiale" : "coronale";
-  // vignette = bouton : un clic amène les trois coupes au point de la lésion à cette date (goDate)
-  const img = (l, d) => `<button type="button" class="thb" data-l="${esc(l.id)}" data-d="${esc(d)}" title="Aller à ${esc(l.name)} sur la séance du ${esc(d)} (trois coupes)">` +
-    `<img loading="lazy" decoding="async" src="${thumbSrc(l.id, d, view)}" alt="${esc(l.name)}, ${esc(d)} : coupe ${vn} TEP/CT centrée sur la lésion"></button>`;
+  const img = (l, d) => vignette(thumbSrc(l.id, d, view), `${l.name}, ${d} : coupe ${vn} TEP/CT centrée sur la lésion`,
+    `Aller à ${l.name} sur la séance du ${d} (trois coupes)`, { l: l.id, d });
   box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV de l'image (0 → ${$("vmax").value}, curseur « Fenêtre SUV max »), ` +
     `croix au centre ; un clic sur une vignette y amène les trois coupes (la séance de cette date est affichée si elle est dans la liste). « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
@@ -2946,6 +2948,12 @@ async function renderThumbs() {
       `<br><button type="button" class="evob" data-l="${esc(l.id)}" title="Évolution de ${esc(l.name)} à chaque date">Évolution</button></th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
       : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
 }
+// Composant unique des vignettes de la page : un bouton (le clic, géré par le conteneur, lit data-*) autour de l'image ;
+// l'image porte elle-même tranche, SUVmax et date (render.thumb_png)
+function vignette(src, alt, title, data) {
+  return `<button type="button" class="vignette" title="${esc(title)}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(String(v))}"`).join(" ")}>` +
+    `<img loading="lazy" decoding="async" src="${src}" alt="${esc(alt)}"></button>`;
+}
 let thumbsT = null;  // dernière grille /thumbs (positions par date, séances de la liste) : clic sur une vignette, évolution d'une lésion
 const thumbsGet = () => fetch("/thumbs?key=" + fkey).then(x => x.json()).then(t => (thumbsT = t));
 const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`;
@@ -2953,7 +2961,7 @@ $("vmax").addEventListener("change", () => { if (fmap && $("fthumbs").open) rend
 $("fthumbgrid").onclick = e => {
   const ev = e.target.closest("button.evob");
   if (ev) return evoLesion(fmap.lesions.find(l => l.id === ev.dataset.l) || { id: ev.dataset.l, name: ev.dataset.l });
-  const b = e.target.closest("button.thb");
+  const b = e.target.closest("button.vignette");
   if (b && thumbsT) goDate(b.dataset.d, thumbsT.pos?.[b.dataset.d]?.[b.dataset.l], thumbsT.srs?.[b.dataset.d]);
 };
 // Amène les trois coupes au point pos (voxel de la séance de la date d) : sur la séance affichée tout de suite ; sinon la séance
@@ -2973,7 +2981,7 @@ function evoShow(title, hint, items) {  // items : [{date, src ou null, sub, pos
   evoItems = items;
   $("evoh").textContent = title; $("evohint").textContent = hint;
   $("evogrid").innerHTML = items.length ? items.map((it, i) => `<figure>` + (it.src
-      ? `<button type="button" data-i="${i}" title="Afficher la séance du ${esc(it.date)} avec les trois coupes sur ce point"><img src="${it.src}" alt="${esc(title)}, ${esc(it.date)}"></button>`
+      ? vignette(it.src, `${title}, ${it.date}`, `Afficher la séance du ${it.date} avec les trois coupes sur ce point`, { i })
       : `<div class="evonone">${esc(it.none || "hors champ")}</div>`) + `<figcaption><b>${esc(it.date)}</b><br><small>${esc([it.src && it.pos ? `tr. ${it.pos[0] + 1}` : "", it.sub].filter(Boolean).join(" · "))}</small></figcaption></figure>`).join("")
     : `<p class="hint">Aucune date à montrer.</p>`;
   ux2Open("evodlg");
