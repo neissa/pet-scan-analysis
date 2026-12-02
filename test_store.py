@@ -112,3 +112,13 @@ def test_measure_at_excretion_follows_estimated_ureter_not_straight_line():
     assert r["suv_max"] == 8 and "excrétion possible" in r["flags"]
     assert measure_at(suv, sp, far, labels=lab, ureters=ure)["flags"] == []
     assert measure_at(suv, sp, line, labels=lab, ureters=ure)["flags"] == []   # près de la droite, loin du trajet courbe
+
+
+def test_measure_at_volume_floor():
+    suv, sp = np.full((60, 60, 60), 2.0, np.float32), (3.0, 3.0, 3.0)  # fond « foie »
+    suv[28:32, 28:32, 28:32] = 8.0
+    assert abs(measure_at(suv, sp, (30, 30, 30), floor=3.0)["vol_ml"] - 64 * 0.027) < 1e-6
+    faded = measure_at(suv, sp, (10, 10, 10), floor=3.0)  # que du fond : pas de volume, SULpeak gardé
+    assert faded["vol_ml"] is None and "sous le seuil de volume" in faded["flags"] and abs(faded["sul_peak"] - 2.0) < 1e-4
+    leak = measure_at(suv, sp, (30, 30, 30), floor=1.0, pct=10)
+    assert leak["vol_ml"] is None and "volume limité à la fenêtre" in leak["flags"]

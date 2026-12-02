@@ -80,7 +80,7 @@ def heterogeneite(ref, dates):
             if not vb or not vc:
                 cat["non_evaluable"].append(l["name"])
                 continue
-            k = "sul_peak" if min(vb["vol_ml"], vc["vol_ml"]) >= 1.0 else "sul_max"
+            k = "sul_peak" if min(vb["vol_ml"] or 1.0, vc["vol_ml"] or 1.0) >= 1.0 else "sul_max"
             dabs = vc[k] - vb[k]
             pct = dabs / vb[k] * 100 if vb[k] > 0 else 0.0
             cat["hausse" if pct >= 30 and dabs >= 0.8 else "baisse" if pct <= -30 and dabs <= -0.8 else "stable"].append(l["name"])

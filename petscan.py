@@ -544,11 +544,21 @@ def _seg_dist(p, a, b):
     return float(np.linalg.norm(p - a - t * ab))
 
 
+VOL_FLOOR_SUV = 2.5  # plancher du seuil de volume sans référence foie
+BELOW, WINDOW = "sous le seuil de volume", "volume limité à la fenêtre"  # vol_ml None dans les deux cas
+
+
+def vol_floor(liver, factor=1.0):
+    """Plancher (SUV) du seuil de volume d'une lésion suivie : SUL moyen + 2 écarts-types de la référence foie (`liver_reference`)."""
+    return (liver["mean"] + 2 * liver["sd"]) / factor if liver else VOL_FLOOR_SUV
+
+
 def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm=12, grow_mm=60, pct=50,
-               excr_suv=20, excr_mm=20):
+               excr_suv=20, excr_mm=20, floor=VOL_FLOOR_SUV):
     """Mesure d'une lésion mémorisée à la position pos (z,y,x), SANS seuil global : SUVmax dans une boule de radius_mm,
-    voxels des organes PHYSIO exclus (urine de la vessie, reins, cœur, cerveau) ; volume = voxels connexes >= pct % de ce max
-    (fenêtre ±grow_mm) ; SULpeak (boule de 1 cm³) dans ce volume ; organes à ≤ 5 mm (« au contact »). Drapeau « excrétion possible »
+    voxels des organes PHYSIO exclus (urine de la vessie, reins, cœur, cerveau) ; volume = voxels connexes >= max(pct % de ce max,
+    floor) (fenêtre ±grow_mm) ; vol_ml None si le max ne dépasse pas floor (drapeau BELOW, SULpeak dans la boule de radius_mm) ou si
+    la région touche la fenêtre (WINDOW : fuite, non délimitable) ; SULpeak (boule de 1 cm³) dans ce volume ; organes à ≤ 5 mm (« au contact »). Drapeau « excrétion possible »
     (la lésion reste mesurée) si le max dépasse excr_suv ou si le pic est à moins de excr_mm d'un rein, de la vessie ou
     d'un trajet urétéral (`ureter_paths`). None si pos est hors du volume."""
     pos = [int(round(p)) for p in pos]
@@ -570,19 +580,29 @@ def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm
     out = {"suv_max": vmax, "sul_max": vmax * factor, "peak": [int(a + l) for a, l in zip(pk, lo)],
            "dist_mm": float(np.sqrt(sum(((a - ci) * s) ** 2 for a, ci, s in zip(pk, c, spacing)))), "flags": [], "contact": []}
     if vmax <= 0:
-        out.update(sul_peak=0.0, vol_ml=0.0)
+        out.update(sul_peak=0.0, vol_ml=None)
+        out["flags"].append(BELOW)
         return out
-    rl, _ = ndimage.label(w >= pct / 100 * vmax)
-    region = rl == rl[pk]
-    out["vol_ml"] = float(region.sum() * np.prod(spacing) / 1000)
-    if any(np.take(region, [0, -1], axis=a).any() for a in range(3)):
-        out["flags"].append("volume limité à la fenêtre")
+    if vmax <= floor:  # lésion éteinte ou point à côté : un seuil relatif envahirait les tissus normaux
+        region, out["vol_ml"] = near, None
+        out["flags"].append(BELOW)
+    else:
+        rl, _ = ndimage.label(w >= max(pct / 100 * vmax, floor))
+        region = rl == rl[pk]
+        out["vol_ml"] = float(region.sum() * np.prod(spacing) / 1000)
+        if any(np.take(region, [0, -1], axis=a).any() for a in range(3)):
+            out["vol_ml"] = None
+            out["flags"].append(WINDOW)
     ker = _sphere(PEAK_R_MM, spacing, sub=5).astype(np.float32)
     ker /= ker.sum()
     box = tuple(slice(max(0, b.start - k // 2), b.stop + k // 2) for b, k in zip(ndimage.find_objects(region.astype(np.uint8))[0], ker.shape))
     out["sul_peak"] = float(ndimage.correlate(w[box], ker, mode="nearest")[region[box]].max()) * factor
     if lab is not None:
-        ring = ndimage.binary_dilation(region, iterations=max(1, round(5 / min(spacing)))) & ~region  # « au contact » : ≤ ~5 mm
+        core = region
+        if BELOW in out["flags"]:  # pas de contour : contact autour du pic seul
+            core = np.zeros_like(region)
+            core[pk] = True
+        ring = ndimage.binary_dilation(core, iterations=max(1, round(5 / min(spacing)))) & ~core  # « au contact » : ≤ ~5 mm
         out["contact"] = [ORGANS[int(k)][0] for k in np.unique(lab[ring]) if int(k) in ORGANS and k != 10]
         pmm = np.array(out["peak"], float) * spacing
         uri = np.argwhere(np.isin(lab, URINARY))

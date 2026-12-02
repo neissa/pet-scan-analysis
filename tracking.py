@@ -6,7 +6,7 @@ import numpy as np
 
 import relevance
 from compare import refine_shift
-from petscan import analyze, ct_diameter, measure_at, ureter_paths
+from petscan import VOL_FLOOR_SUV, analyze, ct_diameter, measure_at, ureter_paths
 
 
 def origin_of(les, date, is_ref=False):
@@ -68,7 +68,7 @@ def rigid_shift(rigid, shift, vox):
 
 
 def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
-          ref_spacing=None, liver=None, rigid=None, tick=None, why=None, date=None):
+          ref_spacing=None, liver=None, rigid=None, tick=None, why=None, date=None, floor=VOL_FLOOR_SUV):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
     par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
@@ -82,7 +82,8 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     date : date de cette séance : une lésion DÉCOUVERTE à cette date (champ `seen`, voxel exact de l'ajout ; ou voxel mémorisé pour les lésions
     de la 1re séance) est mesurée et placée à son point d'origine tel quel, sans décalage ; les autres sont recentrées depuis leur origine.
     why : `petscan.excluder` ; lésion suivie en zone exclue : raison ajoutée à ses drapeaux ; nouvelle fixation : champ
-    « exclu », placée après les autres (signalée, jamais supprimée)."""
+    « exclu », placée après les autres (signalée, jamais supprimée).
+    floor : plancher (SUV) du seuil de volume (`petscan.vol_floor`)."""
     tick = tick or (lambda step, f: None)
     why = why or (lambda p: None)
     ure = ureter_paths(labels, spacing) if labels is not None else []
@@ -94,7 +95,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
         tick(f"Mesure des lésions ({j + 1} sur {n})…", j / max(n, 1))
         origin = origin_of(les, date, date == m.get("ref_date"))
         if origin is not None:  # séance d'origine : le point découvert, exactement
-            r = _with_ct(measure_at(suv, spacing, [int(v) for v in origin], factor, labels, ure), ctv, spacing)
+            r = _with_ct(measure_at(suv, spacing, [int(v) for v in origin], factor, labels, ure, floor=floor), ctv, spacing)
             if r:
                 r["peak"], r["shift"], r["dist_mm"] = [int(v) for v in origin], [0, 0, 0], 0.0
                 r["flags"] += [w for w in [why(r["peak"])] if w]
@@ -103,7 +104,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
         vox = [v * s for v, s in zip(les["vox"], k)]
         if les["id"] not in cache:
             cache[les["id"]] = local_shift(ct_ref, ctv, rigid_shift(rigid, shift, vox), vox, spacing)
-        r = _with_ct(measure_at(suv, spacing, [v + d for v, d in zip(vox, cache[les["id"]])], factor, labels, ure), ctv, spacing)
+        r = _with_ct(measure_at(suv, spacing, [v + d for v, d in zip(vox, cache[les["id"]])], factor, labels, ure, floor=floor), ctv, spacing)
         if r:
             r["shift"] = [int(v) for v in cache[les["id"]]]
             r["flags"] += [w for w in [why(r["peak"])] if w]
@@ -113,7 +114,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
         tick("Recherche des nouvelles fixations…", None)
         sp = np.array(spacing)
         # une lésion suivie couvre au moins 20 mm autour de son pic (davantage si elle est grosse)
-        found = [(np.array(r["peak"]), max(20.0, 10 * (3 * r["vol_ml"] / (4 * np.pi)) ** (1 / 3) + 10)) for r in rows.values() if r]
+        found = [(np.array(r["peak"]), max(20.0, 10 * (3 * (r["vol_ml"] or 0) / (4 * np.pi)) ** (1 / 3) + 10)) for r in rows.values() if r]
         for les in analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels):
             p = np.array(les["peak"])
             if les["mtv_ml"] < vmin or any(np.linalg.norm((p - f) * sp) < rad for f, rad in found):
@@ -121,7 +122,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
             total += 1
             if len(new) >= NEW_SCAN:  # shortcut: au-delà, comptées sans être mesurées ni dédoublonnées entre elles
                 continue
-            r = measure_at(suv, spacing, p, factor, labels, ure)
+            r = measure_at(suv, spacing, p, factor, labels, ure, floor=floor)
             new.append(relevance.annotate({**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}, {"foie": liver, "hu": _hu_at(ctv, r["peak"])}))
             found.append((np.array(r["peak"]), 20.0))
     return rows, sorted(new, key=lambda n: (bool(n["exclu"]), -n["pertinence"])), total

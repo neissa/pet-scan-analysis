@@ -81,7 +81,7 @@ def _date(d, e, r0, base, valid, warns):
                 "texte": "Aucune lésion de référence utilisable" if not use else "Aucune lésion suivie mesurée à cette date"}
     pick = lambda xs, k: max(xs, key=lambda t: t[1][k])
     tb, tc = pick([(n, vb) for n, vb, _ in use], "sul_peak"), pick(cur, "sul_peak")
-    key = "sul_peak" if min(tb[1]["vol_ml"], tc[1]["vol_ml"]) >= 1.0 else "sul_max"
+    key = "sul_peak" if min(tb[1]["vol_ml"] or 1.0, tc[1]["vol_ml"] or 1.0) >= 1.0 else "sul_max"
     if key == "sul_max":
         tb, tc = pick([(n, vb) for n, vb, _ in use], key), pick(cur, key)
         warns.append(f"{d} : cible de moins de 1 ml, SULpeak non fiable : SULmax utilisé")
@@ -98,7 +98,7 @@ def _date(d, e, r0, base, valid, warns):
         warns.append(f"Cible de référence sous le seuil de mesurabilité PERCIST ({f2(1.5 * lb['mean'] + 2 * lb['sd'])})")
     if any(WIN in v["flags"] for _, vb, vc in use for v in (vb, vc) if v):
         warns.append(f"{d} : volume « limité à la fenêtre » pour au moins une lésion (croissance non évaluée pour elle)")
-    grow = [n for n, vb, vc in use if vc and WIN not in vb["flags"] + vc["flags"]
+    grow = [n for n, vb, vc in use if vc and WIN not in vb["flags"] + vc["flags"] and None not in (vb["vol_ml"], vc["vol_ml"])
             and vc["vol_ml"] >= 1.75 * vb["vol_ml"] and vc["vol_ml"] - vb["vol_ml"] >= 1.0]
     liver = lv or lb
     if news or grow or (dpct >= 30 and dabs >= 0.8):

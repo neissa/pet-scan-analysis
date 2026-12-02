@@ -11,7 +11,7 @@ from compare import estimate_shift, refine_rigid, resample, same_grid
 from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, _f2, build_followup_pdf
 from method_recist import mark_node
 from nodes import node_at
-from petscan import _seg_dist, analyze, excluder, measure_at, ureter_paths
+from petscan import _seg_dist, analyze, excluder, measure_at, ureter_paths, vol_floor
 from render import CMAPS, _add_b, _organ_at_peak, thumb_png
 from thumbs import _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, series_thumb, thumb_crop
 from tracking import NEW_MAX, _hu_at, _vals, _with_ct, origin_info, origin_of, rigid_shift, track
@@ -101,7 +101,7 @@ def _follow(state, vol, key, thr, vmin, q=None):
              "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
     rows, new, total = track(m, suv, spacing, state.sul["factor"], labels, f["shift"], f["ct_ref"], ctv, thr, vmin, f["cache"],
                              sp_ref if regrid else None, _liver_mean(state, vol, labels), f["rigid"], tick,
-                             why=_why(state, vol, labels, q or {}), date=date)
+                             why=_why(state, vol, labels, q or {}), date=date, floor=_floor(state, vol, labels))
     state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
     f["rows"], f["date"] = rows, date
     state.follow = f  # seulement une fois complet : une annulation laisse le suivi précédent intact
@@ -151,13 +151,21 @@ def _lesions(state, vol, thr, q=None):
                                     **({} if nd is None else {"ganglion": node_at(nd, lesion["peak"], spacing) is not None})})
     return les
 
-def _liver_mean(state, vol, labels):
-    """SUL moyen de la référence foie (indice de pertinence) ; None sans organes ou sans foie exploitable."""
+def _liver(state, vol, labels):
+    """Référence foie (`liver_reference`) ; None sans organes ou sans foie exploitable."""
     try:
-        ref = labels is not None and state.liver_ref(vol[0], labels, vol[1])
+        return (labels is not None and state.liver_ref(vol[0], labels, vol[1])) or None
     except Exception:
-        ref = None
+        return None
+
+def _liver_mean(state, vol, labels):
+    """SUL moyen de la référence foie (indice de pertinence) ; None sans foie."""
+    ref = _liver(state, vol, labels)
     return ref["mean"] if ref else None
+
+def _floor(state, vol, labels):
+    """Plancher (SUV) du seuil de volume des lésions suivies sur cette séance."""
+    return vol_floor(_liver(state, vol, labels), state.sul["factor"])
 
 def _suivi(state, vol, spacing):
     """Lésions de la carte suivie appliquée à cette séance : [(pic, ctx suivi de l'indice de pertinence)]."""
@@ -498,7 +506,8 @@ def _ref_post(state, path, req, vol):
     if err:
         return {"error": err}
     ure = ureter_paths(labels, spacing) if labels is not None else []
-    meas = lambda vox: _with_ct(measure_at(suv, spacing, vox, state.sul["factor"], labels, ure), ctv, spacing)
+    floor = _floor(state, vol, labels)
+    meas = lambda vox: _with_ct(measure_at(suv, spacing, vox, state.sul["factor"], labels, ure, floor=floor), ctv, spacing)
     organ = lambda p: _organ_at_peak(labels, spacing, p) if labels is not None else None
     text = lambda v: str(v or "")[:200]
     # drapeau ganglion automatique : ganglion candidat déjà calculé à ≤ 10 mm (le choix manuel prime, `mark_node`)
