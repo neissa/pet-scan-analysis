@@ -249,11 +249,14 @@ async function loadLesions() {
   try { r = await fetch("/lesions?" + qs).then(x => x.json()); } catch { r = { error: "Lésions indisponibles : serveur local injoignable." }; }
   lesG.clear(); $("les").replaceChildren();
   if (!Array.isArray(r)) { $("lesmsg").textContent = r.error || "Lésions indisponibles."; return; }
-  const les = r.filter(l => l.valide !== false);
-  $("lesmsg").textContent = les.length ? `${les.length} lésion${les.length > 1 ? "s" : ""} au seuil de la page principale` : "Aucune lésion au seuil de la page principale.";
+  const vmin = parseFloat(qs.get("vmin") ?? "0.1") || 0;
+  let vals = {};
+  try { vals = JSON.parse(localStorage.getItem(decodeURIComponent(location.hash.slice(1))) || "{}"); } catch {}
+  const les = r.filter(l => l.mtv_ml >= vmin && (vals[l.peak.join(",")] ?? l.valide ?? true));
+  $("lesmsg").textContent = les.length ? `${les.length} lésion${les.length > 1 ? "s" : ""} retenue${les.length > 1 ? "s" : ""} dans la page principale` : "Aucune lésion retenue dans la page principale.";
   les.forEach((l, i) => {
     const rad = Math.max(4, Math.cbrt(3 * l.mtv_ml * 1000 / (4 * Math.PI))), col = new THREE.Color().setHSL(0.16 * (1 - Math.min(1, l.suv_max / U.uVmax.value)), 1, 0.5);
-    const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthTest: false }));
+    const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthTest: false }));
     m.position.set((l.peak[2] + 0.5) * full.x, (l.peak[1] + 0.5) * full.y, (l.peak[0] + 0.5) * full.z);
     m.renderOrder = 1; lesG.add(m);  // après le volume, toujours visibles (repères)
     const li = document.createElement("li"), dot = document.createElement("i"), txt = document.createElement("span"), go = document.createElement("button");
@@ -307,7 +310,8 @@ async function load(first) {
   } catch { return say("Serveur local injoignable : relancez NETScan, puis rouvrez l'avatar.", true); }
   const n = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
   setVolume(h, buf);
-  if (first) { overview(); await loadLesions(); }
+  if (first) overview();
+  await loadLesions();  // relues quand les organes arrivent (champ « organe »)
   if (!h.ct) say("Pas de CT dans cette séance : TEP seul (peau, squelette et organes indisponibles).");
   else if (h.organs === "computing") { say("Organes encore en calcul : nouvel essai automatique dans quelques secondes."); waitOrgans(); }
   else say("");
