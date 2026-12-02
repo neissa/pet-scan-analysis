@@ -575,6 +575,8 @@ def test_thumbnails_per_lesion_and_date_routes_and_pdf():
             g = json.loads(_get(srv, f"/thumbs?key={key}")[1])
             assert g["have"][date] == ["L1"] and g["vmax"] == 8.0
         assert g["dates"] == ["01/04/2026", "01/07/2026"] and set(g["have"]) == set(g["dates"])  # la 1re date reste en mémoire
+        crops = viewer.followup._thumb_grid(state, state.vol, key)["crops"]  # chaque vignette : sa date et le SUVmax de la lésion à cette date
+        assert {d: (c["date"], round(c["suv_max"])) for (d, _), c in crops.items()} == {"01/04/2026": ("01/04/2026", 8), "01/07/2026": ("01/07/2026", 6)}
         for date in g["dates"]:
             for view in ("axial", "coronal"):
                 s, body = _get(srv, f"/thumb?key={key}&lesion=L1&date={date}&view={view}")
@@ -912,15 +914,22 @@ def test_get_routes_table_covers_data_and_mutating_routes():
     assert h.routes["/img"][1] and not h.routes["/status"][1]  # /img exige un volume, /status non
 
 
-def test_thumb_png_writes_slice_number_bottom_right():
+def test_thumb_png_writes_slice_suvmax_and_date_in_corners():
+    """Toute vignette : n° de coupe en bas à droite, SUVmax en bas à gauche, date en haut à droite (« date ? » si inconnue) ;
+    un petit recadrage (séance réduite) est agrandi avant d'écrire."""
     import io
     import numpy as np
     from PIL import Image
-    from render import thumb_png
+    from render import THUMB_MIN_PX, thumb_png
     from thumbs import thumb_crop
+    img = lambda c: np.asarray(Image.open(io.BytesIO(thumb_png(c, "axial", 5.0))).convert("RGB"), int)
     suv = np.zeros((60, 60, 60), np.float32)
-    crop = thumb_crop(suv, None, (2.0, 2.0, 2.0), (30, 30, 30), 1.0)
-    bare = {k: v for k, v in crop.items() if k != "pos"}
-    a, b = (np.asarray(Image.open(io.BytesIO(thumb_png(c, "axial", 5.0))).convert("RGB"), int) for c in (crop, bare))
-    ys, xs = np.nonzero((a != b).any(axis=2))
-    assert len(ys) and ys.min() > a.shape[0] // 2 and xs.min() > a.shape[1] // 2
+    crop = thumb_crop(suv, None, (2.0, 2.0, 2.0), (30, 30, 30), 1.0, "01/04/2026")
+    a = img(crop)
+    h, w = a.shape[:2]
+    for other, (y0, x0) in (({**crop, "pos": [31, 30, 30]}, (h // 2, w // 2)), ({**crop, "suv_max": 2.5}, (h // 2, 0)),
+                            ({**crop, "date": "02/05/2026"}, (0, w // 2)), ({**crop, "date": None}, (0, w // 2))):
+        ys, xs = np.nonzero((img(other) != a).any(axis=2))
+        assert len(ys) and ys.min() >= y0 and xs.min() >= x0 and ys.max() < y0 + h // 2 and xs.max() < x0 + w // 2, other
+    small = thumb_crop(np.zeros((8, 8, 8), np.float32), None, (20.0, 20.0, 20.0), (4, 4, 4), 1.0)
+    assert min(img(small).shape[:2]) >= THUMB_MIN_PX

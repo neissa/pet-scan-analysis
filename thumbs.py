@@ -30,9 +30,10 @@ def _thumb_put(key, date, crops, mark=None, reset=False):
             _THUMBS.popitem(last=False)
 
 
-def thumb_crop(suv, ctv, spacing, peak, suv_max):
+def thumb_crop(suv, ctv, spacing, peak, suv_max, date=None):
     """Coupes axiale et coronale (1 voxel d'épaisseur) d'un cube de ±THUMB_MM centré sur le pic, complété hors du volume
-    (TEP 0, CT −1000) : le pic reste au centre. Quelques dizaines de ko."""
+    (TEP 0, CT −1000) : le pic reste au centre. Quelques dizaines de ko. suv_max (SUVmax de la lésion à cette date) et
+    date sont écrits sur la vignette (`thumb_png`)."""
     n = [max(1, round(THUMB_MM / s)) for s in spacing]
 
     def cut(v, axis, fill):
@@ -43,7 +44,7 @@ def thumb_crop(suv, ctv, spacing, peak, suv_max):
         return np.pad(v[sl], pad, constant_values=fill)
 
     return {"axial": (cut(suv, 0, 0), cut(ctv, 0, -1000)), "coronal": (cut(suv, 1, 0), cut(ctv, 1, -1000)),
-            "spacing": tuple(spacing), "suv_max": float(suv_max), "pos": [int(v) for v in peak]}  # pos : centre, voxel de la séance
+            "spacing": tuple(spacing), "suv_max": float(suv_max), "pos": [int(v) for v in peak], "date": date}  # pos : centre, voxel de la séance
 
 
 def _same_folder(a, b):
@@ -67,7 +68,7 @@ def _full_crop(s, q, search_mm=6):
         if not win.size:
             return None
         peak = [l + int(i) for l, i in zip(lo, np.unravel_index(int(np.argmax(win)), win.shape))]
-        return thumb_crop(suv, z["ct"], sp, peak, float(win.max()))
+        return thumb_crop(suv, z["ct"], sp, peak, float(win.max()), s.get("date"))
     except (OSError, ValueError):
         return None
     finally:
@@ -83,7 +84,7 @@ def series_crop(s, c, vmax):
     suv = s["suv"][cut].astype(np.float32) * SUV_STEP
     ct = None if s["ct"] is None else s["ct"][cut].astype(np.float32) * CT_STEP + CT_LO
     # pos : centre du bloc réduit c en voxels pleine résolution de la séance (à k/2 voxels près)
-    return {**thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax), "pos": [int(a * s["k"] + s["k"] // 2) for a in c]}
+    return {**thumb_crop(suv, ct, sp, [a - l for a, l in zip(c, lo)], vmax, s.get("date")), "pos": [int(a * s["k"] + s["k"] // 2) for a in c]}
 
 
 def series_thumb(s, c, vmax):

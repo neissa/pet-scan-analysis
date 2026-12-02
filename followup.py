@@ -322,10 +322,14 @@ def _thumb_grid(state, vol, key):
     for d, (s, reads) in _srs_reads(state, m).items():  # shortcut: recalculé à chaque appel (cubes de quelques ko), pas de cache
         c = got.setdefault(d, {})
         for i, (v, p, q, exact) in reads.items():
-            if i not in c and p is not None:
-                c[i] = _full_crop(s, q, 0 if exact else 6) or series_crop(s, p, v)
+            if i not in c and p is not None:  # SUVmax écrit : celui relu par la liste (≤ 12 mm), jamais la valeur du seul voxel centré
+                fc = _full_crop(s, q, 0 if exact else 6)
+                c[i] = {**fc, "suv_max": v} if fc else series_crop(s, p, v)
     les = [l for l in m["lesions"] if l.get("status") == "valide"]
-    crops = {(d, l["id"]): c[l["id"]] for d, c in got.items() for l in les if l["id"] in c}
+    # chaque vignette porte sa date et le SUVmax de la lésion à cette date (enregistré dans la carte s'il l'est)
+    rec = lambda d, i: (((m["dates"].get(d) or {}).get("values") or {}).get(i) or {}).get("suv_max")
+    crops = {(d, l["id"]): {**c[l["id"]], "date": d, **({"suv_max": rec(d, l["id"])} if rec(d, l["id"]) is not None else {})}
+             for d, c in got.items() for l in les if l["id"] in c}
     # une SEULE fenêtre SUV pour toutes les vignettes (lésions et dates comparables d'un coup d'œil) : le plus grand SUVmax des recadrages
     gmax = max([c["suv_max"] for c in crops.values()] + [1.0])
     vm = {l["id"]: gmax for l in les}  # "vmaxes" gardé par lésion pour les appelants, identique pour toutes
@@ -401,7 +405,7 @@ def _pdf_sections(state, vol, seances, mode, ids, rel, cmap="hot"):
                    [k for k, l in enumerate(les, 1) if max(abs(a - b) for a, b in zip(l["peak"], p)) <= 1]
             sel.append((near[0], les[near[0] - 1]) if near else (None, None))
     cut = sel[:PDF_LESIONS_MAX]
-    png = lambda s, c, p, v: thumb_png(thumb_crop(s, c, spacing, p, v), "axial", max(v, 1.0), cmap)
+    png = lambda s, c, p, v, d: thumb_png(thumb_crop(s, c, spacing, p, v, d if d != "—" else None), "axial", max(v, 1.0), cmap)
     flags = lambda l: list(l.get("flags") or []) + ([f"physio ({l['physio']})"] if l.get("physio") else []) + \
         (["excrétion possible"] if l.get("excretion") else [])
     row = lambda k, l: {"n": k, "loc": l.get("organe"), "suv_max": l["suv_max"], "sul_peak": l.get("sul_peak"), "vol_ml": l["mtv_ml"],
@@ -414,7 +418,7 @@ def _pdf_sections(state, vol, seances, mode, ids, rel, cmap="hot"):
             d = patient.get("Date de l'examen") or "—"
             out.append({"titre": f"Séance A (affichée) · {d}", "col": d, "total": len(sel), "thumbs": "coupe axiale au pic, fenêtre SUV 0 → SUVmax",
                         "resume": f"SUVmax {_f2(float(suv.max()))} · {len(les)} point(s) de fixation ≥ {_f2(thr)} SUV{statut(d)}",
-                        "rows": None if mode == "aucune" else [gone(k) if l is None else {**row(k, l), "png": png(suv, ctv, l["peak"], l["suv_max"])}
+                        "rows": None if mode == "aucune" else [gone(k) if l is None else {**row(k, l), "png": png(suv, ctv, l["peak"], l["suv_max"], d)}
                                                                for k, l in cut]})
         elif sid == "b":
             cb = state.cmp
@@ -431,7 +435,7 @@ def _pdf_sections(state, vol, seances, mode, ids, rel, cmap="hot"):
                         continue
                     sb = _add_b([{"peak": l["peak"], "suv_max": l["suv_max"]}], cb["suv"], spacing, rel=rel, native=cb.get("native"))[0]["suv_b"]
                     rows.append({"n": k, "loc": l.get("organe"), "suv_max": sb, "delta": (sb - l["suv_max"]) / l["suv_max"] * 100 if l["suv_max"] >= 0.5 else None,
-                                 "png": png(cb["suv"], cb["ctv"], [p + r for p, r in zip(l["peak"], rel)], sb)})
+                                 "png": png(cb["suv"], cb["ctv"], [p + r for p, r in zip(l["peak"], rel)], sb, d)})
             out.append({"titre": f"Séance B (comparaison) · {d}", "col": f"B {d}", "rows": rows, "total": len(sel), "thumbs": "coupe axiale de B au point de A",
                         "resume": f"SUVmax {_f2(float(cb['suv'].max()))}{statut(d)} ; lésions de A relues dans B : SUVmax à ≤ 12 mm du "
                                   "même point (recalage par translation), SULpeak et volume non mesurés"})
