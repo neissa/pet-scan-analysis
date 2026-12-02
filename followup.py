@@ -267,8 +267,8 @@ def _retro(state, m, key, dates, vol):
         out[d] = {**e, "values": vals}
     return out
 
-def _evo(state, vol, p, cmap="hot", vmax=None):
-    """Vignette axiale du point p (voxel de la séance affichée) dans chaque séance prête de la liste, au même point
+def _evo(state, vol, p, cmap="hot", vmax=None, view="axial"):
+    """Vignette (plan `view`) du point p (voxel de la séance affichée) dans chaque séance prête de la liste, au même point
     anatomique (séance affichée -> référence -> séance, `Series.transform`), fenêtre SUV commune : {items [{id, date,
     ref, displayed, can_show, pos (voxel de la séance), suv_max, png (base64) ou None hors champ}], vmax, exact}."""
     se = state.series
@@ -287,7 +287,7 @@ def _evo(state, vol, p, cmap="hot", vmax=None):
     return {"exact": exact, "vmax": vmax, "items": [
         {"id": s["id"], "date": s["date"], "ref": s is r, "displayed": s is disp, "can_show": bool(s["folder"]),
          "pos": crop and crop["pos"], "suv_max": v,
-         "png": crop and base64.b64encode(thumb_png(crop, "axial", vmax, cmap)).decode()} for s, v, crop in got]}
+         "png": crop and base64.b64encode(thumb_png(crop, view, vmax, cmap)).decode()} for s, v, crop in got]}
 
 # --- vignettes par lésion : grille (lésions retenues × dates) et planche du PDF ---
 def _thumb_grid(state, vol, key):

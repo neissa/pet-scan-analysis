@@ -98,6 +98,8 @@ def test_point_evolution_aligned_across_series_and_thumb_positions(monkeypatch):
         assert abs(a["suv_max"] - 8) <= 0.1 and abs(b["suv_max"] - 6) <= 0.1 and abs(r["vmax"] - 8) <= 0.1
         assert all(base64.b64decode(i["png"]).startswith(PNG) for i in r["items"])
         assert _get(srv, "/srs/evo?c=40,45,30&cmap=evil")[0] == 400
+        assert _get(srv, "/srs/evo?c=40,45,30&view=oblique")[0] == 400
+        assert json.loads(_get(srv, "/srs/evo?c=40,45,30&view=sagittal")[1])["items"][0]["png"]
         key = _post(srv, "/ref/define", {"lesions": [{"vox": [40, 45, 30]}]})["key"]
         g = json.loads(_get(srv, f"/thumbs?key={key}")[1])
         assert g["srs"] == {"01/04/2026": "1", "01/07/2026": "2"} and g["pos"]["01/04/2026"]["L1"] == [40, 45, 30], g

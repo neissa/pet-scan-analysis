@@ -156,7 +156,7 @@ def test_plus_button_adds_validated_lesion():
 
 
 def test_evolution_popup_captions_show_slice_number():
-    assert "`tr. ${it.pos[0] + 1}`" in PAGE
+    assert "`${abbr} ${it.pos[axis] + 1}`" in PAGE and 'id="evoplane"' in PAGE
 
 
 def test_followed_card_click_without_measure_still_moves_or_says_why():

@@ -768,7 +768,7 @@ def make_handler(state):
         def _get_thumb(self, q, vol):
             g = followup._thumb_grid(state, vol, q["key"])
             crop = g and g["crops"].get((q["date"], q["lesion"]))
-            if not crop or q.get("view", "axial") not in ("axial", "coronal") or q.get("cmap", "hot") not in CMAPS:
+            if not crop or q.get("view", "axial") not in ("axial", "coronal", "sagittal") or q.get("cmap", "hot") not in CMAPS:
                 return self._json({"error": "Vignette indisponible : appliquez le suivi à cette séance pour la créer."}, 404)
             try:  # fenêtre SUV de l'image affichée (curseur de la page) ; à défaut, la fenêtre commune des vignettes
                 vm = min(max(float(q["vmax"]), 0.5), 100.0) if "vmax" in q else g["vmaxes"].get(q["lesion"], g["vmax"])
@@ -909,9 +909,10 @@ def make_handler(state):
 
         @route("/srs/evo", vol=True)  # évolution d'un point de la séance affichée (c = z,y,x) dans les séances de la liste
         def _get_srs_evo(self, q, vol):
-            if q.get("cmap", "hot") not in CMAPS:
+            view = q.get("view", "axial")
+            if q.get("cmap", "hot") not in CMAPS or view not in ("axial", "coronal", "sagittal"):
                 return self.send_error(400)
-            return self._json(followup._evo(state, vol, self._off(q, "c", 100_000), q.get("cmap", "hot"), float(q.get("vmax") or 0)))
+            return self._json(followup._evo(state, vol, self._off(q, "c", 100_000), q.get("cmap", "hot"), float(q.get("vmax") or 0), view))
 
         @route("/follow", vol=True)
         def _get_follow(self, q, vol):

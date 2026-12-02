@@ -591,7 +591,8 @@ def test_thumbnails_per_lesion_and_date_routes_and_pdf():
                 s, body = _get(srv, f"/thumb?key={key}&lesion=L1&date={date}&view={view}")
                 assert s == 200 and body.startswith(PNG)
         assert _get(srv, f"/thumb?key={key}&lesion=L9&date=01/04/2026")[0] == 404
-        assert _get(srv, f"/thumb?key={key}&lesion=L1&date=01/04/2026&view=sagittal")[0] == 404
+        assert _get(srv, f"/thumb?key={key}&lesion=L1&date=01/04/2026&view=sagittal")[1].startswith(PNG)
+        assert _get(srv, f"/thumb?key={key}&lesion=L1&date=01/04/2026&view=oblique")[0] == 404
         assert json.loads(_get(srv, "/thumbs?key=nimporte")[1])["error"]
         c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
         c.request("POST", "/followup.pdf", body=json.dumps({"key": key}), headers={"Host": f"127.0.0.1:{srv.server_port}"})

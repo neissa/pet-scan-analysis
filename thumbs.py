@@ -31,7 +31,7 @@ def _thumb_put(key, date, crops, mark=None, reset=False):
 
 
 def thumb_crop(suv, ctv, spacing, peak, suv_max, date=None):
-    """Coupes axiale et coronale (1 voxel d'épaisseur) d'un cube de ±THUMB_MM centré sur le pic, complété hors du volume
+    """Coupes axiale, coronale et sagittale (1 voxel d'épaisseur) d'un cube de ±THUMB_MM centré sur le pic, complété hors du volume
     (TEP 0, CT −1000) : le pic reste au centre. Quelques dizaines de ko. suv_max (SUVmax de la lésion à cette date) et
     date sont écrits sur la vignette (`thumb_png`)."""
     n = [max(1, round(THUMB_MM / s)) for s in spacing]
@@ -44,6 +44,7 @@ def thumb_crop(suv, ctv, spacing, peak, suv_max, date=None):
         return np.pad(v[sl], pad, constant_values=fill)
 
     return {"axial": (cut(suv, 0, 0), cut(ctv, 0, -1000)), "coronal": (cut(suv, 1, 0), cut(ctv, 1, -1000)),
+            "sagittal": (cut(suv, 2, 0), cut(ctv, 2, -1000)),
             "spacing": tuple(spacing), "suv_max": float(suv_max), "pos": [int(v) for v in peak], "date": date}  # pos : centre, voxel de la séance
 
 

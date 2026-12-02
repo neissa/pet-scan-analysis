@@ -37,6 +37,7 @@ import calc_cache
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid
 from patient import pet_files_of, read_patient_info, read_sul
 from petscan import _headers, _headers_cache, ct_choices, ct_series, default_ct_uid, load_ct, load_suv
+import store
 from store import date_key
 
 SERIES_MAX = 16                     # séances au plus dans la liste
@@ -280,8 +281,21 @@ class Series:
                     return False
             self.ref_id = sid
             self.rev += 1
+            # choix gardé par patient (store) pour les prochains lancements ; « Automatique » l'oublie
+            picked = [(s["pid"], s["date"])] if sid is not None else [(p, None) for p in {x["pid"] for x in self.items}]
+        for pid, date in picked:
+            if sid is None or date:
+                store.set_align_ref(pid, date)
         self._kick()
         return True
+
+    def _restore_ref(self, s):
+        """Séance dont la date et le patient viennent d'être connus : redevient la référence si elle avait été choisie."""
+        if s["date"] and store.align_ref(s["pid"]) == s["date"]:
+            with self._lock:
+                if self.ref_id is None and not s["removed"]:
+                    self.ref_id = s["id"]
+                    self.rev += 1
 
     def retry(self, sid):
         """Relance la lecture (erreur, annulée) ou l'alignement (annulé, en erreur) d'une séance."""
@@ -428,6 +442,7 @@ class Series:
                 ctv = load_ct(folder, suv.shape, sp, origin, uid, cts, prog(0.7, 0.95, "Lecture du CT"))
                 # tout ce que viewer.State._load lirait : la séance s'affiche ou se compare ensuite sans relire le dossier
                 full = {"suv": suv, "spacing": sp, "ct": ctv, "patient": pat, "sul": read_sul(folder), "origin": origin, "cts": cts, "uid": uid}
+        self._restore_ref(s)
         self._check(s)
         if hit is not None:  # déjà lue et réduite lors d'une session précédente : pas de relecture DICOM (le volume complet
             q, c, meta = hit  # est relu à l'affichage de la séance, comme quand le pool l'a lâché)

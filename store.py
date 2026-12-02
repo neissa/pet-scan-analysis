@@ -202,6 +202,37 @@ def export_map(key, dossier=False):
     return out
 
 
+def _ref_id(pid):
+    """Clé du patient pour la référence d'alignement choisie : empreinte de la séance (series._pid) resalée localement."""
+    return hashlib.sha256(f"{_salt(True)}\0{pid}".encode()).hexdigest()
+
+
+def align_ref(pid):
+    """Date de la séance choisie comme référence d'alignement pour ce patient, ou None (aussi hors session ou verrouillé)."""
+    try:
+        if not pid or not session_ok(_S["token"], touch=False):
+            return None
+        refs = config().get("align_ref")
+        return refs.get(_ref_id(pid)) if refs else None
+    except Locked:
+        return None
+
+
+def set_align_ref(pid, date):
+    """Mémorise (date) ou oublie (None) la référence choisie ; rien sans identifiant patient, ni hors session ou verrouillé."""
+    try:
+        if not pid or not session_ok(_S["token"], touch=False):
+            return
+        refs = dict(config().get("align_ref") or {})
+        if date is None and not refs:
+            return  # rien à oublier : pas d'écriture
+        k = _ref_id(pid)
+        refs.pop(k, None) if date is None else refs.update({k: date})
+        set_config(align_ref=refs)
+    except Locked:
+        pass
+
+
 def date_key(d):
     """« JJ/MM/AAAA » -> tri chronologique."""
     p = str(d).split("/")

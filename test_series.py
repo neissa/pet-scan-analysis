@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 import series
+import store
 from compare import shift_volume
 from test_compare import phantom
 from test_viewer import _get, _mm_session, _post, _server, _wait
@@ -98,6 +99,25 @@ def test_sort_reference_alignment_incremental_and_no_ct(monkeypatch):
     q = _q(se, se.get("2"), [p + c for p, c in zip(LES, ds["01/09/2026"])])   # point de la nouvelle référence -> séance du 01/03
     assert max(abs(a - b) for a, b in zip(q, LES)) <= 2, q
     assert not se.set_ref("999") and se.set_ref(None) and _idle(se)["ref"] == "2"
+
+
+def test_chosen_reference_is_remembered_and_automatic_forgets_it():
+    def load():
+        se = State().series
+        for date in ("01/03/2026", "01/06/2026"):
+            suv, ct = _sess((0, 0, 0))
+            se.add(None, (suv, (2.0, 2.0, 2.0), ct, _pat(date)))
+        return se, _idle(se)
+    se, st = load()
+    assert st["ref_auto"] and se.set_ref("2")
+    _idle(se)
+    se, st = load()                                    # nouveau lancement : le choix revient
+    assert not st["ref_auto"] and st["ref"] == "2"
+    blob = (store.DIR / "config.json").read_text(encoding="utf-8")
+    assert "PH-0001" not in blob and se.get("2")["pid"] not in blob   # empreinte resalée, jamais l'identité
+    assert se.set_ref(None)
+    _idle(se)
+    assert load()[1]["ref_auto"]
 
 
 def test_default_reference_is_oldest_of_the_largest_grid_group():

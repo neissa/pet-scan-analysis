@@ -298,7 +298,7 @@ def thumb_png(crop, view, vmax, cmap="hot"):
     # toujours : n° de la coupe montrée (à partir de 1, comme l'écran) en bas à droite, SUVmax de la lésion à cette date
     # en bas à gauche, date en haut à droite ; jamais d'identité
     v = crop.get("suv_max")
-    return _png(_corner_text(rgb, {"br": str(crop["pos"][0 if view == "axial" else 1] + 1) if "pos" in crop else "?",
+    return _png(_corner_text(rgb, {"br": str(crop["pos"][AXIS[view]] + 1) if "pos" in crop else "?",
                                    "bl": "SUVmax " + (f"{v:.2f}".replace(".", ",") if v is not None else "?"),
                                    "tr": crop.get("date") or "date ?"}))
 
