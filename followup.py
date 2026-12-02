@@ -527,7 +527,7 @@ def _ref_post(state, path, req, vol):
             lid = f"L{len(lesions) + 1}"
             lesions.append({"id": lid, "name": text(v.get("name")) or lid, "note": "", "status": "valide", "vox": r["peak"],
                             "mm": to_mm(r["peak"], state.origin, spacing), "organe": organ(r["peak"]), "since": date,
-                            "seen": {date: [int(c) for c in r["peak"]]}})  # seen : voxel exact de la séance où la lésion est découverte
+                            "seen": {date: [int(c) for c in v["vox"]]}})  # seen : point choisi dans la séance où la lésion est découverte (comme « add »)
             node(lesions[-1], r["peak"])
             values[lid] = _vals(r)
             crops[lid] = thumb_crop(suv, ctv, spacing, r["peak"], r["suv_max"])
