@@ -54,6 +54,7 @@ Lancer depuis la racine : `viewer.py` relit `index.html` et `avatar.html` à cha
 ## Routeur de travail (modèles et agents)
 
 - **Planification** : la session principale planifie avec **Sonnet, effort moyen**. Elle ne code pas elle-même les tâches indépendantes : elle les confie à des agents.
+- **Lecture seule** : toute tâche qui ne modifie rien (chercher, lire, lister les appelants, résumer) va à l'agent **`lecteur`** (`.claude/agents/lecteur.md`, Haiku) ; pas de worktree pour lui.
 - **Exécution** : chaque agent travaille dans **son propre worktree** (`isolation: "worktree"`), avec **Haiku, effort élevé**. Deux agents ne touchent jamais les mêmes fichiers.
 - **Escalade** : si le sujet est **complexe** (plusieurs modules, algorithme délicat, conception) ou après **2 échecs** sur le même objectif, la tâche passe à **Opus, effort moyen** (agent ou session).
 - **Boucle de base de tout plan** :
