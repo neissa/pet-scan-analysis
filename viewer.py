@@ -1134,7 +1134,7 @@ def make_handler(state):
         def _locked(self, path=None):
             if path == "/refs":  # lu à chaque séance : liste vide plutôt qu'une erreur
                 return self._json({"current": None, "refs": [], "locked": True})
-            return self._json({"error": "Données verrouillées : saisissez la phrase secrète dans l'onglet Données, puis réessayez.", "locked": True}, 423)
+            return self._json({"error": "Données verrouillées : saisissez la phrase secrète dans Réglages › Données enregistrées, puis réessayez.", "locked": True}, 423)
 
         def _secu_post(self, path):
             token, tok = self._token(), None

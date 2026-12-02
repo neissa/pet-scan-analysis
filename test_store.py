@@ -20,6 +20,12 @@ def test_migration_of_recent_then_old_file_removed():
     assert store.recent() == ["/c", "/a", "/b"]
 
 
+def test_old_pending_status_read_as_valid():
+    k = store.patient_key({"Identifiant": "ID-1", "Naissance": "01/01/1970"}, create=True)
+    store.save_map(k, {"lesions": [{"id": "L1", "status": "a_valider"}, {"id": "L2", "status": "exclu"}]})
+    assert [l["status"] for l in store.load_map(k)["lesions"]] == ["valide", "exclu"]
+
+
 def test_pseudonym_stable_distinct_and_no_identity_in_files():
     p1 = {"Nom": "Alice TEST", "Identifiant": "ID-123456", "Naissance": "02/03/1961"}
     p2 = {**p1, "Identifiant": "ID-654321"}

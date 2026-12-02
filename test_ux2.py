@@ -51,20 +51,42 @@ def test_threshold_gear_and_exclusions_layout():
     """Roue à côté du seuil (ouvre les réglages), zones exclues après le seuil et contenant « Masquer les excrétions »."""
     sec = PAGE[PAGE.index("<summary>Points de fixation</summary>"):]
     assert sec.index('id="thrgear"') < sec.index('id="detset"') < sec.index('id="exclset"') < sec.index('id="tbl"')
-    ex = sec[sec.index('id="exclset"'):sec.index("</section>", sec.index('id="exclset"'))]
+    ex = sec[sec.index('id="exclset"'):sec.index("</details>", sec.index('id="exclset"'))]
     assert 'id="card-seuil"' in sec and sec.index('id="card-seuil"') < sec.index('id="thrgear"')
     assert 'id="hidephysio"' in ex and 'id="exedge"' in ex and 'id="exbone"' in ex and 'id="exspleen"' in ex
 
 
-def test_shortcuts_tab_replaces_help_dialog():
-    """Onglet « Raccourcis » dans la même rangée que les autres ; ancien dialogue et son bouton supprimés ; texte d'usage déplacé."""
+def test_tabs_and_settings_dialogs():
+    """Onglets Image, Fixations, Lésions suivies, Suivi (dans cet ordre) ; Raccourcis et Données sortis du panneau, en modales
+    ouvertes par la roue des réglages (et la touche ?), hors du panneau latéral (qui peut être masqué)."""
     tabs = PAGE[PAGE.index('role="tablist" aria-label="Panneau"'):PAGE.index('id="vgrip"')]
-    for t in ("image", "lesions", "suivi", "donnees", "raccourcis"):
-        assert f'data-tab="{t}"' in tabs, t
+    assert [t for t in ("image", "lesions", "suivies", "suivi") if f'data-tab="{t}"' in tabs] == ["image", "lesions", "suivies", "suivi"]
+    assert tabs.index('data-tab="lesions"') < tabs.index('data-tab="suivies"') < tabs.index('data-tab="suivi"')
+    assert ">Fixations<" in tabs and 'data-tab="donnees"' not in tabs and 'data-tab="raccourcis"' not in tabs
     assert 'id="keyhelp"' not in PAGE and 'id="keysbtn"' not in PAGE and "openHelp" not in PAGE
+    aside = PAGE[PAGE.index('id="inspector"'):PAGE.index("</aside>")]
+    for d in ("pane-raccourcis", "pane-donnees"):
+        assert f'<dialog id="{d}" class="ux2-dlg"' in PAGE and f'id="{d}"' not in aside, d
     pane = PAGE[PAGE.index('id="pane-raccourcis"'):]
-    pane = pane[:pane.index("</section>")]
+    pane = pane[:pane.index("</dialog>")]
     assert 'id="keylist"' in pane and "Molette sur une image" in pane
+    menu = PAGE[PAGE.index('id="settings"'):PAGE.index("</header>")]
+    assert 'id="gotodata"' in menu and 'id="gotokeys"' in menu
+    assert 'ux2Open("pane-donnees")' in PAGE and 'ux2Open("pane-raccourcis")' in PAGE and "dataopen" not in PAGE
+
+
+def test_fixations_tab_validate_session_and_followed_card():
+    """Zones exclues et carte « Lésions suivies » repliées dans Fixations ; une seule carte, déplacée ouverte dans l'onglet
+    Lésions suivies ; le bouton du bas applique et enregistre le suivi avant de passer à la séance suivante, jamais après un échec."""
+    assert '<details class="card subsec" id="exclset">' in PAGE and '<details class="card subsec" id="card-ref" hidden>' in PAGE
+    assert PAGE.count('id="card-ref"') == 1 and PAGE.count('id="reftbl"') == 1 and 'id="pane-suivies"' in PAGE
+    assert '$("pane-suivies").prepend(c); c.open = true;' in PAGE and '$("lescount").before(c); c.open = refOpen;' in PAGE
+    assert ">Valider la séance et appliquer le suivi<" in PAGE
+    nxt = PAGE[PAGE.index("async function goNext"):PAGE.index("async function rerunRef")]
+    assert nxt.index("applyFollow(false)) return") < nxt.index('"/ref/record"') < nxt.index("markReviewed()") < nxt.index("nextSess()")
+    assert "b.dataset.busy" in nxt and "finally" in nxt
+    assert "a_valider" not in PAGE and "pendingN" not in PAGE and '$("fapply").disabled = !has || !frefsN;' in PAGE
+    assert 'id="fstep4"' in PAGE and 'id="fstep5"' not in PAGE
     img = PAGE[PAGE.index('id="pane-image"'):]
     assert "Molette sur une image" not in img[:img.index("</section>")]
 
@@ -101,7 +123,7 @@ def test_threshold_status_block():
     assert 'id="ux2-thr" class="ux2-thr" aria-live="polite" aria-busy="false"' in PAGE
     assert "@media (prefers-reduced-motion: reduce) { .ux2-indet i { animation: none" in PAGE
     for s in ("Calcul du seuil PERCIST en cours : segmentation du foie", "Seuil utilisé : ", "PERCIST : 1,5 × ",
-              "Référence foie indisponible → seuil manuel", "Détection des lésions…", "détectée"):
+              "Référence foie indisponible → seuil manuel", "Détection des fixations…", "détectée"):
         assert s in PAGE, s
 
 

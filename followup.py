@@ -388,7 +388,7 @@ def _pdf_sections(state, vol, seances, mode, ids, rel, cmap="hot"):
             st = {x["date"]: f"{x['libelle']} ({x['statut']})" for x in methods.avis(m, dates).get("details", []) if "date" in x}
             dates = _retro(state, m, key, dates, vol)  # après l'avis : valeurs relues affichées, jamais comptées
     except store.Locked:
-        lock = "Carte de suivi non lue : données verrouillées (onglet Données)."
+        lock = "Carte de suivi non lue : données verrouillées (Réglages › Données enregistrées)."
     statut = lambda d: f" · statut : {st[d]}" if d in st else ""
     if mode == "toutes":
         sel = list(enumerate(les, 1))
@@ -512,7 +512,7 @@ def _ref_post(state, path, req, vol):
             if r is None:
                 continue
             lid = f"L{len(lesions) + 1}"
-            lesions.append({"id": lid, "name": text(v.get("name")) or lid, "note": "", "status": "a_valider" if req.get("pending") else "valide", "vox": r["peak"],
+            lesions.append({"id": lid, "name": text(v.get("name")) or lid, "note": "", "status": "valide", "vox": r["peak"],
                             "mm": to_mm(r["peak"], state.origin, spacing), "organe": organ(r["peak"]), "since": date,
                             "seen": {date: [int(c) for c in r["peak"]]}})  # seen : voxel exact de la séance où la lésion est découverte
             node(lesions[-1], r["peak"])
@@ -541,8 +541,7 @@ def _ref_post(state, path, req, vol):
     elif req["op"] == "add":  # point courant de la séance affichée (clic, ou nouvelle fixation validée)
         cur = [int(v) for v in req["vox"]]
         lid = f"L{1 + max([int(l['id'][1:]) for l in m['lesions']] or [0])}"
-        # pending : lésion à valider avant « Appliquer le suivi » (comptée par aucun avis tant qu'elle n'est pas « valide »)
-        les = {"id": lid, "name": text(req.get("name")) or lid, "note": "", "status": "a_valider" if req.get("pending") else "valide",
+        les = {"id": lid, "name": text(req.get("name")) or lid, "note": "", "status": "valide",
                "organe": organ(cur), "since": date, "seen": {date: cur}}  # seen : voxel exact dans la séance d'où la lésion est ajoutée (vignette fidèle)
         node(les, cur)
         if date == m["ref_date"]:

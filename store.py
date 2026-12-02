@@ -161,7 +161,11 @@ def _pfile(key):
 
 
 def load_map(key):
-    return _read(_pfile(key), None)
+    m = _read(_pfile(key), None)
+    for l in (m or {}).get("lesions", []):  # ancien statut « à valider » (retiré) : une lésion de la carte est validée
+        if l.get("status") == "a_valider":
+            l["status"] = "valide"
+    return m
 
 
 def save_map(key, m):

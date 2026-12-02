@@ -42,9 +42,9 @@ def test_ab_flip():
 
 
 def test_keyboard_shortcuts_and_help():
-    """Touche ? : onglet « Raccourcis » du panneau listant les raccourcis ; touches de lecture câblées ; jamais pendant la saisie ni avec Ctrl / Alt / Cmd."""
-    assert 'id="tab-raccourcis"' in PAGE and 'id="pane-raccourcis"' in PAGE and 'id="keylist"' in PAGE
-    assert 'if (e.key === "?") { e.preventDefault(); return ux2ShowKeys(); }' in PAGE and 'selectTab("raccourcis", true)' in PAGE
+    """Touche ? : modale « Raccourcis » listant les raccourcis ; touches de lecture câblées ; jamais pendant la saisie ni avec Ctrl / Alt / Cmd."""
+    assert '<dialog id="pane-raccourcis"' in PAGE and 'id="keylist"' in PAGE
+    assert 'if (e.key === "?") { e.preventDefault(); return ux2ShowKeys(); }' in PAGE and 'ux2Open("pane-raccourcis")' in PAGE
     assert "e.ctrlKey || e.metaKey || e.altKey || typing(e.target)" in PAGE
     for k in ("j:", "k:", "b:", "n:", "r:", "m:", '"+":', '"-":', '"<":', '">":', "ArrowUp:", "PageDown:", "Digit0:", "Digit4:"):
         assert k in PAGE, k
