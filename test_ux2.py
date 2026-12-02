@@ -124,7 +124,7 @@ def test_lesions_tab_shows_origin_and_followed_evolution():
 
 def test_followed_card_shows_origin():
     card = PAGE[PAGE.index("function renderRefCard"):PAGE.index("async function addRef")]
-    assert "originTxt(r.l)" in card
+    assert "originTxt(r.l)" in card and 'data-op="evo"' in card and "evoLesion(r.l)" in card
 
 
 def test_plus_button_adds_validated_lesion():
