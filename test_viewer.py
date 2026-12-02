@@ -504,6 +504,9 @@ def test_follow_across_grid_spacings_resamples_reference_ct():
         assert a["details"][-1]["provisoire"] and any(w.startswith("01/07/2026 : grille différente") for w in a["avertissements"]), a
         assert f["rigid"]["applied"] is False and f["rigid"]["after"] >= f["rigid"]["before"] - 0.01, f["rigid"]  # translation pure : inchangé
         assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}
+        assert _post(srv, "/ref/update", {"key": key, "op": "pe_non_cible", "date": "01/07/2026", "value": True})["ok"]
+        assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}   # remesurer garde le jugement du lecteur
+        assert json.loads(_get(srv, f"/ref?key={key}")[1])["dates"]["01/07/2026"]["pe_non_cible"] is True
         assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": r["peak"]})["ok"]   # ramené sur la grille de la référence
         les = json.loads(_get(srv, f"/ref?key={key}")[1])["lesions"]
         assert max(abs(a - b) for a, b in zip(les[1]["vox"], les[0]["vox"])) <= 1, les

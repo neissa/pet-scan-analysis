@@ -546,7 +546,8 @@ def _ref_post(state, path, req, vol):
     if path == "/ref/record":
         if not followed:
             return {"error": "Suivi pas encore appliqué à cette séance : cliquez d'abord sur « Appliquer le suivi »."}
-        m["dates"][date] = {"shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing), "values": {k: _vals(r) for k, r in f["rows"].items()},
+        kept = {k: v for k, v in m["dates"].get(date, {}).items() if k == "pe_non_cible"}  # jugement du lecteur : survit à la remesure
+        m["dates"][date] = {**kept, "shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing), "values": {k: _vals(r) for k, r in f["rows"].items()},
                          **_cond(state, vol, labels)}
         for l in m["lesions"]:
             if f["rows"].get(l["id"]):

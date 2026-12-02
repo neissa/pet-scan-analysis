@@ -834,6 +834,7 @@
            déplacée ouverte dans l'onglet « Lésions suivies » (selectTab) ===== -->
       <details class="card subsec" id="card-ref" hidden><summary><h3 id="h-ref">Lésions suivies <span id="refn"></span></h3></summary>
         <div class="btns"><button type="button" id="refrerun" class="ib" title="Relance l'analyse des lésions suivies sur la séance affichée : recalage, mesures, positions et vignettes sont refaits" aria-label="Relancer l'analyse des lésions suivies">↻ Relancer</button></div>
+        <div class="lnav" data-nav="ref"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Lésion suivie précédente" title="Lésion précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Lésion suivie suivante" title="Lésion suivante (J)">▶</button></div>
         <div class="tscroll"><table id="reftbl" aria-label="Lésions suivies sur cette séance"></table></div>
         <p class="hint" id="refhint"></p>
       </details>
@@ -2453,6 +2454,7 @@ function renderRefCard() {
       await showMap();
     };
   }
+  navSync("ref", rows);
   $("refhint").textContent = fres || rp.some(r => r.peak) ? "Une lésion suivie reste listée même si elle n'est pas détectée sur cette séance : ses mesures viennent du suivi."
     : "« Valider la séance et appliquer le suivi » (bas de l'onglet Fixations) mesure ces lésions sur cette séance ; « Relancer » refait le suivi.";
 }
@@ -2509,6 +2511,7 @@ function renderSteps() {
   const nReady = poolSorted().length, rv = revSet(), reviewed = poolSorted().filter(s => rv.has(s.date)).length;
   const click = id => () => $(id).click();
   renderCover(rv);
+  const complete = has && fmap.dates_sorted.every(d => fmap.lesions.every(l => lesStatus(l) === "exclu" || l.id in (fmap.dates[d].values || {})));
   // par étape : [état, raison, libellé du bouton d'action, action, bouton ciblé (désactivé avec lui)]
   const st = [
     flocked ? ["bloq", "données verrouillées (Réglages › Données enregistrées)"]
@@ -2519,7 +2522,7 @@ function renderSteps() {
       : reviewed >= nReady ? ["fait", `${nReady} séances validées : suivi appliqué et enregistré`]
       : ["cours", `${reviewed} séance${reviewed > 1 ? "s" : ""} validée${reviewed > 1 ? "s" : ""} sur ${nReady} : valider la séance affichée y applique le suivi, puis passe à la suivante`, "Valider la séance", () => { $("tab-lesions").click(); goNext(); }, "tofollow"],
     !has || nReady < 2 ? ["bloq", !has ? "aucune lésion suivie" : "il faut au moins deux séances"]
-      : dates >= nReady ? ["fait", "toutes les séances sont recalées, mesurées et enregistrées"]
+      : dates >= nReady && complete ? ["fait", "toutes les séances sont recalées, mesurées et enregistrées"]
       : ["cours", "recaler chaque séance, mesurer les lésions suivies (recentrées depuis leur séance d'origine) et enregistrer", "Appliquer le suivi", click("fapply"), "fapply"],
     !has ? ["bloq", "aucune lésion suivie"] : dates >= 2 ? ["fait", "avis par séance, global et dernière séance disponibles"] : ["bloq", "une seule date enregistrée"]];
   const WORD = { fait: "Fait", cours: "En cours", bloq: "Bloquée" };
@@ -2565,13 +2568,14 @@ function renderFollow() {
     `<span title="Volume à 50 % du max local, au moins foie + 2 écarts-types (2,5 SUV sans foie)">${vol(v)}</span>${trend(v, p)}`, ctl(v), alerts(v))}</td>`;
   const pct = (a, b) => a && b && b.suv_max >= 0.5 ? (a.suv_max - b.suv_max) / b.suv_max * 100 : null;
   const dl = v => v == null ? `<td>${L5("—", "", "", "", "")}</td>` : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${L5(`${v > 0 ? "+" : ""}${v.toFixed(0)}`, "", "", "", "")}</td>`;
+  const iref = cols.findIndex(c => c.d === fmap.ref_date);  // dates triées : la référence n'est pas forcément la 1re
   $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th>Δ % réf.</th><th>Δ % préc.</th><th><span class="vh">Menu</span></th></tr>` +
     fmap.lesions.map((l, i) => {
       const vs = cols.map(c => c.vals[l.id]), k = vs.map((v, j) => v ? j : -1).filter(j => j >= 0), last = vs[k[k.length - 1]];
       const sub = [l.organe, l.ganglion ? (l.ganglion_auto ? "ganglion (auto, à confirmer)" : "ganglion") : "", l.since !== fmap.ref_date ? "depuis " + l.since : ""].filter(Boolean).join(" · ");
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
         `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, '<span class="lab">SULpeak</span>', '<span class="lab">Volume</span>', '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
-        vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean))).join("") + dl(k.length > 1 ? pct(last, vs[0]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
+        vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean))).join("") + dl(k.length > 1 ? pct(last, vs[iref] || vs[k[0]]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
         `<td class="ok"><button data-op="menu" class="ib" aria-haspopup="menu" title="Actions" aria-label="Actions de ${esc(l.name)}">☰</button></td></tr>`;
     }).join("");
   for (const tr of $("ftbl").querySelectorAll("tr.les")) {
@@ -3224,13 +3228,14 @@ for (const id of ["exedge", "exheadmm", "exhead"]) $(id).oninput = () => {
 // seq : ordre figé au début de la navigation ; il n'est pas refait pendant un saut (le tri « Dist. » change à chaque point visité),
 // seulement quand le tableau change pour une autre raison (tri, filtre, seuil, clic sur une ligne).
 const NAV = {
+  ref: { box: "reftbl", what: "Lésion suivie", go: r => gotoRef(r), tip: r => r.l.name },
   les: { box: "tbl", what: "Point de fixation", go: l => gotoLesion(l), tip: l => `SUVmax ${n2(l.suv_max)}${l.organe ? ", " + l.organe : ""}` },
   node: { box: "nodetbl", what: "Ganglion candidat", go: n => gotoLesion({ peak: n.centre.map(Math.round) }), tip: n => `${n.chaine}, petit axe ${n1(n.petit_axe_mm)} mm` },
   new: { box: "fnew", what: "Nouvelle fixation", go: n => gotoLesion(n), tip: n => `SUVmax ${n2(n.suv_max)}` },
 };
 for (const n of Object.values(NAV)) Object.assign(n, { seq: [], rows: [], cur: null });
 let navMoving = false, navActive = null;
-const navId = o => o && String(o.peak || o.centre);  // même point d'un rendu à l'autre (les objets sont recréés au rechargement)
+const navId = o => o && String(o.l ? o.l.id : o.peak || o.centre);  // même point d'un rendu à l'autre (les objets sont recréés au rechargement)
 const announce = t => { $("navlive").textContent = ""; setTimeout(() => $("navlive").textContent = t, 30); };  // vidé puis rempli : relu même si identique
 const navEls = n => n.box === "fnew" ? [...$("fnew").children] : [...$(n.box).querySelectorAll("tr.les")];
 function navSync(name, rows) {
@@ -3256,7 +3261,7 @@ function navTarget() {
   const tab = document.querySelector("#inspector [role=tab][aria-selected=true]")?.dataset.tab;
   const vis = name => !!$(NAV[name].box).offsetParent;  // onglet affiché et section dépliée
   if (navActive && vis(navActive) && NAV[navActive].seq.length) return navActive;
-  return tab === "suivi" ? "new" : "les";
+  return tab === "suivi" ? "new" : tab === "suivies" ? "ref" : "les";
 }
 function navStep(d, name = navTarget()) {
   const n = NAV[name];
