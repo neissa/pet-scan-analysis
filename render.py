@@ -285,15 +285,16 @@ THUMB_ZOOM = 3  # agrandissement des vignettes (rendu net à l'affichage)
 def thumb_png(crop, view, vmax, cmap="hot"):
     """PNG d'une vignette (`render_rgb` : fusion TEP sur CT, TEP seul sans CT), croix de repère autour du centre."""
     suv, ct = crop[view]
-    # agrandie x3 (spline cubique pour le TEP, linéaire pour le CT) : sinon le recadrage à la taille native, étiré par le navigateur, est flou
-    z = tuple(1 if n == 1 else THUMB_ZOOM for n in suv.shape)
+    # agrandie au moins x3, et jusqu'à THUMB_MIN_PX, toujours par interpolation (spline cubique pour le TEP, linéaire pour le CT),
+    # jamais en recopiant des pixels : sinon vignette en carrés (séances réduites) ou floue une fois étirée par le navigateur
+    plane = [(n, s) for n, s in zip(suv.shape, crop["spacing"]) if n > 1]
+    side = min(n * s for n, s in plane) / min(s for _, s in plane)  # plus petit côté en pixels avant agrandissement
+    f = max(THUMB_ZOOM, int(np.ceil(THUMB_MIN_PX / (UP * side))))  # render_rgb double encore (UP)
+    z = tuple(1 if n == 1 else f for n in suv.shape)
     sp = tuple(s / f for s, f in zip(crop["spacing"], z))
     suv = np.clip(ndimage.zoom(suv, z, order=3), 0, None)
     ct = None if ct is None else ndimage.zoom(ct, z, order=1)
     rgb = render_rgb(suv, view, 0, vmax, cmap, sp, ct, "fusion" if ct is not None else "pet", 0.7)
-    f = -(-THUMB_MIN_PX // min(rgb.shape[:2]))  # petit recadrage (séance réduite) : agrandi avant d'écrire, sinon illisible
-    if f > 1:
-        rgb = np.repeat(np.repeat(rgb, f, 0), f, 1)
     h, w = rgb.shape[:2]
     rgb = _cross(rgb, h // 2, w // 2, max(3, h // 12), max(4, h // 8))
     # toujours : n° de la coupe montrée (à partir de 1, comme l'écran) en bas à droite, SUVmax de la lésion à cette date
@@ -309,7 +310,7 @@ THUMB_MIN_PX = 240  # plus petit côté d'une vignette écrite : trois mentions 
 
 def _corner_text(rgb, texts):
     """Textes {coin: texte} (coins "br", "bl", "tr") en blanc cerné de noir. Police par défaut de Pillow à sa taille
-    (jamais load_default(size) : versions de l'APK), agrandie au plus proche avec l'image pour rester lisible une fois
+    (jamais load_default(size) : versions de l'APK), agrandie (lissée) avec l'image pour rester lisible une fois
     la vignette réduite à l'écran (128 px)."""
     im = Image.fromarray(np.ascontiguousarray(rgb, dtype=np.uint8))
     s = max(1, round(min(im.size) / 110))
@@ -320,7 +321,7 @@ def _corner_text(rgb, texts):
         for dx, dy in ((0, 1), (2, 1), (1, 0), (1, 2)):  # contour noir : le texte décalé d'un pixel dans les 4 sens
             ImageDraw.Draw(edge).text((dx - x0, dy - y0), text, fill=255)
         ImageDraw.Draw(fill).text((1 - x0, 1 - y0), text, fill=255)
-        fill, edge = (m.resize((size[0] * s, size[1] * s), Image.NEAREST) for m in (fill, edge))
+        fill, edge = (m.resize((size[0] * s, size[1] * s), Image.BICUBIC) for m in (fill, edge))
         xy = (im.width - fill.width - 2 if corner[1] == "r" else 2, im.height - fill.height - 2 if corner[0] == "b" else 2)
         im.paste((0, 0, 0), xy, edge)
         im.paste((255, 255, 255), xy, fill)
