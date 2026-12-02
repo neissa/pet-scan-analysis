@@ -135,3 +135,7 @@ def test_plus_button_adds_validated_lesion():
 
 def test_evolution_popup_captions_show_slice_number():
     assert "`tr. ${it.pos[0] + 1}`" in PAGE
+
+
+def test_followed_card_click_without_measure_still_moves_or_says_why():
+    assert "return gotoRef(r);" in PAGE and "position inconnue sur cette séance" in PAGE

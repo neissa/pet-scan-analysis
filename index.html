@@ -2415,7 +2415,7 @@ function renderRefCard() {
     const r = rp.find(x => x.l.id === tr.dataset.id);
     tr.onclick = async e => {
       const b = e.target.closest("button");
-      if (!b) return r.peak ? gotoLesion({ peak: r.peak }) : null;
+      if (!b) return gotoRef(r);
       if (b.dataset.op === "evo") return evoLesion(r.l);
       await post("/ref/update", { key: fkey, op: "status", id: r.l.id, status: b.dataset.op });
       await showMap();
@@ -2423,6 +2423,15 @@ function renderRefCard() {
   }
   $("refhint").textContent = fres || rp.some(r => r.peak) ? "Une lésion suivie reste listée même si elle n'est pas détectée sur cette séance : ses mesures viennent du suivi."
     : "Appliquez le suivi (onglet Suivi) pour mesurer ces lésions sur cette séance.";
+}
+// clic sur une lésion suivie : position mesurée, sinon point d'ajout sur cette séance, sinon position alignée par la liste des
+// séances (celle des vignettes, approchée) ; jamais un clic sans effet ni message
+async function gotoRef(r) {
+  const exam = (window.patientInfo || {})["Date de l'examen"];
+  let p = r.peak || (r.l.seen || {})[exam];
+  if (!p) { toast(`${r.l.name} : recherche de sa position sur cette séance…`, true); p = (await thumbsGet().catch(() => null))?.pos?.[exam]?.[r.l.id]; toast(""); }
+  if (!p) return toast(`${r.l.name} : position inconnue sur cette séance. Appliquez le suivi (onglet Suivi).`);
+  gotoLesion({ peak: p });
 }
 // ＋ d'un point détecté : crée la liste de référence du patient (première lésion) ou y ajoute la lésion, intégrée d'emblée (validée)
 async function addRef(l) {
