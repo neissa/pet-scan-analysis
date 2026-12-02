@@ -507,6 +507,12 @@ def test_follow_across_grid_spacings_resamples_reference_ct():
         assert _post(srv, "/ref/update", {"key": key, "op": "pe_non_cible", "date": "01/07/2026", "value": True})["ok"]
         assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}   # remesurer garde le jugement du lecteur
         assert json.loads(_get(srv, f"/ref?key={key}")[1])["dates"]["01/07/2026"]["pe_non_cible"] is True
+        moved = [r["peak"][0], r["peak"][1] + 1, r["peak"][2]]                           # « c'est L1 » / « replacer ici »
+        assert _post(srv, "/ref/update", {"key": key, "op": "place", "id": "L1", "vox": moved})["measure"]["peak"] == moved
+        m = json.loads(_get(srv, f"/ref?key={key}")[1])
+        assert m["lesions"][0]["seen"]["01/07/2026"] == moved and next(iter(m["lesions"][0]["seen"])) == m["ref_date"]
+        assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}
+        assert json.loads(_get(srv, f"/ref?key={key}")[1])["dates"]["01/07/2026"]["values"]["L1"]["dist_mm"] == 0
         assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": r["peak"]})["ok"]   # ramené sur la grille de la référence
         les = json.loads(_get(srv, f"/ref?key={key}")[1])["lesions"]
         assert max(abs(a - b) for a, b in zip(les[1]["vox"], les[0]["vox"])) <= 1, les

@@ -359,6 +359,10 @@
   .srs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
   .srs-list progress { display: block; width: 100%; height: 6px; margin: 4px 0 0; accent-color: var(--focus); }
   .srs-list p { margin: 2px 0 0; }
+  #sessbar { flex: none; display: flex; gap: 4px; overflow-x: auto; padding: 4px 8px; }
+  #sessbar[hidden] { display: none; }
+  #sessbar button { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #sessbar button[aria-pressed="true"] { outline: 2px solid var(--focus); font-weight: 600; }
   #srs-ab select { min-width: 0; max-width: 100%; }
   @media (max-width: 600px) { #ux2-sessions { padding: 16px; width: calc(100vw - 32px); } }
   #patientgrid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
@@ -696,6 +700,8 @@
 
   <aside class="inspector" id="inspector" aria-label="Réglages et résultats">
     <!-- ===== ux2 : une seule barre : onglets du panneau + onglet-poignée de hauteur (écran étroit) ===== -->
+    <!-- une pastille par séance prête (renderStrip) : 1 clic l'affiche ; ✓ revue, +n lésions découvertes à cette date -->
+    <div id="sessbar" role="group" aria-label="Séances (touche S : suivante, Maj + S : précédente)" hidden></div>
     <div class="ux2-tabbar">
     <!-- ===== Onglets du panneau (WAI-ARIA tablist : flèches, Début/Fin ; onglet mémorisé dans le navigateur) ===== -->
     <div class="tabs" role="tablist" aria-label="Panneau">
@@ -1401,7 +1407,8 @@ function renderLesions() {
   if (!cols.some(([k]) => k === lesSort.key)) lesSort = LES_SORT0;  // colonne B disparue : tri par défaut
   const { key, dir } = lesSort;
   const vals = valMap(), rp = refPeaks();
-  lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM); l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
+  lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM);
+    l.near = hit ? null : rp.filter(r => r.peak && mmBetween(r.peak, l.peak) <= NEAR_MM).sort((a, b) => mmBetween(a.peak, l.peak) - mmBetween(b.peak, l.peak))[0]?.l || null; l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
   const vmin = parseFloat($("volmin").value) || 0;
   const shown = lesionList.filter(l => l.mtv_ml >= vmin);
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
@@ -1442,7 +1449,7 @@ function renderLesions() {
       `aria-sort="${k === key ? (dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="sortb" title="${k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne"}">` +
       `${k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u)}` +
       `${k === key ? `<span aria-hidden="true">${dir > 0 ? " ▲" : " ▼"}</span>` : ""}</button></th>`).join("") + "</tr>" +
-    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTxt(l.reflesion) ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${originTxt(l.reflesion)}</small>` : ""}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies">＋</button>`}</td>` +
+    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTxt(l.reflesion) ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${originTxt(l.reflesion)}</small>` : ""}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">＋</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="C'est la lésion suivie ${esc(l.near.name)}">= ${esc(l.near.name)}</button>` : ""}`}</td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${l.sul_peak.toFixed(2)}</td>${percist.sul !== false ? `<td>${l.sul_max.toFixed(2)}</td>` : ""}<td>${l.suv_max.toFixed(2)}</td>` +
       `<td>${l.suv_mean.toFixed(2)}</td><td>${l.mtv_ml.toFixed(1)}</td><td>${l.tlg.toFixed(1)}</td>` +
@@ -1468,7 +1475,7 @@ function renderLesions() {
     tr.onmouseleave = tr.onblur = () => { hover = null; drawAll(); };
     tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.more") ? toggleDet(rows[tr.dataset.i])
       : e.target.closest("td.evo") ? (rows[tr.dataset.i].reflesion ? evoLesion(rows[tr.dataset.i].reflesion) : evoPoint(rows[tr.dataset.i].peak, `Point n° ${rows[tr.dataset.i].n}`))
-      : e.target.closest("td.refc") ? (e.target.closest("button") ? addRef(rows[tr.dataset.i]) : null)
+      : e.target.closest("td.refc") ? (e.target.closest("button.attach") ? attachRef(rows[tr.dataset.i], rows[tr.dataset.i].near) : e.target.closest("button") ? addRef(rows[tr.dataset.i]) : null)
       : e.target.closest("td.ok") ? toggleValid(rows[tr.dataset.i]) : gotoLesion(rows[tr.dataset.i]);
     // la ligne elle-même seulement : case et détail ont déjà leur action clavier native
     tr.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === tr) { e.preventDefault(); tr.onclick(e); } };
@@ -2410,10 +2417,13 @@ async function showMap() {
   if (lesionList.length) renderLesions(); else renderRefCard();  // colonne « Réf. » et carte des lésions suivies
   renderFollow();
   renderThumbs();
+  // positions alignées de toutes les séances : lues après coup (la page ne les attend pas), puis ＋ / ✓ et la carte à jour
+  if (fmap) thumbsGet().then(() => lesionList.length ? renderLesions() : renderRefCard(), () => {});
   await renderAnalyse();
   renderSteps();
 }
 // --- Lésions suivies (remplacent les favoris) : liste du patient, ajout depuis n'importe quelle séance, toujours en tête ---
+const NEAR_MM = 30;  // au-delà de REF_MM et jusqu'ici : « = L2 » proposé à côté de ＋
 const REF_MM = 10;  // un point détecté à ≤ 10 mm d'une lésion suivie en est la même fixation
 const mmBetween = (a, b) => Math.hypot(...a.map((p, k) => (p - b[k]) * spacing[k]));
 const lesStatus = l => l.status || "valide";
@@ -2422,9 +2432,11 @@ const lesStatus = l => l.status || "valide";
 function refPeaks() {
   if (!fmap) return [];
   const exam = (window.patientInfo || {})["Date de l'examen"], isRef = fres ? fres.date === fmap.ref_date : !!exam && exam === fmap.ref_date;
+  const al = (thumbsT && thumbsT.key === fkey && thumbsT.pos && thumbsT.pos[exam]) || {};
   return fmap.lesions.map(l => {
-    const v = fres ? fres.rows[l.id] : isRef ? (fmap.dates[fmap.ref_date].values || {})[l.id] : ((refSeen[exam] || {})[l.id] || null);
-    return { l, v, peak: v && v.peak ? v.peak : isRef ? l.vox : null };
+    const v = (fres && fres.rows[l.id]) || (isRef ? (fmap.dates[fmap.ref_date].values || {})[l.id] : (refSeen[exam] || {})[l.id] || ((fmap.dates[exam] || {}).values || {})[l.id]) || null;
+    const exact = (v && v.peak) || (l.seen || {})[exam] || (isRef ? l.vox : null);
+    return { l, v, peak: exact || al[l.id] || null, approx: !exact && !!al[l.id] };  // approx : alignement de la liste, à confirmer
   });
 }
 function renderRefCard() {
@@ -2436,6 +2448,7 @@ function renderRefCard() {
   $("refn").textContent = `(${rp.length})`;
   const state = r => lesStatus(r.l) === "exclu" ? ["exclue", ""]
     : !r.peak ? ["non mesurée sur cette séance", ""]
+    : r.approx ? ["≈ position alignée", ""]
     : lesionList.some(x => mmBetween(x.peak, r.peak) <= REF_MM) || (r.v && r.v.suv_max >= thr) ? ["détectée", ""] : ["non détectée au seuil", "nd"];
   // en tête de la liste : non détectées d'abord (c'est ce qu'on ne verrait pas autrement), puis par nom
   const rows = rp.map(r => ({ ...r, s: state(r) })).sort((a, b) => (b.s[1] === "nd") - (a.s[1] === "nd") || a.l.name.localeCompare(b.l.name, "fr", { numeric: true }));
@@ -2467,27 +2480,36 @@ async function gotoRef(r) {
   if (!p) return toast(`${r.l.name} : position inconnue sur cette séance. Appliquez le suivi (onglet Suivi).`);
   gotoLesion({ peak: p });
 }
-// ＋ d'un point détecté : crée la liste de référence du patient (première lésion) ou y ajoute la lésion, intégrée d'emblée (validée)
+// ＋ d'un point détecté : crée la liste de référence du patient (première lésion) ou y ajoute la lésion, intégrée d'emblée (validée).
+// Ni dialogue (nom automatique, renommable dans Suivi) ni relance du suivi : la validation de la séance le fait.
+function keepSeen(id, measure) {  // mesure rendue par le serveur : affichée tout de suite, avant tout suivi
+  const exam = (window.patientInfo || {})["Date de l'examen"];
+  if (measure) (refSeen[exam] = refSeen[exam] || {})[id] = measure;
+  if (fres) delete fres.rows[id];
+}
 async function addRef(l) {
-  const name = await ux2dPrompt("Nom de la lésion (facultatif)", "", { titre: "Ajouter aux lésions suivies", ok: "Ajouter" });
-  if (name === null) return;
   let r;
   if (!fmap) {
-    r = await post("/ref/define", { lesions: [{ vox: l.peak, name }] });
-    if (r.exists) r = await post("/ref/update", { key: r.key || fkey || $("frefs").value, op: "add", vox: l.peak, name });
-  } else {
-    r = await post("/ref/update", { key: fkey, op: "add", vox: l.peak, name });
-    if (r.error) return fsay(r.error, true);
-    await loadRefs(); loadData();
-    // séance ultérieure : les positions de TOUTES les lésions suivies sur cette séance viennent du suivi, relancé ici (sinon seule la nouvelle resterait connue)
-    const exam = (window.patientInfo || {})["Date de l'examen"];
-    if (exam !== fmap.ref_date && fkey && frefsN) await applyFollow(false);
-    else if (r.measure) { const nl = fmap.lesions[fmap.lesions.length - 1]; (refSeen[exam] = refSeen[exam] || {})[nl.id] = r.measure; renderRefCard(); renderLesions(); }
-    return toast(`${name || "Point"} ajouté aux lésions suivies.`);
-  }
+    r = await post("/ref/define", { lesions: [{ vox: l.peak }] });
+    if (r.exists) r = await post("/ref/update", { key: r.key || fkey || $("frefs").value, op: "add", vox: l.peak });
+  } else r = await post("/ref/update", { key: fkey, op: "add", vox: l.peak });
   if (r.error) return fsay(r.error, true);
+  const kept = fres;
   await loadRefs(); loadData();
-  toast(`${name || "Point"} ajouté aux lésions suivies.`);
+  if (kept && kept.key === fkey) { fres = kept; $("frecord").disabled = kept.date === kept.ref_date; }  // le suivi appliqué reste valable
+  if (r.measure && fmap) { keepSeen(fmap.lesions[fmap.lesions.length - 1].id, r.measure); lesionList.length ? renderLesions() : renderRefCard(); }
+  toast("Point ajouté aux lésions suivies.");
+}
+// le point détecté est une lésion déjà suivie (position alignée décalée, lésion étalée) : son voxel sur cette séance est mémorisé
+async function attachRef(l, les) {
+  const r = await post("/ref/update", { key: fkey, op: "place", id: les.id, vox: l.peak });
+  if (r.error) return fsay(r.error, true);
+  const kept = fres;
+  await showMap(); loadData();
+  fres = kept;
+  keepSeen(les.id, r.measure);
+  lesionList.length ? renderLesions() : renderRefCard();
+  toast(`Point rattaché à ${les.name}.`);
 }
 // --- Parcours guidé du suivi : chaque étape est « fait », « en cours » ou « bloquée » (avec sa raison), d'après les données déjà chargées ---
 let frefsN = 0, flocked = false;  // nombre de références et verrou, lus dans /refs
@@ -2506,7 +2528,28 @@ function renderCover(rv) {
       `<td>${meas == null ? "pas encore : « Appliquer le suivi »" : `${meas} sur ${n}`}</td></tr>`;
   }).join("");
 }
+function renderStrip() {
+  const L = poolSorted(), bar = $("sessbar"), rv = revSet(), keep = document.activeElement?.closest?.("#sessbar button")?.dataset.id;
+  bar.hidden = L.length < 2;
+  bar.innerHTML = L.map(s => {
+    const n = fmap ? fmap.lesions.filter(l => (l.since || fmap.ref_date) === s.date).length : 0;
+    return `<button type="button" data-id="${esc(s.id)}" aria-pressed="${!!s.displayed}" title="Séance du ${esc(s.date)}${rv.has(s.date) ? ", revue" : ", pas encore revue"}${n ? `, ${n} lésion(s) découverte(s) ici` : ""}">` +
+      `${rv.has(s.date) ? "✓ " : ""}${esc(s.date)}${n ? ` +${n}` : ""}</button>`;
+  }).join("");
+  if (keep) bar.querySelector(`[data-id="${keep}"]`)?.focus();
+}
+$("sessbar").onclick = e => { const b = e.target.closest("button"); if (b && b.getAttribute("aria-pressed") !== "true") srsShowA(b.dataset.id); };
+function stepSession(d) {
+  const L = poolSorted(), i = L.findIndex(s => s.displayed), s = i >= 0 && L[i + d];
+  if (s) { announce(`Séance du ${s.date}`); srsShowA(s.id); } else toast(d > 0 ? "Pas de séance suivante." : "Pas de séance précédente.");
+}
+function addCurrent() {  // touche A : le point de fixation courant (clic ou J / K)
+  const l = lesionList.find(x => navId(x) === navId(NAV.les.cur));
+  if (!l) return toast("Choisissez d'abord un point de fixation (clic ou J / K).");
+  l.inref ? toast(`Déjà suivi : ${l.refname}.`) : addRef(l);
+}
 function renderSteps() {
+  renderStrip();
   const has = !!fmap, dates = has ? fmap.dates_sorted.length : 0;
   const nReady = poolSorted().length, rv = revSet(), reviewed = poolSorted().filter(s => rv.has(s.date)).length;
   const click = id => () => $(id).click();
@@ -2959,7 +3002,7 @@ function vignette(src, alt, title, data) {
     `<img loading="lazy" decoding="async" src="${src}" alt="${esc(alt)}"></button>`;
 }
 let thumbsT = null;  // dernière grille /thumbs (positions par date, séances de la liste) : clic sur une vignette, évolution d'une lésion
-const thumbsGet = () => fetch("/thumbs?key=" + fkey).then(x => x.json()).then(t => (thumbsT = t));
+const thumbsGet = () => { const key = fkey; return fetch("/thumbs?key=" + key).then(x => x.json()).then(t => (thumbsT = { ...t, key })); };
 const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`;
 $("vmax").addEventListener("change", () => { if (fmap && $("fthumbs").open) renderThumbs(); });
 $("fthumbgrid").onclick = e => {
@@ -3517,6 +3560,7 @@ const KEYS = [
   ["Fenêtre SUV", [["1 / 2 / 3 / 4", "Préréglage corps entier, foie, cerveau, lésions"], ["< / >", "SUV max − / + 0,5"]]],
   ["Fixations", [["J / K", "Point suivant / précédent dans l'ordre du tableau (aussi ganglions et nouvelles fixations : dernier tableau utilisé)"],
                ["Entrée", "Sur une ligne du tableau : y amener les trois coupes"]]],
+  ["Suivi", [["A", "Ajouter le point de fixation courant aux lésions suivies"], ["S / Maj+S", "Séance suivante / précédente"], ["V", "Valider la séance et appliquer le suivi"]]],
   ["Comparaison", [["B", "Alterner A / B sur la ligne du bas (contrôle du recalage)"]]],
   ["Souris", [["Molette", "Coupe suivante / précédente (Maj : ×10)"], ["Ctrl + Molette", "Zoom sous la souris"]]],
   ["Aide", [["?", "Afficher ces raccourcis"]]],
@@ -3549,6 +3593,7 @@ document.addEventListener("keydown", e => {
                 Digit3: "cerveau", Numpad3: "cerveau", Digit4: "lesions", Numpad4: "lesions" }[e.code];
   const act = nav || {
     j: () => navStep(1), k: () => navStep(-1), b: () => flipToggle(),
+    a: () => addCurrent(), s: () => stepSession(e.shiftKey ? -1 : 1), v: () => $("tofollow").click(),
     n: () => setTool("nav"), r: () => setTool("ruler"), m: () => setTool("auto"),
     "+": () => setZoom(clamp(zoom.axial.z * 1.25, 1, 16)), "=": () => setZoom(clamp(zoom.axial.z * 1.25, 1, 16)),
     "-": () => setZoom(clamp(zoom.axial.z * 0.8, 1, 16)), "<": () => stepVmax(-0.5), ">": () => stepVmax(0.5),

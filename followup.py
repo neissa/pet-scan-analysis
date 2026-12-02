@@ -578,6 +578,25 @@ def _ref_post(state, path, req, vol):
         seen = meas(cur)  # mesure au point, rendue à la page : la liste affiche tout de suite l'info de la séance d'où l'ajout est fait
         store.save_map(key, m)
         return {"ok": True, **({"measure": {**_vals(seen), "peak": seen["peak"]}} if seen else {})}
+    elif req["op"] == "place":  # « c'est cette lésion » / « replacer ici » : voxel exact de la lésion sur la séance affichée
+        les = {l["id"]: l for l in m["lesions"]}[req["id"]]
+        cur = [int(v) for v in req["vox"]]
+        r = meas(cur)
+        if r is None:
+            return {"error": "Point hors de l'image : cliquez dans le volume, puis réessayez."}
+        r.update(peak=cur, shift=[0, 0, 0], dist_mm=0.0)  # comme `track` sur une séance d'origine
+        if not les.get("seen"):  # carte ancienne : la découverte reste à la référence, en tête de `seen` (`origin_info`)
+            les["seen"] = {m["ref_date"]: les["vox"]}
+        les["seen"][date] = cur
+        if date == m["ref_date"]:
+            les["vox"], les["mm"] = cur, to_mm(cur, m.get("origin"), m.get("spacing") or spacing)
+        if date in m["dates"]:
+            m["dates"][date]["values"][les["id"]] = _vals(r)
+        if followed:
+            f["rows"][les["id"]] = r
+        _thumb_put(key, date, {les["id"]: thumb_crop(suv, ctv, spacing, cur, r["suv_max"])})
+        store.save_map(key, m)
+        return {"ok": True, "measure": {**_vals(r), "peak": cur}}
     elif req["op"] == "pe_non_cible":  # RECIST : progression sans équivoque des non-cibles, jugée par le lecteur
         m["dates"][req["date"]]["pe_non_cible"] = bool(req["value"])
     else:
