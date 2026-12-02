@@ -5,3 +5,7 @@ licence Apache 2.0 (texte complet : LICENSE-remixicon, fichier License du paquet
 SVG officiels intégrés tels quels (sprite inline dans index.html, aucune requête externe) : eye-line, line-chart-line,
 check-line, indeterminate-circle-line, file-edit-line, pencil-line, delete-bin-line.
 Version 4.8.0 retenue : dernière publiée sous Apache 2.0 (à partir de 4.9.0, « Remix Icon License v1.0 »).
+
+Rendu 3D : three.js 0.160.1 (https://threejs.org), Copyright (c) 2010-2023 three.js authors, licence MIT (texte complet :
+three.LICENSE). Fichier build/three.module.min.js du paquet npm three@0.160.1, tel quel, servi localement par l'avatar 3D
+(aucune requête externe).

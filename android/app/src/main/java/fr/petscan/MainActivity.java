@@ -159,9 +159,12 @@ public class MainActivity extends Activity {
             synchronized (MainActivity.class) {
                 if (!serverStarted) {
                     File page = new File(getFilesDir(), "index.html");
-                    try (InputStream in = getAssets().open("index.html"); OutputStream out = new FileOutputStream(page)) {
-                        byte[] b = new byte[65536];
-                        for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+                    // fichiers du front, côte à côte : le serveur les cherche à côté de PETSCAN_INDEX (viewer._page)
+                    for (String name : new String[]{"index.html", "avatar.html", "three.module.min.js"}) {
+                        try (InputStream in = getAssets().open(name); OutputStream out = new FileOutputStream(new File(getFilesDir(), name))) {
+                            byte[] b = new byte[65536];
+                            for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+                        }
                     }
                     if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
                     Python py = Python.getInstance();

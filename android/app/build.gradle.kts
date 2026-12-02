@@ -17,7 +17,7 @@ val copyPython by tasks.registering(Sync::class) {
     into(gen.map { it.dir("python") })
 }
 val copyPage by tasks.registering(Sync::class) {
-    from(repoRoot) { include("index.html") }
+    from(repoRoot) { include("index.html", "avatar.html", "three.module.min.js") }
     into(gen.map { it.dir("assets") })
 }
 

@@ -338,6 +338,7 @@
   .ux2-dlg { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px;
              background: var(--surface); color: var(--label); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
   .ux2-dlg::backdrop { background: rgba(0,0,0,.5); }
+  #avatardlg { width: calc(100vw - 32px); height: calc(100vh - 32px); } #avatardlg[open] { display: flex; flex-direction: column; }
   .ux2-dlg h2 { margin: 0 0 16px; font-size: 17px; }
   .ux2-dlg .tb-lead { flex-wrap: wrap; margin: 0 0 12px; }
   .ux2-dlg .tb-lead > b { flex: 0 0 5.5em; }
@@ -591,6 +592,13 @@
   <h2 id="evoh">Évolution</h2>
   <p id="evohint" class="hint"></p>
   <div id="evogrid" class="evogrid"></div>
+  <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
+</dialog>
+
+<!-- Avatar 3D (avatar.html dans un cadre) : fermer vide le cadre, ce qui arrête le rendu WebGL ; les touches restent dans le cadre -->
+<dialog id="avatardlg" class="ux2-dlg" aria-labelledby="avatarh">
+  <h2 id="avatarh">Avatar 3D</h2>
+  <iframe id="avatarfr" title="Avatar 3D du patient" src="about:blank" style="flex: 1 1 auto; min-height: 0; width: 100%; border: 1px solid var(--line); border-radius: 8px;"></iframe>
   <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
 </dialog>
 
@@ -1692,9 +1700,13 @@ async function build(info) {
       `aria-label="Zoom des vues (ligne ${ROWNAME[r]})" title="Zoom, centré sur le point courant (molette)"></div>` +
       SLICES.map(v => fig(v, r)).join("") + `</div>`).join("") +
     `<div class="vrow"><div></div>` + SLICES.map(v => `<input type="range" id="s-${v}" aria-label="Coupe ${VNAME[v]}">`).join("") + `</div>`;
-  $("miprow").innerHTML = "<div></div>" + ROWS.map(r => fig("mip", r)).join("") + `<div class="miptools"><button id="play" disabled>Lecture</button>` +
+  $("miprow").innerHTML = "<div></div>" + ROWS.map(r => fig("mip", r)).join("") + `<div class="miptools"><button id="play" disabled>Lecture</button> <button id="avatarbtn" type="button">Avatar 3D</button>` +
     `<p class="hint">Le curseur d'angle (ou la molette sur le MIP, 10° par cran) fait tourner le MIP de A autour de l'axe vertical ; B et le mix restent de face.</p></div>`;
   $("play").onclick = togglePlay;
+  $("avatarbtn").onclick = () => {  // lésions au seuil et avec les zones exclues de la page (PERCIST si choisi et disponible)
+    $("avatarfr").src = `/avatar?thr=${$("thrmode").value === "percist" && percist.ref ? "percist" : encodeURIComponent($("thr").value)}${exclQ()}`;
+    $("avatardlg").showModal();
+  };
   for (const z of document.querySelectorAll(".zoomr")) z.oninput = () => setZoom(+z.value);
   setupSplit();
   // couches CT : « Aucun CT » puis une couche par série du dossier (textContent : jamais d'HTML venu du DICOM)
@@ -2132,6 +2144,9 @@ function applyTheme() {
 $("theme").onchange = () => { localStorage.setItem("theme", $("theme").value); applyTheme(); };
 lightQ.addEventListener("change", applyTheme);
 applyTheme();
+// Avatar 3D : fermer la boîte décharge la page du cadre (rendu arrêté, mémoire graphique rendue) ; ouvert, le clavier va au cadre
+$("avatardlg").onclose = () => { $("avatarfr").src = "about:blank"; };
+$("avatarfr").onload = () => { if ($("avatardlg").open) $("avatarfr").contentWindow.focus(); };
 // Boutons − (à gauche) et + (à droite) des champs numériques (seuil, volume mini, durée du verrou) : un pas par appui, répétition en maintenant ; sans clavier
 for (const b of document.querySelectorAll("button.step")) {
   const inp = $(b.dataset.for), go = () => {

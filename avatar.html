@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NETScan · Avatar 3D</title>
+<style>
+  /* mêmes jetons que index.html (thème lu dans le même localStorage « theme ») */
+  :root { --bg: #1c1c1e; --surface: #2c2c2e; --surface-2: #3a3a3c; --line: #48484a; --label: #f5f5f7; --label-2: #aeaeb2;
+          --accent: #0a6f99; --warn: #ff9f0a; --focus: #4cc3f0; color-scheme: dark;
+          --font: -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  :root[data-theme=light] { --bg: #f2f2f7; --surface: #ffffff; --surface-2: #e5e5ea; --line: #c7c7cc; --label: #1c1c1e; --label-2: #48484a;
+          --warn: #9a4d00; --focus: #0a6a92; color-scheme: light; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; grid-template-columns: 260px 1fr; background: var(--bg); color: var(--label); font: 13px/1.45 var(--font); accent-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  aside { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface); border-right: 1px solid var(--line); overflow: auto; min-height: 0; }
+  fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 6px 10px 8px; }
+  legend { color: var(--label-2); padding: 0 4px; }
+  label.check { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+  button { font: inherit; color: var(--label); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; min-height: 32px; padding: 0 10px; cursor: pointer; }
+  button:hover { border-color: var(--focus); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row button { flex: 1 1 auto; }
+  #les { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  #les li { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  #les i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  #les span { flex: 1 1 auto; min-width: 0; }
+  .hint, small { color: var(--label-2); font-size: 12px; }
+  main { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .mark { position: absolute; transform: translate(-50%, -50%); padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.6); color: #fff;
+          font-weight: 600; pointer-events: none; white-space: nowrap; }
+  #msg { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); max-width: min(90%, 560px); padding: 8px 14px; border-radius: 10px;
+         background: var(--surface); border: 1px solid var(--line); }
+  #msg:empty { display: none; }
+  #msg.err { color: var(--warn); }
+  #pad { position: absolute; right: 12px; bottom: 32px; display: flex; flex-direction: column; gap: 8px; }
+  #pad button { min-height: 44px; min-width: 96px; user-select: none; -webkit-user-select: none; touch-action: none; }
+  footer { position: absolute; left: 8px; bottom: 6px; color: var(--label-2); font-size: 12px; pointer-events: none; }
+  @media (max-width: 640px) { body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 40%) 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
+</style>
+<aside aria-label="Réglages de l'avatar 3D">
+  <fieldset><legend>Afficher</legend>
+    <label class="check"><input type="checkbox" id="skin" checked> Peau</label>
+    <label class="check"><input type="checkbox" id="bone" checked> Squelette</label>
+    <label class="check"><input type="checkbox" id="org" checked> Organes</label>
+    <label class="check"><input type="checkbox" id="lesv" checked> Lésions</label>
+    <label class="check"><input type="checkbox" id="volr"> Volume TEP/CT</label>
+  </fieldset>
+  <div class="row"><button type="button" id="overview">Vue d'ensemble</button></div>
+  <p class="hint">Glisser : regarder. Z Q S D (W A S D en QWERTY) ou flèches : avancer, reculer, de côté. Espace / Maj : monter, descendre.
+    Molette : vitesse (<span id="speed"></span>).</p>
+  <h2 style="font-size:14px;margin:4px 0 0">Lésions</h2>
+  <p id="lesmsg" class="hint" role="status"></p>
+  <ul id="les"></ul>
+</aside>
+<main>
+  <canvas id="cv" aria-label="Avatar 3D du patient : glisser pour regarder, touches pour se déplacer"></canvas>
+  <span class="mark" id="m-d" title="Droite du patient">D</span>
+  <span class="mark" id="m-g" title="Gauche du patient">G</span>
+  <span class="mark" id="m-t">Tête</span>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <div id="pad"><button type="button" id="fwd">Avancer</button><button type="button" id="back">Reculer</button></div>
+  <footer>NETScan · Recherche uniquement · Pas un dispositif médical</footer>
+</main>
+<script type="module">
+import * as THREE from "/three.module.min.js";
+
+const $ = id => document.getElementById(id);
+const lightQ = matchMedia("(prefers-color-scheme: light)");
+const applyTheme = () => {
+  let p = "system"; try { p = localStorage.getItem("theme") || p; } catch {}
+  document.documentElement.dataset.theme = p === "system" ? (lightQ.matches ? "light" : "dark") : p;
+};
+lightQ.addEventListener("change", applyTheme); applyTheme();
+const say = (t, err) => { $("msg").textContent = t || ""; $("msg").classList.toggle("err", !!err); };
+
+const VS = `out vec3 vPos;
+void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+// Lancer de rayons dans les textures 3D, coordonnées objet = mm de la grille (x, y, z) ; la caméra peut être dans le volume
+const FS = `precision highp float;
+uniform sampler3D uPet, uCt, uBody, uLab; uniform sampler2D uPal;
+uniform vec3 uSize, uCam, uSp; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
+uniform bool uSkin, uBone, uOrg, uVol, uHasCt, uHasLab;
+in vec3 vPos; out vec4 outColor;
+vec3 grad(sampler3D t, vec3 p) {  // gradient en mm (espacement anisotrope pris en compte)
+  vec3 d = uSp / uSize;
+  return vec3(texture(t, p + vec3(d.x, 0, 0)).r - texture(t, p - vec3(d.x, 0, 0)).r,
+              texture(t, p + vec3(0, d.y, 0)).r - texture(t, p - vec3(0, d.y, 0)).r,
+              texture(t, p + vec3(0, 0, d.z)).r - texture(t, p - vec3(0, 0, d.z)).r) / uSp;
+}
+void add(inout vec4 acc, vec3 c, float a) { acc.rgb += (1.0 - acc.a) * a * c; acc.a += (1.0 - acc.a) * a; }
+void main() {
+  vec3 rd = normalize(vPos - uCam), inv = 1.0 / rd;
+  vec3 t0 = -uCam * inv, t1 = (uSize - uCam) * inv, tn3 = min(t0, t1), tf3 = max(t0, t1);
+  float tn = max(max(tn3.x, tn3.y), max(tn3.z, 0.0)), tf = min(min(tf3.x, tf3.y), tf3.z);
+  if (tf <= tn) discard;
+  vec4 acc = vec4(0.0);
+  float t = tn + uStep * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);  // anti-moiré
+  for (int i = 0; i < 2048; i++) {
+    if (t >= tf || acc.a > 0.97) break;
+    vec3 p = (uCam + rd * t) / uSize;
+    if (uHasCt) {
+      float hu = texture(uCt, p).r * 255.0 * uCtStep + uCtLo;
+      if (uSkin) {
+        float b = texture(uBody, p).r, s = 1.0 - abs(b - 0.5) * 2.0;
+        if (s > 0.2) { vec3 n = normalize(grad(uBody, p) + 1e-6); add(acc, vec3(0.93, 0.74, 0.62) * (0.35 + 0.65 * abs(dot(n, rd))), 0.18 * s); }
+      }
+      if (uBone && hu > 180.0) {
+        vec3 n = normalize(grad(uCt, p) + 1e-6);
+        add(acc, vec3(0.95, 0.92, 0.82) * (0.3 + 0.7 * abs(dot(n, rd))), 0.55 * smoothstep(180.0, 450.0, hu));
+      }
+      if (uOrg && uHasLab) {
+        int id = int(texture(uLab, p).r * 255.0 + 0.5);
+        if (id > 0 && id != 10) add(acc, texture(uPal, vec2((float(id) + 0.5) / 256.0, 0.5)).rgb, 0.07);  // 10 : squelette, vu au CT
+      }
+      if (uVol && hu > -200.0) add(acc, vec3(0.6), 0.01);
+    }
+    if (uVol) {
+      float v = clamp((texture(uPet, p).r * 255.0 * uSuvStep - 1.5) / (uVmax - 1.5), 0.0, 1.0);
+      if (v > 0.0) add(acc, vec3(min(1.0, 0.4 + 2.0 * v), clamp(2.0 * v - 0.5, 0.0, 1.0), clamp(3.0 * v - 2.0, 0.0, 1.0)), 0.35 * v * v);
+    }
+    t += uStep;
+  }
+  outColor = acc;
+}`;
+
+const cv = $("cv"), gl = cv.getContext("webgl2");
+if (!gl) {
+  say("WebGL2 indisponible dans ce navigateur : l'avatar 3D ne peut pas s'afficher (mettez à jour le navigateur ou activez l'accélération graphique).", true);
+  throw new Error("webgl2");
+}
+const renderer = new THREE.WebGLRenderer({ canvas: cv, context: gl });
+renderer.setPixelRatio(1);  // lancer de rayons coûteux : un pixel par pixel CSS
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 1, 10000);
+camera.rotation.order = "YXZ";
+let yaw = 0, pitch = 0, speed = 300, needs = true, head = null, size = new THREE.Vector3(), full = new THREE.Vector3();
+// DICOM (x, y, z) -> écran (x, z, -y) : rotation propre (déterminant +1), jamais de miroir ; z vers la tête, y vers le dos,
+// x faible = droite du patient. Vue de face (caméra en +Z), la droite du patient est à gauche de l'écran, comme en radiologie.
+const frame = new THREE.Group(); frame.matrixAutoUpdate = false; scene.add(frame);
+const lesG = new THREE.Group(); frame.add(lesG);
+const tex3 = (data, n, nearest) => {
+  const t = new THREE.Data3DTexture(data || new Uint8Array(1), ...(data ? [n[2], n[1], n[0]] : [1, 1, 1]));
+  t.format = THREE.RedFormat; t.type = THREE.UnsignedByteType; t.unpackAlignment = 1;
+  t.minFilter = t.magFilter = nearest ? THREE.NearestFilter : THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+};
+const U = { uPet: { value: tex3() }, uCt: { value: tex3() }, uBody: { value: tex3() }, uLab: { value: tex3(null, 0, true) },
+            uPal: { value: new THREE.DataTexture(new Uint8Array(1024), 256, 1) }, uSize: { value: size }, uCam: { value: new THREE.Vector3() },
+            uSp: { value: new THREE.Vector3() }, uStep: { value: 1 }, uCtLo: { value: 0 }, uCtStep: { value: 1 }, uSuvStep: { value: 0.1 },
+            uVmax: { value: 10 }, uSkin: { value: true }, uBone: { value: true }, uOrg: { value: true }, uVol: { value: false },
+            uHasCt: { value: false }, uHasLab: { value: false } };
+const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+  new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VS, fragmentShader: FS, uniforms: U, side: THREE.BackSide, transparent: true, depthWrite: false }));
+frame.add(box);
+
+function setVolume(h, buf) {
+  head = h;
+  const [nz, ny, nx] = h.shape, N = nz * ny * nx, sp = h.spacing;  // spacing (z, y, x) en mm, voxels réduits
+  let off = 4 + new DataView(buf).getUint32(0, true);
+  const next = () => { const a = new Uint8Array(buf, off, N); off += N; return a; };
+  for (const k of ["uPet", "uCt", "uBody", "uLab"]) U[k].value.dispose();
+  U.uPet.value = tex3(next(), h.shape);
+  U.uCt.value = h.ct ? tex3(next(), h.shape) : tex3();
+  U.uBody.value = h.ct ? tex3(next(), h.shape) : tex3();
+  U.uLab.value = h.organs === "ready" ? tex3(next(), h.shape, true) : tex3(null, 0, true);
+  const pal = U.uPal.value.image.data;
+  for (const [id, o] of Object.entries(h.organes)) pal.set([...[1, 3, 5].map(i => parseInt(o.couleur.slice(i, i + 2), 16)), 255], 4 * id);
+  U.uPal.value.needsUpdate = true;
+  size.set(nx * sp[2], ny * sp[1], nz * sp[0]);
+  full.set(sp[2] / h.k, sp[1] / h.k, sp[0] / h.k);  // espacement de la pleine résolution (positions des lésions)
+  U.uSp.value.set(sp[2], sp[1], sp[0]);
+  U.uStep.value = 0.7 * Math.min(...sp);
+  U.uCtLo.value = h.ct_lo; U.uCtStep.value = h.ct_step; U.uSuvStep.value = h.suv_step;
+  U.uHasCt.value = h.ct; U.uHasLab.value = h.organs === "ready";
+  box.geometry.dispose(); box.geometry = new THREE.BoxGeometry(size.x, size.y, size.z).translate(size.x / 2, size.y / 2, size.z / 2);
+  const c = size.clone().multiplyScalar(0.5);
+  frame.matrix.set(1, 0, 0, -c.x,  0, 0, 1, -c.z,  0, -1, 0, c.y,  0, 0, 0, 1);  // (x, y, z) -> (x, z, -y), centré
+  frame.matrixWorldNeedsUpdate = true;
+  console.assert(Math.abs(new THREE.Matrix3().setFromMatrix4(frame.matrix).determinant() - 1) < 1e-9, "repère : miroir");
+  for (const id of ["skin", "bone", "org"]) $(id).disabled = !h.ct;
+  if (h.organs !== "ready") $("org").disabled = true;
+  if (!h.ct) { $("volr").checked = true; sync(); }
+  needs = true;
+}
+
+const sync = () => {
+  for (const [id, u] of [["skin", "uSkin"], ["bone", "uBone"], ["org", "uOrg"], ["volr", "uVol"]]) U[u].value = $(id).checked && !$(id).disabled;
+  lesG.visible = $("lesv").checked; needs = true;
+};
+for (const id of ["skin", "bone", "org", "lesv", "volr"]) $(id).onchange = sync;
+
+// --- caméra : regard (lacet, tangage), position en mm, monde : Y vers la tête, +Z devant le patient ---
+const look = () => { camera.rotation.set(pitch, yaw, 0); needs = true; };
+const lookAt = p => { const d = p.clone().sub(camera.position).normalize(); yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(d.y); look(); };
+function overview() {
+  const ext = Math.max(size.x, size.z) * 0.6 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + size.y / 2;
+  camera.position.set(0, 0, ext); yaw = pitch = 0; look();
+  speed = Math.max(size.x, size.y, size.z) / 4; showSpeed();
+}
+$("overview").onclick = overview;
+const showSpeed = () => { $("speed").textContent = Math.round(speed) + " mm/s"; };
+const toWorld = p => p.clone().applyMatrix4(frame.matrix);
+
+let drag = null;
+cv.onpointerdown = e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); };
+cv.onpointermove = e => {
+  if (!drag) return;
+  yaw -= (e.clientX - drag[0]) * 0.005; pitch = Math.max(-1.55, Math.min(1.55, pitch - (e.clientY - drag[1]) * 0.005));
+  drag = [e.clientX, e.clientY]; look();
+};
+cv.onpointerup = cv.onpointercancel = () => { drag = null; };
+cv.addEventListener("wheel", e => { e.preventDefault(); speed = Math.max(5, Math.min(3000, speed * (e.deltaY < 0 ? 1.25 : 0.8))); showSpeed(); }, { passive: false });
+
+// touches physiques (e.code) : mêmes positions en AZERTY (Z Q S D) et en QWERTY (W A S D)
+const MOVE = { KeyW: [0, 0, 1], ArrowUp: [0, 0, 1], KeyS: [0, 0, -1], ArrowDown: [0, 0, -1], KeyA: [-1, 0, 0], ArrowLeft: [-1, 0, 0],
+               KeyD: [1, 0, 0], ArrowRight: [1, 0, 0], Space: [0, 1, 0], ShiftLeft: [0, -1, 0], ShiftRight: [0, -1, 0] };
+const held = new Set();
+let hold = 0;  // bouton Avancer (1) ou Reculer (-1) maintenu
+addEventListener("keydown", e => {
+  if (!MOVE[e.code] || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === "Space" && e.target.closest?.("button, input, select")) return;  // Espace garde son rôle sur un contrôle
+  e.preventDefault(); held.add(e.code); needs = true;
+});
+addEventListener("keyup", e => held.delete(e.code));
+addEventListener("blur", () => { held.clear(); hold = 0; });
+function move(f, r, u) {
+  const fw = new THREE.Vector3(0, 0, -1).applyEuler(camera.rotation), rt = new THREE.Vector3(1, 0, 0).applyEuler(camera.rotation);
+  camera.position.addScaledVector(fw, f).addScaledVector(rt, r).add(new THREE.Vector3(0, u, 0)); needs = true;
+}
+for (const [id, d] of [["fwd", 1], ["back", -1]]) {
+  const b = $(id);
+  b.onpointerdown = e => { hold = d; b.setPointerCapture(e.pointerId); };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => { hold = 0; };
+  b.oncontextmenu = e => e.preventDefault();
+  b.onclick = e => { if (e.detail === 0) move(d * speed * 0.25, 0, 0); };  // clavier (Entrée, Espace) : un pas d'un quart de seconde
+}
+
+// --- lésions de la séance affichée (même seuil et mêmes zones exclues que la page principale) ---
+const lesWorld = l => toWorld(new THREE.Vector3((l.peak[2] + 0.5) * full.x, (l.peak[1] + 0.5) * full.y, (l.peak[0] + 0.5) * full.z));
+async function loadLesions() {
+  const qs = new URLSearchParams(location.search);
+  if (!qs.has("thr")) qs.set("thr", "2.5");
+  let r;
+  try { r = await fetch("/lesions?" + qs).then(x => x.json()); } catch { r = { error: "Lésions indisponibles : serveur local injoignable." }; }
+  lesG.clear(); $("les").replaceChildren();
+  if (!Array.isArray(r)) { $("lesmsg").textContent = r.error || "Lésions indisponibles."; return; }
+  const les = r.filter(l => l.valide !== false);
+  $("lesmsg").textContent = les.length ? `${les.length} lésion${les.length > 1 ? "s" : ""} au seuil de la page principale` : "Aucune lésion au seuil de la page principale.";
+  les.forEach((l, i) => {
+    const rad = Math.max(4, Math.cbrt(3 * l.mtv_ml * 1000 / (4 * Math.PI))), col = new THREE.Color().setHSL(0.16 * (1 - Math.min(1, l.suv_max / U.uVmax.value)), 1, 0.5);
+    const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthTest: false }));
+    m.position.set((l.peak[2] + 0.5) * full.x, (l.peak[1] + 0.5) * full.y, (l.peak[0] + 0.5) * full.z);
+    m.renderOrder = 1; lesG.add(m);  // après le volume, toujours visibles (repères)
+    const li = document.createElement("li"), dot = document.createElement("i"), txt = document.createElement("span"), go = document.createElement("button");
+    dot.style.background = "#" + col.getHexString();
+    txt.textContent = `${i + 1}. SUVmax ${l.suv_max.toFixed(1)} · ${l.mtv_ml.toFixed(1)} mL` + (l.organe ? ` · ${l.organe}` : "");
+    go.type = "button"; go.textContent = "Aller"; go.setAttribute("aria-label", `Aller à la lésion ${i + 1}`);
+    go.onclick = () => { const p = lesWorld(l); camera.position.set(p.x, p.y, p.z + Math.max(80, 6 * rad)); lookAt(p); };  // devant le patient
+    li.append(dot, txt, go); $("les").append(li);
+  });
+  needs = true;
+}
+
+// --- repères droite / gauche / tête, projetés sur le canevas ---
+function marks() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  for (const [id, p] of [["m-d", [0, size.y / 2, size.z / 2]], ["m-g", [size.x, size.y / 2, size.z / 2]], ["m-t", [size.x / 2, size.y / 2, size.z]]]) {
+    const v = toWorld(new THREE.Vector3(...p)).project(camera), el = $(id);
+    el.hidden = !head || v.z > 1 || Math.abs(v.x) > 1.2 || Math.abs(v.y) > 1.2;
+    el.style.left = (v.x + 1) / 2 * w + "px"; el.style.top = (1 - v.y) / 2 * h + "px";
+  }
+}
+
+let last = performance.now();
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (held.size || hold) {
+    const v = [0, 0, 0];
+    for (const c of held) MOVE[c].forEach((x, i) => v[i] += x);
+    move((v[2] + hold) * speed * dt, v[0] * speed * dt, v[1] * speed * dt);
+  }
+  if (needs && head) {
+    needs = false;
+    frame.updateMatrixWorld(true);
+    U.uCam.value.copy(camera.position).applyMatrix4(frame.matrix.clone().invert());
+    renderer.render(scene, camera); marks();
+  }
+  requestAnimationFrame(tick);
+}
+new ResizeObserver(() => {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); needs = true;
+}).observe(cv);
+
+async function load(first) {
+  let r, buf;
+  try {
+    r = await fetch("/avatar/data");
+    if (!r.ok) { let m; try { m = (await r.json()).error; } catch {} return say(m || `Erreur du serveur local (${r.status}) : rouvrez l'avatar.`, true); }
+    buf = await r.arrayBuffer();
+  } catch { return say("Serveur local injoignable : relancez NETScan, puis rouvrez l'avatar.", true); }
+  const n = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
+  setVolume(h, buf);
+  if (first) { overview(); await loadLesions(); }
+  if (!h.ct) say("Pas de CT dans cette séance : TEP seul (peau, squelette et organes indisponibles).");
+  else if (h.organs === "computing") { say("Organes encore en calcul : nouvel essai automatique dans quelques secondes."); waitOrgans(); }
+  else say("");
+  sync();
+}
+async function waitOrgans() {
+  await new Promise(r => setTimeout(r, 5000));
+  let s;
+  try { s = await fetch("/organs").then(x => x.json()); } catch { return waitOrgans(); }
+  if (s.status === "ready") load(false); else if (s.status === "computing") waitOrgans();
+}
+say("Chargement de l'avatar…");
+requestAnimationFrame(tick);
+load(true);
+</script>

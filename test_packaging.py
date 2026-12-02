@@ -28,6 +28,18 @@ def test_pyinstaller_reaches_every_module_from_viewer():
     assert MODULES - seen == set()
 
 
+FRONT = ("index.html", "avatar.html", "three.module.min.js")  # fichiers du front servis par viewer._page
+
+
+def test_front_files_in_every_package():
+    yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    lines = [l for l in yml.splitlines() if "PyInstaller" in l and "--add-data" in l]
+    assert len(lines) == 2 and all(f'"{f}' in l for l in lines for f in FRONT)
+    gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    java = (ROOT / "android" / "app" / "src" / "main" / "java" / "fr" / "petscan" / "MainActivity.java").read_text(encoding="utf-8")
+    assert all(f'"{f}"' in gradle and f'"{f}"' in java and (ROOT / f).is_file() for f in FRONT)
+
+
 def test_android_copies_root_python_files():
     gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     assert re.search(r'include\("\*\.py"\)', gradle) and 'exclude("test_*.py")' in gradle

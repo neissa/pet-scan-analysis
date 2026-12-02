@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install -e . pyinstaller
-      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "index.html;." viewer.py
+      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "index.html;." --add-data "avatar.html;." --add-data "three.module.min.js;." viewer.py
       - name: Contrôle de l'exécutable
         shell: bash
         run: |
@@ -30,6 +30,7 @@ jobs:
           taskkill //F //IM PetScan.exe
       - run: |
           Copy-Item LICENSE dist/PetScan/LICENSE
+          Copy-Item three.LICENSE dist/PetScan/three.LICENSE
           Compress-Archive -Path dist/PetScan -DestinationPath PetScan-win64.zip
       - uses: actions/upload-artifact@v4
         with: { name: PetScan-win64, path: PetScan-win64.zip }
@@ -41,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install -e . pyinstaller
-      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --add-data "index.html:." viewer.py
+      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --add-data "index.html:." --add-data "avatar.html:." --add-data "three.module.min.js:." viewer.py
       - name: Contrôle de l'exécutable
         run: |
           ./dist/PetScan/PetScan --demo --port 8041 &
@@ -49,7 +50,7 @@ jobs:
           curl -sf http://127.0.0.1:8041/methods > /dev/null
           kill %1
       - run: |
-          cp LICENSE dist/PetScan/LICENSE
+          cp LICENSE three.LICENSE dist/PetScan/
           tar czf PetScan-linux-x86_64.tar.gz -C dist PetScan
       - uses: actions/upload-artifact@v4
         with: { name: PetScan-linux, path: PetScan-linux-x86_64.tar.gz }

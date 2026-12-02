@@ -62,7 +62,7 @@ from render import (ANGLES, AXIS, CMAPS, MIP_MIN, ROWCOL, THUMB_ZOOM, UP, _add_b
                     _slice, _slice_off, _up, bar, measure, mip_frames, render, render_rgb, render_study, thumb_png)
 from thumbs import (series_thumb, THUMB_MM, _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, thumb_crop)
 from tracking import NEW_MAX, NEW_SCAN, _hu_at, _vals, _with_ct, local_shift, origin_of, rigid_shift, track
-from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error  # pool de N séances (Cancelled, load_error : partagés)
+from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
 from store import recent, remember  # dossiers récents : désactivés par défaut, dans le dossier de données unique
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
@@ -107,6 +107,40 @@ def demo():
         suv[(z - cz) ** 2 + (y - cy) ** 2 + (x - cx) ** 2 <= r * r] = v
     ctv = np.where(((z - 30) / 28) ** 2 + ((y - 40) / 32) ** 2 + ((x - 40) / 32) ** 2 < 1, 40, -1000)
     return suv, (3.0, 3.0, 3.0), ctv.astype(np.int16)
+
+
+def _page(name):
+    """Fichier du front (index.html, avatar.html, three.module.min.js) : à côté de la page (PETSCAN_INDEX, Android) ou du module."""
+    return Path(os.environ.get("PETSCAN_INDEX") or Path(__file__).with_name("index.html")).with_name(name)
+
+
+AVATAR_MAX = 256  # côté maximal (voxels) des volumes de l'avatar 3D : textures 3D WebGL2 légères (≤ 16 Mo chacune)
+
+
+def avatar_data(state, vol):
+    """Avatar 3D : longueur de l'en-tête (4 octets, petit-boutiste), en-tête JSON, puis en uint8 sur une même grille réduite
+    (z, y, x) : TEP (`series.reduce`), et avec un CT : CT, masque du corps (0/255), organes si déjà calculés.
+    Voxels hors du corps (table, air) effacés ; un seul instantané `vol`."""
+    suv, spacing, ctv = vol[:3]
+    k = -(-max(suv.shape) // AVATAR_MAX)
+    pet, ct = series_reduce(suv, ctv, k)
+    n = pet.shape
+    org = state.organs
+    org = org if org is not None and state.vol is vol and org[0].shape == suv.shape else None
+    parts = [pet]
+    if ct is not None:
+        body = state._body_of(vol)  # masque au pas 2 : voxel réduit i -> voxel plein i*k -> i*k // 2
+        body = body[np.ix_(*[np.minimum(np.arange(m) * k // 2, b - 1) for m, b in zip(n, body.shape)])]
+        pet[~body] = 0
+        ct[~body] = 0
+        parts += [ct, body.astype(np.uint8) * 255]
+        if org:
+            parts.append(org[0][::k, ::k, ::k][:n[0], :n[1], :n[2]].astype(np.uint8))
+    head = json.dumps({"shape": list(n), "spacing": [float(s) * k for s in spacing], "k": k, "suv_step": SUV_STEP,
+                       "ct_lo": CT_LO, "ct_step": CT_STEP, "ct": ct is not None,
+                       "organs": "unavailable" if ct is None else "ready" if org else "computing",
+                       "organes": {i: {"nom": nm, "couleur": c} for i, (nm, c) in ORGANS.items()}}).encode()
+    return len(head).to_bytes(4, "little") + head + b"".join(p.tobytes() for p in parts)
 
 
 CACHE_MB = int(os.environ.get("PETSCAN_CACHE_MB") or 1024)  # cache d'images rendues, en Mo (option --cache-mb)
@@ -753,7 +787,19 @@ def make_handler(state):
         @route("/")
         def _get_index(self, q, vol):
             # relu à chaque requête : pas de redémarrage pour modifier la page
-            return self._send(Path(os.environ.get("PETSCAN_INDEX") or Path(__file__).with_name("index.html")).read_bytes(), "text/html; charset=utf-8")
+            return self._send(_page("index.html").read_bytes(), "text/html; charset=utf-8")
+
+        @route("/avatar")  # avatar 3D du patient (avatar.html, ouvert dans une boîte de la page)
+        def _get_avatar(self, q, vol):
+            return self._send(_page("avatar.html").read_bytes(), "text/html; charset=utf-8")
+
+        @route("/three.module.min.js")  # three.js 0.160.1 embarqué (MIT, three.LICENSE) : aucun accès réseau
+        def _get_three(self, q, vol):
+            return self._send(_page("three.module.min.js").read_bytes(), "text/javascript; charset=utf-8")
+
+        @route("/avatar/data", vol=True)
+        def _get_avatar_data(self, q, vol):
+            return self._send(avatar_data(state, vol), "application/octet-stream")
 
         @route("/status")
         def _get_status(self, q, vol):

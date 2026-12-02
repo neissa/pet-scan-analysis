@@ -933,3 +933,44 @@ def test_thumb_png_writes_slice_suvmax_and_date_in_corners():
         assert len(ys) and ys.min() >= y0 and xs.min() >= x0 and ys.max() < y0 + h // 2 and xs.max() < x0 + w // 2, other
     small = thumb_crop(np.zeros((8, 8, 8), np.float32), None, (20.0, 20.0, 20.0), (4, 4, 4), 1.0)
     assert min(img(small).shape[:2]) >= THUMB_MIN_PX
+
+
+def test_avatar_page_script_and_data(monkeypatch):
+    """Avatar 3D : page, three.js embarqué, données binaires (en-tête JSON + volumes uint8), avec et sans CT ; 503 sans volume."""
+    import numpy as np
+    import viewer
+
+    def data(srv):
+        st, body = _get(srv, "/avatar/data")
+        n = int.from_bytes(body[:4], "little")
+        return st, json.loads(body[4:4 + n]), body[4 + n:]
+
+    state = State()
+    srv = _server(state)
+    try:
+        assert _get(srv, "/avatar/data")[0] == 503
+        st, page = _get(srv, "/avatar")
+        assert st == 200 and b"/three.module.min.js" in page
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("GET", "/three.module.min.js", headers={"Host": f"127.0.0.1:{srv.server_port}"})
+        r = c.getresponse()
+        assert r.status == 200 and r.getheader("Content-Type").startswith("text/javascript") and b"WebGLRenderer" in r.read()
+        suv, sp, ct = demo()  # 60 × 80 × 80, CT : ellipsoïde dans l'air
+        state.set(suv, sp, ct)
+        st, h, vols = data(srv)
+        n = 60 * 80 * 80
+        assert st == 200 and h["shape"] == [60, 80, 80] and h["k"] == 1 and h["ct"] and h["organs"] == "computing"
+        assert len(vols) == 3 * n  # TEP, CT, corps
+        pet, ctr, body = (np.frombuffer(vols[i * n:(i + 1) * n], np.uint8).reshape(60, 80, 80) for i in range(3))
+        assert pet[30, 30, 30] == 90 and pet[0, 0, 0] == 0 and body[30, 40, 40] == 255 and body[0, 0, 0] == 0  # hors corps effacé
+        state.organs = (np.full(suv.shape, 4, np.uint8), {})
+        st, h, vols = data(srv)
+        assert h["organs"] == "ready" and len(vols) == 4 * n and h["organes"]["4"]["nom"] == "Foie"
+        monkeypatch.setattr(viewer, "AVATAR_MAX", 32)  # facteur 3 : aucune dimension au-delà de 32
+        st, h, vols = data(srv)
+        assert h["k"] == 3 and h["shape"] == [20, 26, 26] and h["spacing"] == [9.0, 9.0, 9.0] and len(vols) == 4 * 20 * 26 * 26
+        state.set(suv, sp, None)  # TEP seul
+        st, h, vols = data(srv)
+        assert not h["ct"] and h["organs"] == "unavailable" and len(vols) == 20 * 26 * 26
+    finally:
+        srv.shutdown()
