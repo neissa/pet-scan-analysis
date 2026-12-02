@@ -148,6 +148,18 @@ def couverture(lesions, r):
     return {"prises": prises, "total": total, "pct": pct, "niveau": "haute" if pct >= 75 else "moyenne" if pct >= 40 else "faible"}
 
 
+def marquer_absentes(lesions, dates):
+    """Copie de `dates` où les mesures des lésions déclarées absentes par le lecteur portent « absente » : valeurs de fond
+    gardées, drapeaux et contacts retirés (ils excluraient la lésion de toutes les dates)."""
+    out = dict(dates)
+    for l in lesions:
+        for d in l.get("absent", []):
+            v = ((out.get(d) or {}).get("values") or {}).get(l["id"])
+            if v:
+                out[d] = {**out[d], "values": {**out[d]["values"], l["id"]: {**v, "absente": True, "flags": [], "contact": []}}}
+    return out
+
+
 def avis(m, dates, contexte=None):
     """Avis de statut de la carte `m` (store) ; dates : {date: mesures} dans l'ordre chronologique, référence comprise.
     Sans choix mémorisé : type « Autre / général » et sa méthode par défaut."""
@@ -156,6 +168,7 @@ def avis(m, dates, contexte=None):
     if meth is None or meth.compare is None:
         return {"error": f"Méthode indisponible : {ch['methode']}"}
     ref = {"date": m["ref_date"], "lesions": m["lesions"], "unit": m.get("unit"), "spacing": m.get("spacing")}
+    dates = marquer_absentes(m["lesions"], dates)
     r = meth.compare(ref, dates, contexte or {})
     het = heterogeneite(ref, dates)
     for x in r.get("details", []):

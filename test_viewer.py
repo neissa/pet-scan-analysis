@@ -996,3 +996,42 @@ def test_thumbnails_same_format_whatever_the_session_grid():
         for view in ("axial", "coronal"):
             png = thumb_png(thumb_crop(suv, None, sp, (30, 40, 40), 8.0), view, 8.0)
             assert Image.open(io.BytesIO(png)).size == (THUMB_PX, THUMB_PX), (sp, view)
+
+
+def test_review_absent_and_merge_of_followed_lesions():
+    import methods, store
+    from followup import _revue
+    l = {}
+    _revue(l, "01/07/2026", "ok"); _revue(l, "01/07/2026", "absent")
+    assert l == {"absent": ["01/07/2026"]}
+    _revue(l, "01/07/2026", None)
+    assert l == {}
+    v = {"suv_max": 1.0, "sul_max": 1.0, "sul_peak": 0.9, "vol_ml": None, "flags": ["sous le seuil de volume"], "contact": ["Foie"],
+         "ct": {"long_mm": 20.0, "short_mm": 15.0}}
+    dates = {"01/07/2026": {"values": {"L1": v}}}
+    out = methods.marquer_absentes([{"id": "L1", "absent": ["01/07/2026"]}], dates)["01/07/2026"]["values"]["L1"]
+    from method_recist import _size
+    assert out["absente"] and out["contact"] == [] and _size(out, False) == (0.0, "") and "absente" not in v
+    assert store._pseudo({"lesions": [{"id": "L1", "revues": ["01/07/2026"], "absent": ["texte libre"]}]}) == \
+        {"lesions": [{"id": "L1", "revues": ["01/07/2026"], "absent": []}]}
+
+
+def test_review_and_merge_routes(tmp_path, monkeypatch):
+    import store
+    from test_followup_thumbs import _pat, _session
+    monkeypatch.setattr(store, "DIR", tmp_path)
+    state = State()
+    srv = _server(state)
+    try:
+        suv, ct, lab = _session((0, 0, 0), 8.0)
+        state.set(suv, (3.0, 3.0, 3.0), ct, _pat("01/04/2026"), "refA")
+        state.organs = (lab, {})
+        key = _post(srv, "/ref/define", {"lesions": [{"vox": [40, 45, 30]}]})["key"]
+        assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": [40, 45, 32]})["ok"]
+        assert _post(srv, "/ref/update", {"key": key, "op": "review", "id": "L1", "value": "absent"})["ok"]
+        assert _post(srv, "/ref/update", {"key": key, "op": "merge", "id": "L1", "into": "L2"})["ok"]
+        m = json.loads(_get(srv, f"/ref?key={key}")[1])
+        assert [x["id"] for x in m["lesions"]] == ["L2"] and m["lesions"][0]["absent"] == ["01/04/2026"]
+        assert list(m["dates"]["01/04/2026"]["values"]) == ["L2"]
+    finally:
+        srv.shutdown()

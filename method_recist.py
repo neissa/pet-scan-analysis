@@ -16,6 +16,8 @@ def _size(v, node):
     """(diamètre RECIST en mm ou None, raison) d'une mesure enregistrée ; ganglion : petit axe, sinon plus grand diamètre."""
     if v is None:
         return None, "hors champ"
+    if v.get("absente"):  # déclarée disparue par le lecteur à cette date
+        return 0.0, ""
     if "ct" not in v:
         return None, "diamètre non enregistré"
     ct = v["ct"]

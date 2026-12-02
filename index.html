@@ -360,7 +360,9 @@
   .srs-list progress { display: block; width: 100%; height: 6px; margin: 4px 0 0; accent-color: var(--focus); }
   .srs-list p { margin: 2px 0 0; }
   #sessbar { flex: none; display: flex; gap: 4px; overflow-x: auto; padding: 4px 8px; }
-  #sessbar[hidden] { display: none; }
+  #sessbar[hidden], #revbar[hidden] { display: none; }
+  #revbar { flex: none; padding: 4px 8px; border-bottom: 1px solid var(--line); } #revbar p { margin: 0 0 4px; font-weight: 600; }
+  #revbar .btns { display: flex; flex-wrap: wrap; gap: 4px; }
   #sessbar button { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
   #sessbar button[aria-pressed="true"] { outline: 2px solid var(--focus); font-weight: 600; }
   #srs-ab select { min-width: 0; max-width: 100%; }
@@ -701,6 +703,18 @@
   <aside class="inspector" id="inspector" aria-label="Réglages et résultats">
     <!-- ===== ux2 : une seule barre : onglets du panneau + onglet-poignée de hauteur (écran étroit) ===== -->
     <!-- une pastille par séance prête (renderStrip) : 1 clic l'affiche ; ✓ revue, +n lésions découvertes à cette date -->
+    <!-- revue globale : une étape = une lésion à une séance (revShow) ; reste visible quel que soit l'onglet -->
+    <div id="revbar" role="group" aria-label="Revue des lésions" hidden>
+      <p id="revtxt" role="status"></p>
+      <div class="btns">
+        <button type="button" data-r="prev" title="Étape précédente">◀</button>
+        <button type="button" data-r="ok" class="primary" title="La croix est sur la lésion (touche O)">✓ OK</button>
+        <button type="button" data-r="place" title="La lésion est sous la croix : cliquez dessus dans les coupes, puis ici (touche P)">Replacer ici</button>
+        <button type="button" data-r="absent" title="La lésion a disparu à cette date (touche X)">Absente</button>
+        <button type="button" data-r="next" title="Étape suivante sans verdict">▶</button>
+        <button type="button" data-r="quit">Quitter</button>
+      </div>
+    </div>
     <div id="sessbar" role="group" aria-label="Séances (touche S : suivante, Maj + S : précédente)" hidden></div>
     <div class="ux2-tabbar">
     <!-- ===== Onglets du panneau (WAI-ARIA tablist : flèches, Début/Fin ; onglet mémorisé dans le navigateur) ===== -->
@@ -913,6 +927,7 @@
         <details class="subsec" id="favisbox"><summary id="favissum">Avis de statut</summary><div id="favis" role="status" aria-live="polite"></div></details>
       </div>
       <details class="subsec" id="fthumbs" open><summary>Vignettes</summary>
+        <div class="btns"><button type="button" id="revstart" title="Passer en revue chaque lésion à chaque séance : vérifier, replacer ou déclarer absente">Revue des lésions</button></div>
         <label class="check"><input type="checkbox" id="fthumbco"> <span>Coupe coronale</span></label>
         <div id="fthumbgrid"></div>
       </details>
@@ -2530,6 +2545,54 @@ function renderCover(rv) {
       `<td>${meas == null ? "pas encore : « Appliquer le suivi »" : `${meas} sur ${n}`}</td></tr>`;
   }).join("");
 }
+// ===== Revue globale : chaque lésion non exclue à chaque séance de la liste ; verdict gardé dans la carte (revues / absent) =====
+let rev2 = null;  // {steps: [{id, date, sid}], i}
+const revDone = (l, d) => (l.revues || []).includes(d) ? "vérifiée" : (l.absent || []).includes(d) ? "absente" : "";
+const revSteps = () => (fmap ? fmap.lesions.filter(l => lesStatus(l) !== "exclu") : []).flatMap(l => poolSorted().map(s => ({ id: l.id, date: s.date, sid: s.id })));
+const revLes = id => fmap && fmap.lesions.find(l => l.id === id);
+async function revShow(i) {
+  if (!rev2) return;
+  rev2.i = clamp(i, 0, rev2.steps.length - 1);
+  const st = rev2.steps[rev2.i], l = revLes(st.id), done = rev2.steps.filter(x => revDone(revLes(x.id) || {}, x.date)).length;
+  if (!l) return revQuit();
+  $("revbar").hidden = false;
+  $("revtxt").textContent = `${l.name} · ${st.date}${revDone(l, st.date) ? ` (${revDone(l, st.date)})` : ""} · ${done} / ${rev2.steps.length} revues`;
+  const t = thumbsT && thumbsT.key === fkey ? thumbsT : await thumbsGet().catch(() => null);
+  const pos = (l.seen || {})[st.date] || t?.pos?.[st.date]?.[st.id];
+  if (pos) return goDate(st.date, pos, st.sid);
+  toast(`${l.name} : position inconnue le ${st.date}. Cliquez sur la lésion, puis « Replacer ici ».`);
+  if (st.date !== (window.patientInfo || {})["Date de l'examen"]) await srsShowA(st.sid);
+}
+function revStart() {
+  const steps = revSteps();
+  if (!steps.length) return toast("Revue : il faut au moins une lésion suivie et une séance prête.");
+  rev2 = { steps, i: 0 };
+  const first = steps.findIndex(x => !revDone(revLes(x.id), x.date));
+  revShow(Math.max(first, 0));
+}
+function revQuit() { rev2 = null; $("revbar").hidden = true; }
+async function revAct(op) {
+  if (!rev2 || rev2.busy) return;
+  if (op === "quit") return revQuit();
+  if (op === "prev" || op === "next") return revShow(rev2.i + (op === "next" ? 1 : -1));
+  const st = rev2.steps[rev2.i];
+  if (st.date !== (window.patientInfo || {})["Date de l'examen"]) return toast(`La séance du ${st.date} n'est pas encore affichée.`);
+  const body = { key: fkey, op: op === "place" ? "place" : "review", id: st.id, value: op };
+  if (op === "place") body.vox = ["axial", "coronal", "sagittal"].map((v, k) => +sliders[v].value - off.A[k]);
+  rev2.busy = true;
+  try {
+    const r = await post("/ref/update", body);
+    if (r.error) return toast(r.error);
+    const kept = fres;
+    await showMap(); loadData();
+    fres = kept;
+    if (op === "place") keepSeen(st.id, r.measure);
+    lesionList.length ? renderLesions() : renderRefCard();
+    if (rev2.i === rev2.steps.length - 1) { toast("Revue terminée."); revShow(rev2.i); } else await revShow(rev2.i + 1);
+  } finally { if (rev2) rev2.busy = false; }
+}
+$("revstart").onclick = revStart;
+$("revbar").onclick = e => { const b = e.target.closest("button[data-r]"); if (b) revAct(b.dataset.r); };
 function renderStrip() {
   const L = poolSorted(), bar = $("sessbar"), rv = revSet(), keep = document.activeElement?.closest?.("#sessbar button")?.dataset.id;
   bar.hidden = L.length < 2;
@@ -2608,9 +2671,9 @@ function renderFollow() {
   };
   const ctl = v => !("ct" in v) ? "" : !v.ct || v.ct.why ? `<span title="${esc(v.ct && v.ct.why || "Pas de CT")}"> - </span>`
     : `<span title="Diamètres au CT (plan axial, tolérance HU) : plus grand × petit axe">${n1(v.ct.long_mm)} × ${n1(v.ct.short_mm)} mm</span>`;
-  const cell = (v, p) => !v ? `<td>${L5("—", "", "", "", "")}</td>` : `<td>${L5(
+  const cell = (v, p, gone) => !v ? `<td>${L5("—", "", "", "", "")}</td>` : `<td>${L5(
     `<span title="SUVmax${sul ? " / SULmax" : ""}">${n2(v.suv_max)}${sul ? " / " + n2(v.sul_max) : ""}</span>`, `${n2(v.sul_peak)}`,
-    `<span title="Volume à 50 % du max local, au moins foie + 2 écarts-types (2,5 SUV sans foie)">${vol(v)}</span>${trend(v, p)}`, ctl(v), alerts(v))}</td>`;
+    `<span title="Volume à 50 % du max local, au moins foie + 2 écarts-types (2,5 SUV sans foie)">${vol(v)}</span>${trend(v, p)}`, ctl(v), (gone ? "<b>absente</b> " : "") + alerts(v))}</td>`;
   const pct = (a, b) => a && b && b.suv_max >= 0.5 ? (a.suv_max - b.suv_max) / b.suv_max * 100 : null;
   const dl = v => v == null ? `<td>${L5("—", "", "", "", "")}</td>` : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${L5(`${v > 0 ? "+" : ""}${v.toFixed(0)}`, "", "", "", "")}</td>`;
   const iref = cols.findIndex(c => c.d === fmap.ref_date);  // dates triées : la référence n'est pas forcément la 1re
@@ -2620,7 +2683,7 @@ function renderFollow() {
       const sub = [l.organe, l.ganglion ? (l.ganglion_auto ? "ganglion (auto, à confirmer)" : "ganglion") : "", l.since !== fmap.ref_date ? "depuis " + l.since : ""].filter(Boolean).join(" · ");
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
         `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, '<span class="lab">SULpeak</span>', '<span class="lab">Volume</span>', '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
-        vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean))).join("") + dl(k.length > 1 ? pct(last, vs[iref] || vs[k[0]]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
+        vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean), (l.absent || []).includes(cols[j].d))).join("") + dl(k.length > 1 ? pct(last, vs[iref] || vs[k[0]]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
         `<td class="ok"><button data-op="menu" class="ib" aria-haspopup="menu" title="Actions" aria-label="Actions de ${esc(l.name)}">☰</button></td></tr>`;
     }).join("");
   for (const tr of $("ftbl").querySelectorAll("tr.les")) {
@@ -2659,8 +2722,9 @@ function rowMenu(l, btn) {
   const m = document.createElement("div"); m.id = "rowmenu"; m.setAttribute("role", "menu");
   const items = [["evo", "line-chart-line", "Évolution (images alignées)"], ["name", "pencil-line", "Renommer"], ["note", "file-edit-line", "Note libre"],
                  ["ganglion", "", l.ganglion ? "Retirer « ganglion »" : "Marquer comme ganglion (RECIST)"],
-                 ["status", l.status === "exclu" ? "check-line" : "indeterminate-circle-line", l.status === "exclu" ? "Valider" : "Exclure"], ["remove", "delete-bin-line", "Retirer de la carte"]];
-  m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${op}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : '<span aria-hidden="true">G</span>'}${esc(t)}</button>`).join("");
+                 ["status", l.status === "exclu" ? "check-line" : "indeterminate-circle-line", l.status === "exclu" ? "Valider" : "Exclure"],
+                 ...fmap.lesions.filter(x => x.id !== l.id).map(x => [`merge:${x.id}`, "", `Doublon : fusionner dans ${x.name}`]), ["remove", "delete-bin-line", "Retirer de la carte"]];
+  m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${op}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : `<span aria-hidden="true">${op === "ganglion" ? "G" : "⇄"}</span>`}${esc(t)}</button>`).join("");
   document.body.append(m);
   const r = btn.getBoundingClientRect();
   m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8) + "px"; m.style.left = Math.max(8, r.right - m.offsetWidth) + "px";
@@ -2790,7 +2854,12 @@ async function addLesion(vox) {
 }
 async function editLesion(l, op) {
   let body = { key: fkey, op, id: l.id };
-  if (op === "name" || op === "note") {
+  if (op.startsWith("merge:")) {
+    const into = fmap.lesions.find(x => x.id === op.slice(6));
+    if (!await ux2dConfirm(`Fusionner ${l.name} dans ${into.name} ? ${into.name} garde ses mesures et reçoit les dates qui lui manquent ; ${l.name} est retirée.`,
+                           { titre: "Fusionner deux lésions", ok: "Fusionner", danger: true })) return;
+    body = { key: fkey, op: "merge", id: l.id, into: into.id };
+  } else if (op === "name" || op === "note") {
     const v = await ux2dPrompt(op === "name" ? "Nom de la lésion" : "Note libre", l[op] || "",
                                { titre: op === "name" ? "Nommer la lésion" : "Annoter la lésion", ok: "Enregistrer" });
     if (v === null) return;
@@ -2993,7 +3062,7 @@ async function renderThumbs() {
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     t.lesions.map(l => `<tr><th>${esc(l.name)}` +
       (l.origine ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">tr. ${l.origine[1]} · ${esc(l.origine[0])}</small>` : "") +
-      `<br><button type="button" class="evob" data-l="${esc(l.id)}" title="Évolution de ${esc(l.name)} à chaque date">Évolution</button></th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}</td>`
+      `<br><button type="button" class="evob" data-l="${esc(l.id)}" title="Évolution de ${esc(l.name)} à chaque date">Évolution</button></th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}${revDone(revLes(l.id) || {}, d) ? `<br><small>${revDone(revLes(l.id), d)}</small>` : ""}</td>`
       : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
 }
 // Composant unique des vignettes de la page : un bouton (le clic, géré par le conteneur, lit data-*) autour de l'image ;
@@ -3561,7 +3630,7 @@ const KEYS = [
   ["Fenêtre SUV", [["1 / 2 / 3 / 4", "Préréglage corps entier, foie, cerveau, lésions"], ["< / >", "SUV max − / + 0,5"]]],
   ["Fixations", [["J / K", "Point suivant / précédent dans l'ordre du tableau (aussi ganglions et nouvelles fixations : dernier tableau utilisé)"],
                ["Entrée", "Sur une ligne du tableau : y amener les trois coupes"]]],
-  ["Suivi", [["A", "Ajouter le point de fixation courant aux lésions suivies"], ["S / Maj+S", "Séance suivante / précédente"], ["V", "Valider la séance et appliquer le suivi"]]],
+  ["Suivi", [["A", "Ajouter le point de fixation courant aux lésions suivies"], ["S / Maj+S", "Séance suivante / précédente"], ["V", "Valider la séance et appliquer le suivi"], ["O / P / X", "Revue des lésions : OK / replacer ici / absente"]]],
   ["Comparaison", [["B", "Alterner A / B sur la ligne du bas (contrôle du recalage)"]]],
   ["Souris", [["Molette", "Coupe suivante / précédente (Maj : ×10)"], ["Ctrl + Molette", "Zoom sous la souris"]]],
   ["Aide", [["?", "Afficher ces raccourcis"]]],
@@ -3594,6 +3663,7 @@ document.addEventListener("keydown", e => {
                 Digit3: "cerveau", Numpad3: "cerveau", Digit4: "lesions", Numpad4: "lesions" }[e.code];
   const act = nav || {
     j: () => navStep(1), k: () => navStep(-1), b: () => flipToggle(),
+    o: () => revAct("ok"), p: () => revAct("place"), x: () => revAct("absent"),
     a: () => addCurrent(), s: () => stepSession(e.shiftKey ? -1 : 1), v: () => $("tofollow").click(),
     n: () => setTool("nav"), r: () => setTool("ruler"), m: () => setTool("auto"),
     "+": () => setZoom(clamp(zoom.axial.z * 1.25, 1, 16)), "=": () => setZoom(clamp(zoom.axial.z * 1.25, 1, 16)),

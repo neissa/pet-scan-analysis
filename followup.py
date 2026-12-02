@@ -476,6 +476,15 @@ def _pdf_sections(state, vol, seances, mode, ids, rel, cmap="hot"):
                         "thumbs_note": "Vignette non disponible pour cette date (séance non ouverte avec le suivi appliqué depuis le lancement)."})
     return {"sections": out, "total": len(seances)}
 
+def _revue(les, date, value):
+    """value : « ok » (position vérifiée), « absent » (lésion disparue à cette date) ou None (revue annulée)."""
+    for k, hit in (("revues", value == "ok"), ("absent", value == "absent")):
+        dates = [d for d in les.get(k, []) if d != date] + ([date] if hit else [])
+        if dates:
+            les[k] = dates
+        else:
+            les.pop(k, None)
+
 def _ref_post(state, path, req, vol):
     """Carte de référence : définition (/ref/define), modification (/ref/update), ajout d'une date (/ref/record)."""
     suv, spacing, ctv, patient, folder = vol
@@ -572,6 +581,7 @@ def _ref_post(state, path, req, vol):
         if not les.get("seen"):  # carte ancienne : la découverte reste à la référence, en tête de `seen` (`origin_info`)
             les["seen"] = {m["ref_date"]: les["vox"]}
         les["seen"][date] = cur
+        _revue(les, date, "ok")
         if date == m["ref_date"]:
             les["vox"], les["mm"] = cur, to_mm(cur, m.get("origin"), m.get("spacing") or spacing)
         if date in m["dates"]:
@@ -581,6 +591,29 @@ def _ref_post(state, path, req, vol):
         _thumb_put(key, date, {les["id"]: thumb_crop(suv, ctv, spacing, cur, r["suv_max"])})
         store.save_map(key, m)
         return {"ok": True, "measure": {**_vals(r), "peak": cur}}
+    elif req["op"] == "review" and req["value"] in ("ok", "absent", None):  # verdict du lecteur sur la séance affichée
+        _revue({l["id"]: l for l in m["lesions"]}[req["id"]], date, req["value"])
+    elif req["op"] == "merge":  # deux entrées pour la même lésion : `into` garde ses mesures et reçoit les dates qui lui manquent
+        by = {l["id"]: l for l in m["lesions"]}
+        src, dst = by[req["id"]], by[req["into"]]
+        if src is dst:
+            raise ValueError("fusion d'une lésion avec elle-même")
+        if not dst.get("seen"):
+            dst["seen"] = {m["ref_date"]: dst["vox"]}
+        for d, p in (src.get("seen") or {m["ref_date"]: src["vox"]}).items():
+            dst["seen"].setdefault(d, p)
+        for k, other in (("revues", "absent"), ("absent", "revues")):
+            add = [d for d in src.get(k, []) if d not in dst.get(other, []) and d not in dst.get(k, [])]
+            if add:
+                dst[k] = dst.get(k, []) + add
+        for e in m["dates"].values():
+            v = e["values"].pop(src["id"], None)
+            if v and not e["values"].get(dst["id"]):
+                e["values"][dst["id"]] = v
+        dst["since"] = min(dst.get("since", m["ref_date"]), src.get("since", m["ref_date"]), key=store.date_key)
+        m["lesions"].remove(src)
+        if followed:
+            f["rows"].pop(src["id"], None)
     elif req["op"] == "pe_non_cible":  # RECIST : progression sans équivoque des non-cibles, jugée par le lecteur
         m["dates"][req["date"]]["pe_non_cible"] = bool(req["value"])
     else:

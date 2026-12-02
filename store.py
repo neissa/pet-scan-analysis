@@ -175,7 +175,7 @@ def save_map(key, m):
 # Export pseudonymisé : un texte n'est gardé que sous un champ connu et s'il a la forme attendue (date, numéro de lésion,
 # nombre avec unité), ou s'il s'agit d'un libellé produit par l'appli, jamais saisi (statut, organe segmenté, unité, drapeaux).
 _DATE, _NUM = re.compile(r"^\d{2}/\d{2}/\d{4}$"), re.compile(r"^-?\d+(?:[.,]\d+)? (?:kg|MBq|min)$")
-_TXT = {"ref_date": _DATE, "since": _DATE, "id": re.compile(r"^L\d+$"), "Activité injectée": _NUM, "Poids": _NUM, "Incorporation": _NUM}
+_TXT = {"ref_date": _DATE, "since": _DATE, "revues": _DATE, "absent": _DATE, "id": re.compile(r"^L\d+$"), "Activité injectée": _NUM, "Poids": _NUM, "Incorporation": _NUM}
 _VOCAB = {"status", "organe", "unit", "flags", "contact", "cancer", "methode"}
 _DROP = object()
 
