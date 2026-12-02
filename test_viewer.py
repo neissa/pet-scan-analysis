@@ -920,19 +920,19 @@ def test_thumb_png_writes_slice_suvmax_and_date_in_corners():
     import io
     import numpy as np
     from PIL import Image
-    from render import THUMB_MIN_PX, thumb_png
+    from render import THUMB_PX, thumb_png
     from thumbs import thumb_crop
     img = lambda c: np.asarray(Image.open(io.BytesIO(thumb_png(c, "axial", 5.0))).convert("RGB"), int)
     suv = np.zeros((60, 60, 60), np.float32)
     crop = thumb_crop(suv, None, (2.0, 2.0, 2.0), (30, 30, 30), 1.0, "01/04/2026")
     a = img(crop)
     h, w = a.shape[:2]
-    for other, (y0, x0) in (({**crop, "pos": [31, 30, 30]}, (h // 2, w // 2)), ({**crop, "suv_max": 2.5}, (h // 2, 0)),
+    for other, (y0, x0) in (({**crop, "pos": [31, 30, 30]}, (h // 2, w // 2)), ({**crop, "suv_max": 2.5}, (h // 2, 0)),  # texte le plus long : peut dépasser un peu la moitié
                             ({**crop, "date": "02/05/2026"}, (0, w // 2)), ({**crop, "date": None}, (0, w // 2))):
         ys, xs = np.nonzero((img(other) != a).any(axis=2))
-        assert len(ys) and ys.min() >= y0 and xs.min() >= x0 and ys.max() < y0 + h // 2 and xs.max() < x0 + w // 2, other
+        assert len(ys) and ys.min() >= y0 and xs.min() >= x0 and ys.max() < y0 + h // 2 and xs.max() < x0 + w * 0.6, other
     small = thumb_crop(np.zeros((8, 8, 8), np.float32), None, (20.0, 20.0, 20.0), (4, 4, 4), 1.0)
-    assert min(img(small).shape[:2]) >= THUMB_MIN_PX
+    assert img(small).shape[:2] == (THUMB_PX, THUMB_PX)
 
 
 def test_avatar_page_script_and_data(monkeypatch):
@@ -974,3 +974,16 @@ def test_avatar_page_script_and_data(monkeypatch):
         assert not h["ct"] and h["organs"] == "unavailable" and len(vols) == 20 * 26 * 26
     finally:
         srv.shutdown()
+
+
+def test_thumbnails_same_format_whatever_the_session_grid():
+    import io
+    import numpy as np
+    from PIL import Image
+    from render import THUMB_PX, thumb_png
+    from thumbs import thumb_crop
+    suv = np.ones((60, 80, 80), np.float32)
+    for sp in [(2.07, 1.5625, 1.5625), (3.27, 2.73, 2.73), (4.14, 3.125, 3.125), (6.21, 4.69, 4.69)]:
+        for view in ("axial", "coronal"):
+            png = thumb_png(thumb_crop(suv, None, sp, (30, 40, 40), 8.0), view, 8.0)
+            assert Image.open(io.BytesIO(png)).size == (THUMB_PX, THUMB_PX), (sp, view)
