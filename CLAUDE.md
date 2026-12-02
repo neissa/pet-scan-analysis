@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Visionneuse web locale pour études TEP/CT (FDG) au format DICOM. Python seul (numpy, scipy, pydicom, matplotlib, pillow) ; le front est un unique `index.html` en JS natif, sans build. Le README (en français) liste les fonctions ; l'UI et les commentaires sont en français.
+Visionneuse web locale pour études TEP/CT (FDG) au format DICOM. Python seul (numpy, scipy, pydicom, matplotlib, pillow) ; le front est en JS natif, sans build : `index.html` (la visionneuse) et `avatar.html` (avatar 3D, module ES qui importe `three.module.min.js`, three.js 0.160.1 embarqué, MIT, `three.LICENSE`), servis par `viewer._page` (à côté de `PETSCAN_INDEX` sur Android). Le README (en français) liste les fonctions ; l'UI et les commentaires sont en français.
 
 ## Commandes
 
@@ -13,17 +13,18 @@ python viewer.py --demo              # volume synthétique, sans DICOM (deux sé
 python petscan.py <dossier> --thr 2.5 --mip mip.png   # CLI : SUV + lésions
 pytest -q                            # tous les tests (dont `test_packaging.py` : modules de la racine présents dans pyproject, PyInstaller et APK) (à rejouer aussi sous Python 3.10 + numpy 1.23 / scipy 1.8.1 / matplotlib 3.6, versions de l'APK ; interpréteur `buildPython` de android/local.properties) (~10 s, fantômes synthétiques, pas de DICOM)
 pytest -q test_viewer.py -k autoalign   # un seul test
-python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "index.html;." viewer.py   # app Windows dans dist/PetScan (voir README)
+python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "index.html;." --add-data "avatar.html;." --add-data "three.module.min.js;." viewer.py   # app Windows dans dist/PetScan (voir README)
 cd android; $env:JAVA_HOME="<JDK 17/21>"; .\gradlew.bat assembleDebug   # APK Android (Chaquopy, Python 3.10) : android/app/build/outputs/apk/debug (voir README)
 ```
 
-Lancer depuis la racine : `viewer.py` relit `index.html` à chaque requête (recharger la page suffit pour le front), mais tout changement Python demande de relancer le serveur.
+Lancer depuis la racine : `viewer.py` relit `index.html` et `avatar.html` à chaque requête (recharger la page suffit pour le front), mais tout changement Python demande de relancer le serveur.
 
 ## Architecture
 
 - `petscan.py` : lecture DICOM (modalité `PT`, fichiers sans extension, `_scan` ne lit que les en-têtes), SUV poids corporel avec correction de décroissance, CT rééchantillonné sur la grille du TEP (`load_ct`, choix de série), `analyze` (lésions : SUVmax/mean, MTV, TLG, pic), `measure_region` / `measure_tolerance` (mesure auto TEP ou CT), `_describe` (plus grand diamètre + étendue perpendiculaire), `ct_diameter` (diamètres RECIST au CT à une position, `{"why"}` si non fiable).
 - `methods.py` : registre des méthodes d'évolution (`method_percist.py`, `method_recist.py`) ; `/methods`, `/avis` (champ `couverture` : lésions prises en compte / suivies, affiché comme pertinence de l'avis). RECIST lit le diamètre CT enregistré par lésion et par date sous `values[id]["ct"]` (absent = « diamètre non enregistré », None = pas de CT) ; drapeaux `lesion["ganglion"]` et `dates[d]["pe_non_cible"]` posés par `/ref/update`.
 - `viewer.py` : le serveur (`ThreadingHTTPServer` ; routes GET en **table** : `@route("/chemin", vol=True)` sur une méthode `(self, q, vol)`, `do_GET` ne fait que le contrôle d'accès et la répartition ; `H.routes` pour les tests) et le rendu. L'objet `State` porte le volume courant sous forme de tuple remplacé atomiquement `vol=(suv, spacing, ctv, patient, folder)` ; chargements, organes, MIP rotatifs, CT et séance B tournent en threads d'arrière-plan avec leurs caches. `render_study` compose A/B/curseur/différence.
+- Avatar 3D : `viewer.avatar_data` (route `/avatar/data`) envoie un en-tête JSON (longueur sur 4 octets) puis TEP, CT, corps adouci et organes en uint8 sur une grille `series.reduce` (côté ≤ `AVATAR_MAX`), hors corps effacé ; `avatar.html` fait le lancer de rayons (WebGL2, textures 3D, pas de maillage), lit les lésions par `/lesions` avec la requête de la page (seuil, zones exclues) ; repère DICOM (x, y, z) -> écran (x, z, -y), rotation propre, jamais de miroir.
 - `render.py` : rendu pur (coupes, MIP, différence, comparaison, vignettes `thumb_png`, LUT, PNG/JPEG), sans état ni serveur ; `viewer.py` le réexporte.
 - `followup.py` : suivi, vignettes, avis, rapport PDF et carte patient sous forme de fonctions `fn(state, ...)` (`_follow`, `_lesions`, `_retro`, `_evo`, `_pdf_sections`, `_ref_post`…), testables sans instance de handler ; aussi `to_mm`, `NO_REF`, `_vmax/_view/_cmap`. Les POST sont dans la table `POSTS` (`H.posts`) de `make_handler`.
 - `series.py` : **pool de N séances** (l'ajout d'un dossier regroupe TEP et CT par patient + date : `viewer._groups`, empreinte seulement) (`Series`, portée par `State.series`), seule entrée pour ouvrir des séances : A (affichée, `POST /srs/show`) et B (comparée, `POST /srs/compare`) y sont choisies. Deux fils : un lit les dossiers un à un, l'autre aligne les séances déjà lues pendant que la suivante se lit, les **réduit** (TEP max par bloc uint8 0,1 SUV, CT uint8 ; budget `SERIES_BUDGET` / `SERIES_MAX`), garde aussi le volume complet si la RAM le permet (`full`, FIFO, jamais celui de la référence), puis aligne chaque séance sur la référence (au choix dans la modale Séances ; par défaut la plus ancienne parmi les séances qui partagent la grille la plus fréquente, `Series.default_ref`) : transformation affine (A, b) voxel référence -> voxel séance (`transform`, `to_ref`, `max_at`), qui sert aux vignettes du suivi, au PDF et à l'évolution d'un point (`GET /srs/evo`, `viewer._evo`). Plus de vue Évolution globale (ni `render_series`, ni `plane`, ni `/srs/img`). `Cancelled` et `load_error` y sont définis (réexportés par `viewer`).

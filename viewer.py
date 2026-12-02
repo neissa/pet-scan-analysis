@@ -119,7 +119,7 @@ AVATAR_MAX = 256  # côté maximal (voxels) des volumes de l'avatar 3D : texture
 
 def avatar_data(state, vol):
     """Avatar 3D : longueur de l'en-tête (4 octets, petit-boutiste), en-tête JSON, puis en uint8 sur une même grille réduite
-    (z, y, x) : TEP (`series.reduce`), et avec un CT : CT, masque du corps (0/255), organes si déjà calculés.
+    (z, y, x) : TEP (`series.reduce`), et avec un CT : CT, masque du corps (0–255, bord adouci), organes si déjà calculés.
     Voxels hors du corps (table, air) effacés ; un seul instantané `vol`."""
     suv, spacing, ctv = vol[:3]
     k = -(-max(suv.shape) // AVATAR_MAX)
@@ -133,7 +133,8 @@ def avatar_data(state, vol):
         body = body[np.ix_(*[np.minimum(np.arange(m) * k // 2, b - 1) for m, b in zip(n, body.shape)])]
         pet[~body] = 0
         ct[~body] = 0
-        parts += [ct, body.astype(np.uint8) * 255]
+        soft = ndimage.uniform_filter(body.astype(np.float32), 3)  # bord adouci : peau sans marches d'escalier
+        parts += [ct, np.rint(soft * 255).astype(np.uint8)]
         if org:
             parts.append(org[0][::k, ::k, ::k][:n[0], :n[1], :n[2]].astype(np.uint8))
     head = json.dumps({"shape": list(n), "spacing": [float(s) * k for s in spacing], "k": k, "suv_step": SUV_STEP,

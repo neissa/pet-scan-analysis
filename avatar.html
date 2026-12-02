@@ -82,7 +82,7 @@ const say = (t, err) => { $("msg").textContent = t || ""; $("msg").classList.tog
 const VS = `out vec3 vPos;
 void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 // Lancer de rayons dans les textures 3D, coordonnées objet = mm de la grille (x, y, z) ; la caméra peut être dans le volume
-const FS = `precision highp float;
+const FS = `precision highp float; precision highp sampler3D;
 uniform sampler3D uPet, uCt, uBody, uLab; uniform sampler2D uPal;
 uniform vec3 uSize, uCam, uSp; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
 uniform bool uSkin, uBone, uOrg, uVol, uHasCt, uHasLab;
