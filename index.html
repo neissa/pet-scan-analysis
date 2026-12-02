@@ -2935,7 +2935,7 @@ function evoShow(title, hint, items) {  // items : [{date, src ou null, sub, pos
   $("evoh").textContent = title; $("evohint").textContent = hint;
   $("evogrid").innerHTML = items.length ? items.map((it, i) => `<figure>` + (it.src
       ? `<button type="button" data-i="${i}" title="Afficher la séance du ${esc(it.date)} avec les trois coupes sur ce point"><img src="${it.src}" alt="${esc(title)}, ${esc(it.date)}"></button>`
-      : `<div class="evonone">${esc(it.none || "hors champ")}</div>`) + `<figcaption><b>${esc(it.date)}</b><br><small>${esc(it.sub)}</small></figcaption></figure>`).join("")
+      : `<div class="evonone">${esc(it.none || "hors champ")}</div>`) + `<figcaption><b>${esc(it.date)}</b><br><small>${esc([it.src && it.pos ? `tr. ${it.pos[0] + 1}` : "", it.sub].filter(Boolean).join(" · "))}</small></figcaption></figure>`).join("")
     : `<p class="hint">Aucune date à montrer.</p>`;
   ux2Open("evodlg");
 }

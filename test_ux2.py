@@ -131,3 +131,7 @@ def test_plus_button_adds_validated_lesion():
     """＋ : la lésion est intégrée d'emblée, sans étape de validation."""
     add = PAGE[PAGE.index("async function addRef"):PAGE.index("let frefsN")]
     assert "pending" not in add and "à valider" not in add.split("{", 1)[1]
+
+
+def test_evolution_popup_captions_show_slice_number():
+    assert "`tr. ${it.pos[0] + 1}`" in PAGE
