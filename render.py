@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 from organs import ORGANS
@@ -292,7 +292,22 @@ def thumb_png(crop, view, vmax, cmap="hot"):
     ct = None if ct is None else ndimage.zoom(ct, z, order=1)
     rgb = render_rgb(suv, view, 0, vmax, cmap, sp, ct, "fusion" if ct is not None else "pet", 0.7)
     h, w = rgb.shape[:2]
-    return _png(_cross(rgb, h // 2, w // 2, max(3, h // 12), max(4, h // 8)))
+    rgb = _cross(rgb, h // 2, w // 2, max(3, h // 12), max(4, h // 8))
+    if "pos" in crop:  # n° de la coupe montrée (à partir de 1, comme l'écran), en bas à droite
+        rgb = _corner_text(rgb, str(crop["pos"][0 if view == "axial" else 1] + 1))
+    return _png(rgb)
+
+
+def _corner_text(rgb, text):
+    """`text` en blanc cerné de noir, dans le coin bas droit de l'image."""
+    im = Image.fromarray(np.ascontiguousarray(rgb, dtype=np.uint8))
+    d = ImageDraw.Draw(im)
+    box = d.textbbox((0, 0), text)
+    xy = (im.width - box[2] - 3, im.height - box[3] - 3)
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        d.text((xy[0] + dx, xy[1] + dy), text, fill=(0, 0, 0))
+    d.text(xy, text, fill=(255, 255, 255))
+    return np.asarray(im)
 
 
 

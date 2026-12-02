@@ -911,3 +911,17 @@ def test_get_routes_table_covers_data_and_mutating_routes():
     h = make_handler(State())
     assert set(viewer.DATA_ROUTES) <= set(h.routes) and set(viewer.MUTATING_GET) <= set(h.routes)
     assert h.routes["/img"][1] and not h.routes["/status"][1]  # /img exige un volume, /status non
+
+
+def test_thumb_png_writes_slice_number_bottom_right():
+    import io
+    import numpy as np
+    from PIL import Image
+    from render import thumb_png
+    from thumbs import thumb_crop
+    suv = np.zeros((60, 60, 60), np.float32)
+    crop = thumb_crop(suv, None, (2.0, 2.0, 2.0), (30, 30, 30), 1.0)
+    bare = {k: v for k, v in crop.items() if k != "pos"}
+    a, b = (np.asarray(Image.open(io.BytesIO(thumb_png(c, "axial", 5.0))).convert("RGB"), int) for c in (crop, bare))
+    ys, xs = np.nonzero((a != b).any(axis=2))
+    assert len(ys) and ys.min() > a.shape[0] // 2 and xs.min() > a.shape[1] // 2

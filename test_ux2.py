@@ -120,3 +120,14 @@ def test_lesions_tab_shows_origin_and_followed_evolution():
     """Onglet Lésions : tranche et date d'origine d'une lésion suivie sous son nom ; son bouton Évolution ouvre l'évolution de la lésion."""
     assert "function originTxt(l)" in PAGE and "originTxt(l.reflesion)" in PAGE
     assert "rows[tr.dataset.i].reflesion ? evoLesion(rows[tr.dataset.i].reflesion)" in PAGE
+
+
+def test_followed_card_shows_origin():
+    card = PAGE[PAGE.index("function renderRefCard"):PAGE.index("async function addRef")]
+    assert "originTxt(r.l)" in card
+
+
+def test_plus_button_adds_validated_lesion():
+    """＋ : la lésion est intégrée d'emblée, sans étape de validation."""
+    add = PAGE[PAGE.index("async function addRef"):PAGE.index("let frefsN")]
+    assert "pending" not in add and "à valider" not in add.split("{", 1)[1]

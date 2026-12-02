@@ -2406,7 +2406,7 @@ function renderRefCard() {
   // en tête de la liste : non détectées d'abord (c'est ce qu'on ne verrait pas autrement), puis par nom
   const rows = rp.map(r => ({ ...r, s: state(r) })).sort((a, b) => (b.s[1] === "nd") - (a.s[1] === "nd") || a.l.name.localeCompare(b.l.name, "fr", { numeric: true }));
   $("reftbl").innerHTML = "<tr><th>Lésion</th><th>SUVmax</th><th>SULpeak</th><th>État</th><th><span class=\"vh\">Actions</span></th></tr>" + rows.map(r =>
-    `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small></td>` +
+    `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small>${originTxt(r.l) ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${originTxt(r.l)}</small>` : ""}</td>` +
     `<td>${r.v ? n2(r.v.suv_max) : "—"}</td><td>${r.v ? n2(r.v.sul_peak) : "—"}</td><td class="${r.s[1]}">${r.s[0]}</td>` +
     `<td class="ok">${lesStatus(r.l) === "a_valider" ? `<button type="button" class="ib" data-op="valide" title="Valider" aria-label="Valider ${esc(r.l.name)}">${ico("check-line")}</button>` : ""}` +
     `<button type="button" class="ib" data-op="${lesStatus(r.l) === "exclu" ? "valide" : "exclu"}" title="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"}" aria-label="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"} ${esc(r.l.name)}">${ico(lesStatus(r.l) === "exclu" ? "check-line" : "indeterminate-circle-line")}</button></td></tr>`).join("");
@@ -2422,27 +2422,27 @@ function renderRefCard() {
   $("refhint").textContent = fres || rp.some(r => r.peak) ? "Une lésion suivie reste listée même si elle n'est pas détectée sur cette séance : ses mesures viennent du suivi."
     : "Appliquez le suivi (onglet Suivi) pour mesurer ces lésions sur cette séance.";
 }
-// ＋ d'un point détecté : crée la liste de référence du patient (première lésion) ou y ajoute la lésion, « à valider » (onglet Suivi)
+// ＋ d'un point détecté : crée la liste de référence du patient (première lésion) ou y ajoute la lésion, intégrée d'emblée (validée)
 async function addRef(l) {
   const name = await ux2dPrompt("Nom de la lésion (facultatif)", "", { titre: "Ajouter aux lésions suivies", ok: "Ajouter" });
   if (name === null) return;
   let r;
   if (!fmap) {
-    r = await post("/ref/define", { lesions: [{ vox: l.peak, name }], pending: true });
-    if (r.exists) r = await post("/ref/update", { key: r.key || fkey || $("frefs").value, op: "add", vox: l.peak, name, pending: true });
+    r = await post("/ref/define", { lesions: [{ vox: l.peak, name }] });
+    if (r.exists) r = await post("/ref/update", { key: r.key || fkey || $("frefs").value, op: "add", vox: l.peak, name });
   } else {
-    r = await post("/ref/update", { key: fkey, op: "add", vox: l.peak, name, pending: true });
+    r = await post("/ref/update", { key: fkey, op: "add", vox: l.peak, name });
     if (r.error) return fsay(r.error, true);
     await loadRefs(); loadData();
     // séance ultérieure : les positions de TOUTES les lésions suivies sur cette séance viennent du suivi, relancé ici (sinon seule la nouvelle resterait connue)
     const exam = (window.patientInfo || {})["Date de l'examen"];
     if (exam !== fmap.ref_date && fkey && frefsN) await applyFollow(false);
     else if (r.measure) { const nl = fmap.lesions[fmap.lesions.length - 1]; (refSeen[exam] = refSeen[exam] || {})[nl.id] = r.measure; renderRefCard(); renderLesions(); }
-    return toast(`${name || "Point"} ajouté aux lésions suivies : à valider.`);
+    return toast(`${name || "Point"} ajouté aux lésions suivies.`);
   }
   if (r.error) return fsay(r.error, true);
   await loadRefs(); loadData();
-  toast(`${name || "Point"} ajouté aux lésions suivies : à valider dans l'onglet Suivi.`);
+  toast(`${name || "Point"} ajouté aux lésions suivies.`);
 }
 // --- Parcours guidé du suivi : chaque étape est « fait », « en cours » ou « bloquée » (avec sa raison), d'après les données déjà chargées ---
 let frefsN = 0, flocked = false;  // nombre de références et verrou, lus dans /refs
