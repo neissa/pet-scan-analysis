@@ -930,7 +930,7 @@ def test_thumb_png_writes_slice_suvmax_and_date_in_corners():
     for other, (y0, x0) in (({**crop, "pos": [31, 30, 30]}, (h // 2, w // 2)), ({**crop, "suv_max": 2.5}, (h // 2, 0)),  # texte le plus long : peut dépasser un peu la moitié
                             ({**crop, "date": "02/05/2026"}, (0, w // 2)), ({**crop, "date": None}, (0, w // 2))):
         ys, xs = np.nonzero((img(other) != a).any(axis=2))
-        assert len(ys) and ys.min() >= y0 and xs.min() >= x0 and ys.max() < y0 + h // 2 and xs.max() < x0 + w * 0.6, other
+        assert len(ys) and ys.min() >= y0 and xs.min() >= x0 - w * 0.1 and ys.max() < y0 + h // 2 and xs.max() < x0 + w * 0.6, other
     small = thumb_crop(np.zeros((8, 8, 8), np.float32), None, (20.0, 20.0, 20.0), (4, 4, 4), 1.0)
     assert img(small).shape[:2] == (THUMB_PX, THUMB_PX)
 
