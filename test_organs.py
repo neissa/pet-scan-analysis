@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy import ndimage
 
-from organs import ORGANS, segment_organs, trace_ureter
+from organs import BONES, ORGANS, segment_organs, split_skeleton, trace_ureter
 
 
 def phantom():
@@ -193,3 +193,38 @@ def test_liver_found_injected_and_unenhanced(hu):
     lab, info = segment_organs(suv, ct, (4, 4, 4), step=1)
     found = lab == 4
     assert found[liver].mean() > 0.85 and (found & ~liver).sum() < 0.15 * liver.sum()   # presque tout le foie, peu de fuite
+
+
+def test_bones_labelled_by_region():
+    suv, ct = abdo_phantom()
+    ct = np.pad(ct, ((20, 30), (0, 0), (0, 0)), mode="edge")  # 400 mm de haut : poumons aux coupes 44 à 72
+    suv = np.pad(suv, ((20, 30), (0, 0), (0, 0)), mode="edge")
+    z, y, x = np.mgrid[:110, :70, :70]
+    box = lambda a, b, c: (z >= a[0]) & (z < a[1]) & (y >= b[0]) & (y < b[1]) & (x >= c[0]) & (x < c[1])
+    blocks = {15: box((100, 104), (30, 40), (32, 38)), 16: box((48, 68), (48, 54), (32, 38)), 17: box((55, 62), (32, 38), (7, 11)),
+              19: box((12, 18), (45, 52), (24, 29)), 20: box((2, 8), (32, 38), (8, 14))}
+    for m in blocks.values():
+        ct[m] = 600
+    bladder = box((10, 16), (28, 34), (32, 38))
+    ct[bladder], suv[bladder] = 10, 15
+    lab, info = segment_organs(suv, ct, (4, 4, 4), step=1)
+    for oid, m in blocks.items():
+        assert np.bincount(lab[m]).argmax() == oid, (oid, np.bincount(lab[m]))
+        assert oid in BONES and info[oid]["nom"] == ORGANS[oid][0]
+
+
+def test_bones_without_bladder_leave_pelvis_unclassified():
+    lab = np.zeros((100, 70, 70), np.uint8)
+    lab[5, 40, 20] = lab[60, 40, 10] = 10
+    split_skeleton(lab, (4, 4, 4), 35, 35, (44, 72), (12, 58), 97, None)
+    assert lab[5, 40, 20] == 10 and lab[60, 40, 10] == 17
+
+
+def test_named_bones_still_excluded_and_not_reported_as_contact():
+    from petscan import EXCL_BONE, excluder, measure_at
+    lab = np.zeros((40, 40, 40), np.uint8)
+    lab[18:23, 18:23, 18:23] = 16
+    suv = np.ones(lab.shape, np.float32)
+    suv[20, 20, 24] = 8
+    assert excluder(lab.shape, (4, 4, 4), lab, edge_mm=0, bone=True)((20, 20, 20)) == EXCL_BONE
+    assert measure_at(suv, (4, 4, 4), (20, 20, 24), labels=lab)["contact"] == []

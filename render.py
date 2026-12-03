@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
-from organs import ORGANS
+from organs import BONES, ORGANS
 from petscan import measure_region, measure_tolerance
 
 AXIS = {"axial": 0, "coronal": 1, "sagittal": 2}
@@ -172,7 +172,7 @@ def _organ_at_peak(labels, spacing, peak, radius_mm=15):
     centre = np.array(peak) - lo
     best = None
     for k in np.unique(win):
-        if int(k) not in ORGANS or k == 10:  # le squelette est trop répandu pour dire « près de »
+        if int(k) not in ORGANS or int(k) in BONES:  # le squelette est trop répandu pour dire « près de »
             continue
         pts = np.argwhere(win == k)
         d = float(np.sqrt((((pts - centre) * spacing) ** 2).sum(axis=1).min()))  # distance en mm au voxel le plus proche

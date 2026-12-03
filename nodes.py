@@ -6,7 +6,7 @@ Axes (z, y, x) comme organs.py : z vers la tête, x faibles = droite du patient,
 import numpy as np
 from scipy import ndimage
 
-from organs import _body, _upsample
+from organs import BONES, _body, _upsample
 from petscan import _describe, _sphere
 
 HU_TISSU = (-10, 110)      # tissu mou non injecté (un ganglion : ~20-60 HU)
@@ -174,7 +174,7 @@ def _chain(z, y, x, lab, body, sp, lm):
     # rétropéritoine : à moins de 50 mm devant le rachis (os médian de la moitié arrière), à moins de 60 mm de la ligne médiane
     X = np.arange(s.shape[1])[None, :]
     Y = np.arange(s.shape[0])[:, None]
-    spine = (s == 10) & (np.abs(X - lm["xmid"]) * sp[2] < 20) & (Y > ymid)
+    spine = np.isin(s, BONES) & (np.abs(X - lm["xmid"]) * sp[2] < 20) & (Y > ymid)
     if spine.any():
         ysp = np.flatnonzero(spine.any(axis=1))[0]
         if 0 < (ysp - y) * sp[1] < 50 and abs(dx) < 60:

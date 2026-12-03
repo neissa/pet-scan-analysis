@@ -14,7 +14,7 @@ import pydicom
 from scipy import ndimage, signal
 from scipy.spatial import ConvexHull
 
-from organs import ORGANS, PHYSIO, PHYSIO_MARGIN_MM, URETER
+from organs import BONES, ORGANS, PHYSIO, PHYSIO_MARGIN_MM, URETER
 
 
 def _seconds(tm):  # DICOM TM "HHMMSS[.ffffff]"
@@ -471,10 +471,10 @@ def excluder(shape, spacing, labels=None, edge_mm=5.0, head=False, bone=False, s
             if spleen and labels[tuple(p)] == 5:
                 return EXCL_SPLEEN
             if bone:
-                if labels[tuple(p)] == 10:
+                if labels[tuple(p)] in BONES:
                     return EXCL_BONE
                 y0, x0 = max(0, p[1] - h[0]), max(0, p[2] - h[1])
-                if ndimage.binary_fill_holes(labels[p[0], y0:p[1] + h[0] + 1, x0:p[2] + h[1] + 1] == 10)[p[1] - y0, p[2] - x0]:
+                if ndimage.binary_fill_holes(np.isin(labels[p[0], y0:p[1] + h[0] + 1, x0:p[2] + h[1] + 1], BONES))[p[1] - y0, p[2] - x0]:
                     return EXCL_BONE
         return None
     why.head_z = hz  # indice z du bas de la tête (None si non exclue), pour la dessiner
@@ -603,7 +603,7 @@ def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm
             core = np.zeros_like(region)
             core[pk] = True
         ring = ndimage.binary_dilation(core, iterations=max(1, round(5 / min(spacing)))) & ~core  # « au contact » : ≤ ~5 mm
-        out["contact"] = [ORGANS[int(k)][0] for k in np.unique(lab[ring]) if int(k) in ORGANS and k != 10]
+        out["contact"] = [ORGANS[int(k)][0] for k in np.unique(lab[ring]) if int(k) in ORGANS and int(k) not in BONES]
         pmm = np.array(out["peak"], float) * spacing
         uri = np.argwhere(np.isin(lab, URINARY))
         close = uri.size and float(np.sqrt((((uri - pk) * spacing) ** 2).sum(axis=1).min())) < excr_mm

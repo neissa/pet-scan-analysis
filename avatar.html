@@ -20,6 +20,11 @@
   fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 6px 10px 8px; }
   legend { color: var(--label-2); padding: 0 4px; }
   label.check { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+  .layer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .layer input[type=range] { width: 96px; min-width: 0; }
+  summary { cursor: pointer; min-height: 28px; }
+  #parts i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  select, #cut input { width: 100%; font: inherit; color: var(--label); background: var(--surface-2); }
   button { font: inherit; color: var(--label); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; min-height: 32px; padding: 0 10px; cursor: pointer; }
   button:hover { border-color: var(--focus); }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -45,11 +50,24 @@
 </style>
 <aside aria-label="Réglages de l'avatar 3D">
   <fieldset><legend>Afficher</legend>
-    <label class="check"><input type="checkbox" id="skin" checked> Peau</label>
-    <label class="check"><input type="checkbox" id="bone" checked> Squelette</label>
-    <label class="check"><input type="checkbox" id="org" checked> Organes</label>
-    <label class="check"><input type="checkbox" id="lesv" checked> Lésions</label>
+    <div class="layer"><label class="check"><input type="checkbox" id="skin" checked> Peau</label>
+      <input type="range" id="skin-a" min="5" max="100" value="18" aria-label="Opacité : peau"></div>
+    <div class="layer"><label class="check"><input type="checkbox" id="bone" checked> Squelette</label>
+      <input type="range" id="bone-a" min="5" max="100" value="85" aria-label="Opacité : squelette"></div>
+    <div class="layer"><label class="check"><input type="checkbox" id="org" checked> Organes</label>
+      <input type="range" id="org-a" min="5" max="100" value="45" aria-label="Opacité : organes"></div>
+    <div class="layer"><label class="check"><input type="checkbox" id="lesv" checked> Lésions</label>
+      <input type="range" id="lesv-a" min="5" max="100" value="55" aria-label="Opacité : lésions"></div>
     <label class="check"><input type="checkbox" id="volr"> Volume TEP/CT</label>
+    <details id="partsbox" hidden><summary>Structures</summary><div id="parts"></div></details>
+    <small>Organes et os : segmentation approximative par règles, non validée.</small>
+  </fieldset>
+  <fieldset id="cut"><legend>Coupe du scan</legend>
+    <select id="axis" aria-label="Plan de coupe">
+      <option value="-1">Aucune</option><option value="2">Axiale</option><option value="1">Coronale</option><option value="0">Sagittale</option>
+    </select>
+    <input type="range" id="pos" min="0" max="0" value="0" aria-label="Position de la coupe" disabled>
+    <small id="posv"></small>
   </fieldset>
   <div class="row"><button type="button" id="overview">Vue d'ensemble</button></div>
   <p class="hint">Glisser : regarder. Z Q S D (W A S D en QWERTY) ou flèches : avancer, reculer, de côté. Espace / Maj : monter, descendre.
@@ -85,7 +103,8 @@ void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix 
 const FS = `precision highp float; precision highp sampler3D;
 uniform sampler3D uPet, uCt, uBody, uLab; uniform sampler2D uPal;
 uniform vec3 uSize, uCam, uSp; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
-uniform bool uSkin, uBone, uOrg, uVol, uHasCt, uHasLab;
+uniform bool uSkin, uBone, uVol, uHasCt, uHasLab;
+uniform float uSkinA, uBoneA, uPos; uniform int uAxis;
 in vec3 vPos; out vec4 outColor;
 vec3 grad(sampler3D t, vec3 p) {  // gradient en mm (espacement anisotrope pris en compte)
   vec3 d = uSp / uSize;
@@ -94,12 +113,34 @@ vec3 grad(sampler3D t, vec3 p) {  // gradient en mm (espacement anisotrope pris 
               texture(t, p + vec3(0, 0, d.z)).r - texture(t, p - vec3(0, 0, d.z)).r) / uSp;
 }
 void add(inout vec4 acc, vec3 c, float a) { acc.rgb += (1.0 - acc.a) * a * c; acc.a += (1.0 - acc.a) * a; }
+int labAt(vec3 p) { return int(texture(uLab, p).r * 255.0 + 0.5); }
+vec3 labNormal(vec3 p, int id) {  // surface d'une structure : direction opposée aux voisins (3×3×3) de même étiquette
+  vec3 d = 1.5 * uSp / uSize, n = vec3(0.0);
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++)
+    if (labAt(p + vec3(x, y, z) * d) == id) n -= vec3(x, y, z);
+  return normalize(n / uSp + 1e-6);
+}
+vec3 heat(float v) { return vec3(min(1.0, 0.4 + 2.0 * v), clamp(2.0 * v - 0.5, 0.0, 1.0), clamp(3.0 * v - 2.0, 0.0, 1.0)); }
+vec3 slice(vec3 p) {  // pixel de la coupe : CT fenêtre -160..240 HU, TEP en couleur par-dessus
+  float v = clamp(texture(uPet, p).r * 255.0 * uSuvStep / uVmax, 0.0, 1.0);
+  if (!uHasCt) return heat(v) * clamp(4.0 * v, 0.0, 1.0);
+  float g = clamp((texture(uCt, p).r * 255.0 * uCtStep + uCtLo + 160.0) / 400.0, 0.0, 1.0);
+  return mix(vec3(g), heat(v), 0.6 * clamp(4.0 * v, 0.0, 1.0));
+}
 void main() {
   vec3 rd = normalize(vPos - uCam), inv = 1.0 / rd;
   vec3 t0 = -uCam * inv, t1 = (uSize - uCam) * inv, tn3 = min(t0, t1), tf3 = max(t0, t1);
   float tn = max(max(tn3.x, tn3.y), max(tn3.z, 0.0)), tf = min(min(tf3.x, tf3.y), tf3.z);
   if (tf <= tn) discard;
   vec4 acc = vec4(0.0);
+  bool cut = false; vec3 cutColor = vec3(0.0); int prev = 0;
+  if (uAxis >= 0) {  // le plan de coupe est opaque dans le corps : le rayon s'y arrête
+    float ts = (uPos - uCam[uAxis]) / rd[uAxis];
+    if (ts > tn && ts < tf) {
+      vec3 q = (uCam + rd * ts) / uSize;
+      if (uHasCt ? texture(uBody, q).r > 0.5 : texture(uPet, q).r > 0.0) { cut = true; cutColor = slice(q); tf = ts; }
+    }
+  }
   float t = tn + uStep * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);  // anti-moiré
   for (int i = 0; i < 2048; i++) {
     if (t >= tf || acc.a > 0.97) break;
@@ -108,24 +149,29 @@ void main() {
       float hu = texture(uCt, p).r * 255.0 * uCtStep + uCtLo;
       if (uSkin) {
         float b = texture(uBody, p).r, s = 1.0 - abs(b - 0.5) * 2.0;
-        if (s > 0.2) { vec3 n = normalize(grad(uBody, p) + 1e-6); add(acc, vec3(0.93, 0.74, 0.62) * (0.35 + 0.65 * abs(dot(n, rd))), 0.18 * s); }
+        if (s > 0.2) { vec3 n = normalize(grad(uBody, p) + 1e-6); add(acc, vec3(0.93, 0.74, 0.62) * (0.35 + 0.65 * abs(dot(n, rd))), uSkinA * s); }
       }
-      if (uBone && hu > 180.0) {
+      if (uBone && !uHasLab && hu > 180.0) {  // organes pas encore calculés : os au seuil HU
         vec3 n = normalize(grad(uCt, p) + 1e-6);
-        add(acc, vec3(0.95, 0.92, 0.82) * (0.3 + 0.7 * abs(dot(n, rd))), 0.55 * smoothstep(180.0, 450.0, hu));
+        add(acc, vec3(0.95, 0.92, 0.82) * (0.3 + 0.7 * abs(dot(n, rd))), uBoneA * smoothstep(180.0, 450.0, hu));
       }
-      if (uOrg && uHasLab) {
-        int id = int(texture(uLab, p).r * 255.0 + 0.5);
-        if (id > 0 && id != 10) add(acc, texture(uPal, vec2((float(id) + 0.5) / 256.0, 0.5)).rgb, 0.07);  // 10 : squelette, vu au CT
+      if (uHasLab) {
+        int id = labAt(p);
+        if (id != prev && id > 0) {  // entrée dans une structure : surface éclairée (opacité dans l'alpha de la palette)
+          vec4 c = texture(uPal, vec2((float(id) + 0.5) / 256.0, 0.5));
+          if (c.a > 0.0) add(acc, c.rgb * (0.25 + 0.75 * abs(dot(labNormal(p, id), rd))), c.a);
+        }
+        prev = id;
       }
       if (uVol && hu > -200.0) add(acc, vec3(0.6), 0.01);
     }
     if (uVol) {
       float v = clamp((texture(uPet, p).r * 255.0 * uSuvStep - 1.5) / (uVmax - 1.5), 0.0, 1.0);
-      if (v > 0.0) add(acc, vec3(min(1.0, 0.4 + 2.0 * v), clamp(2.0 * v - 0.5, 0.0, 1.0), clamp(3.0 * v - 2.0, 0.0, 1.0)), 0.35 * v * v);
+      if (v > 0.0) add(acc, heat(v), 0.35 * v * v);
     }
     t += uStep;
   }
+  if (cut) add(acc, cutColor, 1.0);
   outColor = acc;
 }`;
 
@@ -152,7 +198,8 @@ const tex3 = (data, n, nearest) => {
 const U = { uPet: { value: tex3() }, uCt: { value: tex3() }, uBody: { value: tex3() }, uLab: { value: tex3(null, 0, true) },
             uPal: { value: new THREE.DataTexture(new Uint8Array(1024), 256, 1) }, uSize: { value: size }, uCam: { value: new THREE.Vector3() },
             uSp: { value: new THREE.Vector3() }, uStep: { value: 1 }, uCtLo: { value: 0 }, uCtStep: { value: 1 }, uSuvStep: { value: 0.1 },
-            uVmax: { value: 10 }, uSkin: { value: true }, uBone: { value: true }, uOrg: { value: true }, uVol: { value: false },
+            uVmax: { value: 10 }, uSkin: { value: true }, uBone: { value: true }, uVol: { value: false },
+            uSkinA: { value: 0.18 }, uBoneA: { value: 0.85 }, uAxis: { value: -1 }, uPos: { value: 0 },
             uHasCt: { value: false }, uHasLab: { value: false } };
 const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
   new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VS, fragmentShader: FS, uniforms: U, side: THREE.BackSide, transparent: true, depthWrite: false }));
@@ -167,10 +214,11 @@ function setVolume(h, buf) {
   U.uPet.value = tex3(next(), h.shape);
   U.uCt.value = h.ct ? tex3(next(), h.shape) : tex3();
   U.uBody.value = h.ct ? tex3(next(), h.shape) : tex3();
-  U.uLab.value = h.organs === "ready" ? tex3(next(), h.shape, true) : tex3(null, 0, true);
+  const lab = h.organs === "ready" ? next() : null;
+  U.uLab.value = tex3(lab, h.shape, true);
+  listParts(h, lab);
   const pal = U.uPal.value.image.data;
-  for (const [id, o] of Object.entries(h.organes)) pal.set([...[1, 3, 5].map(i => parseInt(o.couleur.slice(i, i + 2), 16)), 255], 4 * id);
-  U.uPal.value.needsUpdate = true;
+  for (const [id, o] of Object.entries(h.organes)) pal.set([...[1, 3, 5].map(i => parseInt(o.couleur.slice(i, i + 2), 16)), 0], 4 * id);  // alpha posé par sync
   size.set(nx * sp[2], ny * sp[1], nz * sp[0]);
   full.set(sp[2] / h.k, sp[1] / h.k, sp[0] / h.k);  // espacement de la pleine résolution (positions des lésions)
   U.uSp.value.set(sp[2], sp[1], sp[0]);
@@ -184,15 +232,65 @@ function setVolume(h, buf) {
   console.assert(Math.abs(new THREE.Matrix3().setFromMatrix4(frame.matrix).determinant() - 1) < 1e-9, "repère : miroir");
   for (const id of ["skin", "bone", "org"]) $(id).disabled = !h.ct;
   if (h.organs !== "ready") $("org").disabled = true;
+  setAxis();
   if (!h.ct) { $("volr").checked = true; sync(); }
   needs = true;
 }
 
+const BONES = [10, 15, 16, 17, 18, 19, 20];  // organs.BONES
+const hidden = new Set();  // structures décochées une par une
+const alpha = id => $(id + "-a").value / 100;
+const on = id => $(id).checked && !$(id).disabled;
 const sync = () => {
-  for (const [id, u] of [["skin", "uSkin"], ["bone", "uBone"], ["org", "uOrg"], ["volr", "uVol"]]) U[u].value = $(id).checked && !$(id).disabled;
-  lesG.visible = $("lesv").checked; needs = true;
+  for (const [id, u] of [["skin", "uSkin"], ["bone", "uBone"], ["volr", "uVol"]]) U[u].value = on(id);
+  U.uSkinA.value = alpha("skin"); U.uBoneA.value = alpha("bone");
+  const pal = U.uPal.value.image.data;
+  for (let id = 1; id < 256; id++) {
+    const g = BONES.includes(id) ? "bone" : "org";
+    pal[4 * id + 3] = on(g) && !hidden.has(id) ? Math.round(255 * alpha(g)) : 0;
+  }
+  U.uPal.value.needsUpdate = true;
+  lesG.visible = $("lesv").checked;
+  for (const m of lesG.children) m.material.opacity = alpha("lesv");
+  needs = true;
 };
 for (const id of ["skin", "bone", "org", "lesv", "volr"]) $(id).onchange = sync;
+for (const id of ["skin", "bone", "org", "lesv"]) $(id + "-a").oninput = sync;
+
+// une case par structure présente dans le volume
+function listParts(h, lab) {
+  const present = new Set(lab || []);
+  const rows = Object.entries(h.organes).filter(([id]) => present.has(+id)).map(([id, o]) => {
+    const l = document.createElement("label"), box = document.createElement("input"), dot = document.createElement("i");
+    l.className = "check"; box.type = "checkbox"; box.checked = !hidden.has(+id); dot.style.background = o.couleur;
+    box.onchange = () => { box.checked ? hidden.delete(+id) : hidden.add(+id); sync(); };
+    l.append(box, dot, o.nom);
+    return l;
+  });
+  $("parts").replaceChildren(...rows);
+  $("partsbox").hidden = !rows.length;
+}
+
+// plan de coupe : axe objet (0 x sagittal, 1 y coronal, 2 z axial), position en numéro de coupe pleine résolution
+function setAxis() {
+  const a = +$("axis").value, p = $("pos");
+  U.uAxis.value = head ? a : -1;
+  p.disabled = !head || a < 0;
+  if (!p.disabled) {
+    const n = head.shape[2 - a] * head.k;
+    if (+p.max !== n - 1) { p.max = n - 1; p.value = Math.floor(n / 2); }
+  }
+  setPos();
+}
+function setPos() {
+  const a = U.uAxis.value, p = $("pos");
+  if (a >= 0) U.uPos.value = (+p.value + 0.5) * full.getComponent(a);
+  $("posv").textContent = a >= 0 ? `Coupe ${+p.value + 1} sur ${+p.max + 1}` : "";
+  p.setAttribute("aria-valuetext", $("posv").textContent);
+  needs = true;
+}
+$("axis").onchange = () => { $("pos").max = 0; setAxis(); };
+$("pos").oninput = setPos;
 
 // --- caméra : regard (lacet, tangage), position en mm, monde : Y vers la tête, +Z devant le patient ---
 const look = () => { camera.rotation.set(pitch, yaw, 0); needs = true; };
@@ -223,7 +321,8 @@ const held = new Set();
 let hold = 0;  // bouton Avancer (1) ou Reculer (-1) maintenu
 addEventListener("keydown", e => {
   if (!MOVE[e.code] || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.code === "Space" && e.target.closest?.("button, input, select")) return;  // Espace garde son rôle sur un contrôle
+  if (e.code === "Space" && e.target.closest?.("button, input, select, summary")) return;  // Espace garde son rôle sur un contrôle
+  if (e.code.startsWith("Arrow") && e.target.closest?.("input[type=range], select")) return;
   e.preventDefault(); held.add(e.code); needs = true;
 });
 addEventListener("keyup", e => held.delete(e.code));
@@ -266,7 +365,7 @@ async function loadLesions() {
     go.onclick = () => { const p = lesWorld(l); camera.position.set(p.x, p.y, p.z + Math.max(80, 6 * rad)); lookAt(p); };  // devant le patient
     li.append(dot, txt, go); $("les").append(li);
   });
-  needs = true;
+  sync();  // opacité des repères
 }
 
 // --- repères droite / gauche / tête, projetés sur le canevas ---

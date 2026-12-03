@@ -12,7 +12,10 @@ ORGANS = {  # id: (nom, couleur)
     8: ("Vessie", "#ffe14a"), 9: ("Cerveau", "#ff8fd0"), 10: ("Squelette", "#e8e8e8"),
     11: ("Aorte thoracique", "#ff6f00"), 12: ("Liquide libre (approx.)", "#3a6dff"),
     13: ("Uretère droit (estimé)", "#e6c200"), 14: ("Uretère gauche (estimé)", "#fff07a"),
+    15: ("Crâne", "#f4e6c8"), 16: ("Rachis", "#d9b46c"), 17: ("Côtes et sternum", "#c9d6e8"),
+    18: ("Épaules et bras", "#b9a7d9"), 19: ("Bassin", "#e0a090"), 20: ("Fémurs", "#9fd0b8"),
 }
+BONES = (10, 15, 16, 17, 18, 19, 20)  # tout l'os ; 10 : os non rattaché à une région
 URETER = {6: 13, 7: 14}  # rein -> uretère estimé (ni exclu des mesures ni PHYSIO : seulement le drapeau « excrétion possible »)
 # fixation FDG physiologique exclue des mesures : cœur, reins, vessie, cerveau. Ni la rate, ni l'aorte, ni le liquide :
 # leur fixation est faible et une lésion à leur contact (périsplénique, ganglion para-aortique, péritoine) doit rester mesurée.
@@ -244,6 +247,13 @@ def segment_organs(suv, ct, spacing, step=2, body=None):
         put(ndimage.binary_dilation(keep, iterations=2, mask=keep | (free & (c > -30) & (c < 45))), 12)
 
     put(bone, 10)  # le squelette passe en dernier : il ne prend jamais la place d'un autre organe
+    if has_lungs:
+        # côtes : trop fines pour l'ouverture ci-dessus, reprises sans elle près des poumons, loin de la ligne médiane
+        near = ndimage.binary_dilation(lungs, iterations=mm(25, sx))
+        put(body & (c > 180) & near & (np.abs(X - xmid) > mm(50, sx)), 10)
+        zbl = np.nonzero(lab == 8)[0]
+        split_skeleton(lab, (sz, sy, sx), xmid, ymid, (zl0, zl1), np.flatnonzero(lungs.any(axis=(0, 1)))[[0, -1]], z0b,
+                       zbl.mean() if zbl.size else None)
 
     info = {}
     for oid, (name, color) in ORGANS.items():
@@ -252,6 +262,37 @@ def segment_organs(suv, ct, spacing, step=2, body=None):
             info[oid] = {"nom": name, "couleur": color, "volume_ml": float(m.sum() * vox_ml), "suv_max": float(p[m].max()),
                          "suv_mean": float(p[m].mean()), "hu_mean": float(c[m].mean())}
     return _upsample(lab, suv.shape, step), info
+
+
+def split_skeleton(lab, spacing, xmid, ymid, zlungs, xlungs, zhead, zbladder):
+    """Réétiquette en place l'os (10) en régions (15 à 20) d'après sa position par rapport aux poumons, à la vessie et à la
+    ligne médiane. zlungs, xlungs : étendue des poumons ; zhead : bas de la tête ; zbladder : centre de la vessie ou None
+    (bassin et fémurs alors non distingués). Ce qu'aucune règle ne couvre reste 10.
+    shortcut: limites géométriques (pas de vertèbres ni de côtes numérotées, omoplates en partie avec les côtes, rachis
+    cherché sur la ligne médiane du corps) ; un réseau de segmentation (TotalSegmentator) si chaque os doit être juste."""
+    sz, sy, sx = spacing
+    z, y, x = np.nonzero(lab == 10)
+    zl0, zl1 = zlungs
+    dx = np.abs(x - xmid) * sx
+    out = np.full(z.size, 10, np.uint8)
+
+    def put(mask, oid):
+        out[mask & (out == 10)] = oid
+
+    put((z >= zhead) & (dx < 100), 15)  # au-delà de 10 cm de la ligne médiane : bras levés
+    low = zl0 - 150 / sz if zbladder is None else zbladder  # bas du rachis
+    # moitié arrière (ni sternum ni pubis), sauf au-dessus des poumons : le rachis cervical est plus en avant
+    put((dx < 35) & (((y - ymid) * sy > -20) | (z > zl1)) & (z >= low), 16)
+    ztop = zl0 - 100 / sz  # bas du gril costal
+    if zbladder is not None:
+        zp = min(zbladder + 160 / sz, ztop)  # crêtes iliaques
+        put((z <= zbladder + 20 / sz) & (dx > 65), 20)
+        put(z <= zp, 19)
+        ztop = max(ztop, zp)
+    beyond = (x < xlungs[0] - 20 / sx) | (x > xlungs[1] + 20 / sx)  # plus en dehors que les poumons
+    put((z > ztop) & (beyond | (z > zl1)), 18)
+    put(z > ztop, 17)
+    lab[z, y, x] = out
 
 
 def trace_ureter(p, lab, spacing, kid, xmid, zone):
