@@ -237,7 +237,7 @@ function setVolume(h, buf) {
   needs = true;
 }
 
-const BONES = [10, 15, 16, 17, 18, 19, 20];  // organs.BONES
+let bones = [];  // ids osseux de la méthode qui a produit les organes (en-tête `os`)
 const hidden = new Set();  // structures décochées une par une
 const alpha = id => $(id + "-a").value / 100;
 const on = id => $(id).checked && !$(id).disabled;
@@ -246,7 +246,7 @@ const sync = () => {
   U.uSkinA.value = alpha("skin"); U.uBoneA.value = alpha("bone");
   const pal = U.uPal.value.image.data;
   for (let id = 1; id < 256; id++) {
-    const g = BONES.includes(id) ? "bone" : "org";
+    const g = bones.includes(id) ? "bone" : "org";
     pal[4 * id + 3] = on(g) && !hidden.has(id) ? Math.round(255 * alpha(g)) : 0;
   }
   U.uPal.value.needsUpdate = true;
@@ -259,6 +259,7 @@ for (const id of ["skin", "bone", "org", "lesv"]) $(id + "-a").oninput = sync;
 
 // une case par structure présente dans le volume
 function listParts(h, lab) {
+  bones = h.os;
   const present = new Set(lab || []);
   const rows = Object.entries(h.organes).filter(([id]) => present.has(+id)).map(([id, o]) => {
     const l = document.createElement("label"), box = document.createElement("input"), dot = document.createElement("i");

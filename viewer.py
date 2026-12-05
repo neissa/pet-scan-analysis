@@ -63,6 +63,7 @@ from render import (ANGLES, AXIS, CMAPS, MIP_MIN, ROWCOL, THUMB_ZOOM, UP, _add_b
 from thumbs import (series_thumb, THUMB_MM, _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, thumb_crop)
 from tracking import NEW_MAX, NEW_SCAN, _hu_at, _vals, _with_ct, local_shift, origin_of, rigid_shift, track
 from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
+import totalseg  # organes à la demande par TotalSegmentator (environnement externe)
 from store import recent, remember  # dossiers récents : désactivés par défaut, dans le dossier de données unique
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
@@ -134,6 +135,7 @@ def avatar_data(state, vol):
     org = state.organs
     org = org if org is not None and state.vol is vol and org[0].shape == suv.shape else None
     parts = [pet]
+    vol_org, names, bones = totalseg.shown(org) if org else (None, ORGANS, totalseg.BONES)
     if ct is not None:
         body = state._body_of(vol)  # masque au pas 2 : voxel réduit i -> voxel plein i*k -> i*k // 2
         body = body[np.ix_(*[np.minimum(np.arange(m) * k // 2, b - 1) for m, b in zip(n, body.shape)])]
@@ -142,11 +144,11 @@ def avatar_data(state, vol):
         soft = ndimage.uniform_filter(body.astype(np.float32), 3)  # bord adouci : peau sans marches d'escalier
         parts += [ct, np.rint(soft * 255).astype(np.uint8)]
         if org:
-            parts.append(org[0][::k, ::k, ::k][:n[0], :n[1], :n[2]].astype(np.uint8))
+            parts.append(vol_org[::k, ::k, ::k][:n[0], :n[1], :n[2]].astype(np.uint8))
     head = json.dumps({"shape": list(n), "spacing": [float(s) * k for s in spacing], "k": k, "suv_step": SUV_STEP,
                        "ct_lo": CT_LO, "ct_step": CT_STEP, "ct": ct is not None,
                        "organs": "unavailable" if ct is None else "ready" if org else "computing",
-                       "organes": {i: {"nom": nm, "couleur": c} for i, (nm, c) in ORGANS.items()}}).encode()
+                       "organes": {i: {"nom": nm, "couleur": c} for i, (nm, c) in names.items()}, "os": list(bones)}).encode()
     return len(head).to_bytes(4, "little") + head + b"".join(p.tobytes() for p in parts)
 
 
@@ -275,7 +277,8 @@ class State:
 
     def __init__(self):
         self.vol = None
-        self.organs = None  # (labels, infos) des organes du volume courant, calculés en arrière-plan
+        self.organs = None  # (labels, infos[, detail TotalSegmentator]) du volume courant, calculés en arrière-plan
+        self.job = None     # dernier recalcul demandé : {folder, uid, method, running, error}
         self.mips = None    # {angle: image} du MIP tourné, remplie en arrière-plan
         self.cts = None     # séries CT du dossier : {series, origin, choices, uid}
         self.cmp = None     # séance B recalée sur la grille de A : {suv, ctv, patient, folder, shift, score}
@@ -360,6 +363,45 @@ class State:
             self.nodes_of(vol, res[0])  # ganglions candidats, gardés avec ces organes (la page n'attend pas)
         except Exception:
             pass
+
+    def recompute_organs(self, method):
+        """Remplace les organes affichés en les recalculant par `method` ("regles" ou "totalseg"), en arrière-plan ;
+        les précédents restent jusqu'au résultat. Rend un message si ce n'est pas possible."""
+        vol = self.vol
+        if vol is None or vol[2] is None:
+            return "Pas de CT sur cette séance : les organes ne peuvent pas être calculés."
+        if self.organs is None:
+            return "Les organes sont encore en calcul : réessayez dans un instant."
+        if self.job and self.job["running"]:
+            return "Un recalcul des organes est déjà en cours."
+        uid = self.cts["uid"] if self.cts else None
+        self.job = {"folder": vol[4], "uid": uid, "method": method, "running": True, "error": ""}
+        threading.Thread(target=self._recompute, args=(self.job, vol, self._orgcache), daemon=True).start()
+        return None
+
+    def _recompute(self, job, vol, cache):
+        try:
+            if job["method"] == "totalseg":
+                res = totalseg.segment(vol[0], vol[2], vol[1])
+                job["device"] = totalseg.last_device
+            else:
+                res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
+            fp = calc_cache.fingerprint(vol[4], job["uid"])
+            calc_cache.drop(vol[4], "nodes")  # les ganglions dépendent des organes
+            calc_cache.save_organs(vol[4], fp, res)
+            cache[job["uid"]] = res
+            cur = self.vol
+            if cache is self._orgcache and cur[0] is vol[0] and (self.cts["uid"] if self.cts else None) == job["uid"]:
+                self.cache_fp = (cur, fp)
+                self.gen += 1  # images en cache : la surcouche change
+                self.organs = res
+                self.nodes_of(cur, res[0])
+        except RuntimeError as e:  # motif lisible de TotalSegmentator
+            job["error"] = str(e)
+        except Exception:
+            job["error"] = "Recalcul des organes impossible sur cette séance."
+        finally:
+            job["running"] = False
 
     def _body_of(self, vol):
         """Masque du corps au pas 2 de la séance vol (CT requis), calculé une fois pour les organes et pour les ganglions."""
@@ -987,7 +1029,7 @@ def make_handler(state):
                 return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."}, 503)
             split = round(min(max(float(q.get("split", 0.5)), 0), 1), 3)
             b = (cmpd["suv"], cmpd["ctv"]) if cmpd else None
-            labels = org[0] if q.get("organs") == "1" and org else None
+            labels, names = totalseg.shown(org)[:2] if q.get("organs") == "1" and org else (None, ORGANS)
             i = (_angle(int(q["i"])) if cmpmode == "a" else 0) if q["view"] == "mip" else int(q["i"])
             oa, ob = self._off(q, "oa"), self._off(q, "ob")  # décalages manuels de A et de B
             fmt = "jpg" if q.get("fmt") == "jpg" else "png"  # jpg : défilement ; png : image au repos (sans perte)
@@ -995,7 +1037,7 @@ def make_handler(state):
                    id(labels), cmpmode, split if cmpmode == "swipe" else 0, id(b[0]) if b else 0, oa, ob, fmt)
             return self._send(cached(key, lambda: render_study(
                 (suv, ctv), b, cmpmode, split, q["view"], int(q["i"]), float(q["vmax"]), cmap, sp, mode,
-                float(q.get("alpha", 0.6)), box, labels, frame, oa, ob, fmt)),
+                float(q.get("alpha", 0.6)), box, labels, frame, oa, ob, fmt, names)),
                 "image/jpeg" if fmt == "jpg" else "image/png")
 
         @route("/organs", vol=True)
@@ -1003,8 +1045,15 @@ def make_handler(state):
             suv, spacing, ctv, patient, folder = vol
             org = state.organs
             nodes = "unavailable" if ctv is None else "ready" if org and state.nodes_of(vol, org[0], compute=False) is not None else "computing"
+            job = state.job if state.job and state.job["folder"] == folder else None
             return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing", "nodes": nodes,
+                               "method": "totalseg" if org and len(org) > 2 else "regles", "totalseg": totalseg.python() is not None,
+                               "job": job and {k: job.get(k, "") for k in ("method", "running", "error", "device")},
                                "organes": [dict(id=k, **v) for k, v in (org[1] if org else {}).items()]})
+
+        @route("/organs/guide")
+        def _get_organs_guide(self, q, vol):
+            return self._json({"available": totalseg.python() is not None, "steps": totalseg.guide()})
 
         @route("/nodes", vol=True)  # ganglions candidats : détection approximative (règles CT + TEP), à vérifier sur les images
         def _get_nodes(self, q, vol):
@@ -1022,10 +1071,11 @@ def make_handler(state):
             org = state.organs
             if not org:
                 return self._json({})
-            lab = _slice_off(org[0], q["view"], int(q["i"]), self._off(q, "oa"))  # les organes suivent la séance A
+            seg, names, _ = totalseg.shown(org)
+            lab = _slice_off(seg, q["view"], int(q["i"]), self._off(q, "oa"))  # les organes suivent la séance A
             oid = int(lab[min(lab.shape[0] - 1, max(0, int(float(q["fy"]) * lab.shape[0]))),
                           min(lab.shape[1] - 1, max(0, int(float(q["fx"]) * lab.shape[1])))])
-            return self._json({"nom": ORGANS[oid][0]} if oid in ORGANS else {})
+            return self._json({"nom": names[oid][0]} if oid in names else {})
 
         @route("/measure", vol=True)
         def _get_measure(self, q, vol):
@@ -1100,6 +1150,15 @@ def make_handler(state):
             self._json({"ok": True})
             threading.Timer(0.5, _restart).start()
 
+        def _post_organs(self, path):  # recalcul des organes à la demande ; la méthode est le seul paramètre
+            method = parse_qs(urlparse(self.path).query).get("method", [""])[0]
+            if method not in ("regles", "totalseg"):
+                return self._json({"error": BAD_REQUEST}, 400)
+            if method == "totalseg" and totalseg.python() is None:
+                return self._json({"error": "TotalSegmentator n'est pas installé.", "guide": True}, 409)
+            err = state.recompute_organs(method)
+            return self._json({"error": err}, 409) if err else self._json({"ok": True})
+
         def _post_followup(self, path):  # ne demande pas de volume chargé : la carte et l'avis suffisent ; protégé par le verrou comme /avis
             if not store.session_ok(self._token()):
                 return self._locked()
@@ -1141,7 +1200,7 @@ def make_handler(state):
                 if st["cmap"] not in CMAPS or st["mode"] not in ("pet", "fusion", "ct"):
                     raise ValueError("réglage inconnu")
                 org = state.organs
-                labels = org[0] if st.get("organs") and org else None  # surcouche d'organes comme à l'écran
+                labels, names = totalseg.shown(org)[:2] if st.get("organs") and org else (None, ORGANS)  # comme à l'écran
                 cmpd = state.cmp  # comparaison de séances : le PDF reproduit l'affichage (A, B, curseur ou différence)
                 cm = st.get("cmp") if cmpd and st.get("cmp") in ("a", "b", "swipe", "diff") else "a"
                 split, b = float(st.get("split", 0.5)), ((cmpd["suv"], cmpd["ctv"]) if cmpd else None)
@@ -1152,7 +1211,7 @@ def make_handler(state):
                     raise ValueError("sans_identite")
                 pdf = build_pdf(lambda view, i, vmax, cmap, mode, alpha, box:
                                 render_study((suv, ctv), b, cm, split, view, i, vmax, cmap, spacing, mode, alpha, box, labels,
-                                             None, oa, ob),
+                                             None, oa, ob, names=names),
                                 suv.shape, {**st, "sans_identite": anon}, req.get("patient") or {},
                                 opts and followup._pdf_sections(state, vol, *opts, tuple(y - x for x, y in zip(oa, ob)), st["cmap"]))
             except (KeyError, ValueError, TypeError, AttributeError, IndexError):
@@ -1214,7 +1273,7 @@ def make_handler(state):
         def log_message(self, fmt, *args):  # pas de journal des requêtes (les URL contiennent des chemins de dossiers)
             pass
 
-    POSTS = {"/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
+    POSTS = {"/organs/compute": H._post_organs, "/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
              **dict.fromkeys(("/ref/define", "/ref/update", "/ref/record"), H._post_vol),
              **dict.fromkeys(("/secu/enable", "/secu/unlock", "/secu/lock", "/secu/disable"), H._secu_post),
              **dict.fromkeys(("/srs/add", "/srs/remove", "/srs/reset", "/srs/ref", "/srs/retry", "/srs/show", "/srs/compare", "/srs/clean"), H._srs_post)}

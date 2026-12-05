@@ -163,6 +163,17 @@
 </dialog>
 
 <!-- ===== Raccourcis (touche ?, roue des réglages) : touches, puis usage de la souris ===== -->
+<dialog id="tsdlg" class="ux2-dlg" aria-labelledby="tsh">
+  <h2 id="tsh">Installer TotalSegmentator</h2>
+  <div id="tsbody">
+    <p>TotalSegmentator est un réseau de segmentation publié (licence Apache-2.0, non validé ici pour un usage clinique). Il n'est pas inclus : il s'installe à part, une seule fois, avec plusieurs Go à télécharger (PyTorch, PyPI, GitHub). Une carte graphique NVIDIA est conseillée. L'envoi de statistiques d'usage est coupé.</p>
+    <p class="hint">Tapez ces commandes vous-même dans un terminal, dans l'ordre. NETScan n'en lance aucune.</p>
+    <ol id="tssteps"></ol>
+  </div>
+  <p id="tsmsg" role="status"></p>
+  <div class="ux2-actions"><button type="button" id="tscheck">Vérifier à nouveau</button><form method="dialog"><button>Fermer</button></form></div>
+</dialog>
+
 <dialog id="pane-raccourcis" class="ux2-dlg" aria-labelledby="h-keys">
       <h2 id="h-keys">Raccourcis clavier</h2>
       <div id="keylist"></div>
@@ -337,6 +348,10 @@
       <label class="check" id="orgbox" title="Identification approximative, calculée en arrière-plan après le chargement">
         <input type="checkbox" id="orgs" disabled> <span>Superposer les organes</span> <span id="orgmsg" role="status" style="color: var(--label-3)"></span></label>
       <div id="organs" hidden>
+        <p class="hint" id="orgmethod" role="status"></p>
+        <div class="btns"><button type="button" id="orgrules">Recalculer (règles)</button>
+          <button type="button" id="orgts">Recalculer avec TotalSegmentator</button></div>
+        <p class="warn" id="orgerr" role="alert" hidden></p>
         <table id="orgtbl" aria-label="Organes segmentés"></table>
         <p class="warn">Approximatif — recherche, pas un dispositif médical.</p>
       </div>

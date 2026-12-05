@@ -441,6 +441,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
         r.organes.map(o => `<tr><td style="text-align:left"><span style="color:${o.couleur}">■</span> ${o.nom}</td><td>${o.volume_ml.toFixed(0)}</td>` +
                            `<td>${o.suv_max.toFixed(1)}</td><td>${o.suv_mean.toFixed(1)}</td><td>${o.hu_mean.toFixed(0)}</td></tr>`).join("");
       $("organs").hidden = false; box.disabled = false;
+      showOrgMethod(r); if (r.job && r.job.running) watchOrgJob(my);
       if (was) { box.checked = true; refresh(); }
       lesions();  // la localisation des points de fixation n'est disponible qu'une fois les organes calculés
       return;
@@ -450,6 +451,58 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
   }
   if (my === orgToken) bgToast("organs", "");
 }
+// Méthode qui a produit les organes affichés, et recalcul à la demande (les précédents restent jusqu'au résultat).
+function showOrgMethod(r) {
+  const job = r.job, busy = !!(job && job.running);
+  $("orgmethod").textContent = busy ? (job.method === "totalseg" ?
+    "Calcul TotalSegmentator en cours : plusieurs minutes, bien davantage sans carte graphique. Les organes actuels restent affichés." :
+    "Recalcul par les règles en cours…") : `Méthode : ${r.method === "totalseg" ? "TotalSegmentator" : "règles (rapide, approximatif)"}` +
+    (r.method === "totalseg" && job && job.device ? job.device === "gpu" ? ", calculé sur la carte graphique" :
+      ", calculé sur le processeur (carte graphique non détectée)" : "");
+  $("orgrules").disabled = $("orgts").disabled = busy;
+  $("orgerr").textContent = (job && job.error) || ""; $("orgerr").hidden = !$("orgerr").textContent;
+}
+async function watchOrgJob(my) {
+  while (my === orgToken) {
+    await new Promise(r => setTimeout(r, 2000));
+    const r = await fetch("/organs").then(x => x.json()).catch(() => null);
+    if (my !== orgToken || !r) continue;
+    if (r.job && r.job.running) continue;
+    showOrgMethod(r);
+    if (!(r.job && r.job.error)) { rev++; refresh(); watchOrgans(true); }  // relit /organs : méthode et carte utilisée
+    return;
+  }
+}
+async function computeOrgans(method) {
+  const res = await postJson(`/organs/compute?method=${method}`, {}), j = await res.json().catch(() => ({}));
+  if (j.guide) return openTsGuide();
+  if (!res.ok) { $("orgerr").textContent = j.error || "Recalcul impossible."; $("orgerr").hidden = false; return; }
+  showOrgMethod({ job: { method, running: true } });
+  watchOrgJob(orgToken);
+}
+async function openTsGuide() {
+  const g = await (await fetch("/organs/guide")).json();
+  $("tsbody").hidden = !g.steps.length; $("tscheck").hidden = !g.steps.length;
+  $("tsmsg").textContent = g.steps.length ? "" : "TotalSegmentator n'est pas disponible sur cet appareil : utilisez NETScan sur un ordinateur.";
+  $("tssteps").replaceChildren(...g.steps.map(s => {
+    const li = document.createElement("li"), code = document.createElement("code"), b = document.createElement("button");
+    code.textContent = s.commande; b.type = "button"; b.textContent = "Copier";
+    b.setAttribute("aria-label", `Copier la commande : ${s.titre}`);
+    b.onclick = () => navigator.clipboard.writeText(s.commande).then(() => { b.textContent = "Copié"; },
+      () => { b.textContent = "Sélectionnez la commande"; });
+    li.append(s.titre, code, b);
+    return li;
+  }));
+  ux2Open("tsdlg");
+}
+$("orgrules").onclick = () => computeOrgans("regles");
+$("orgts").onclick = () => computeOrgans("totalseg");
+$("tscheck").onclick = async () => {
+  const g = await (await fetch("/organs/guide")).json();
+  $("tsmsg").textContent = g.available ? "TotalSegmentator détecté : fermez ce guide et lancez le recalcul." :
+    "Toujours introuvable : vérifiez que chaque commande s'est terminée sans erreur.";
+};
+
 // Les ganglions candidats sont calculés par le serveur juste après les organes : un toast tant que ce n'est pas fini.
 async function watchNodesToast(my, state) {
   for (let k = 0; k < 120 && my === orgToken && state === "computing"; k++) {

@@ -13,7 +13,7 @@ import numpy as np
 
 import store
 
-ALGO_VERSION = 3 # à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
+ALGO_VERSION = 4 # à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
 NAME = ".netscan_cache"
 MANIFEST = "manifest.json"
 
@@ -209,13 +209,31 @@ def load_full(folder, fp):
 
 # --- les trois résultats ---
 
+def drop(folder, kind):
+    """Oublie le résultat `kind` (périmé : les organes dont il dépend ont été recalculés)."""
+    if not folder or not os.path.isdir(folder):
+        return
+    for d in (_inside(folder), _outside(folder)):
+        m = _manifest(d)
+        if m.pop(kind, None) is not None:
+            try:
+                _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(m), encoding="utf-8"))
+            except OSError:
+                pass
+
+
 def save_organs(folder, fp, res):
-    save(folder, "organs", fp, labels=res[0], info=np.array(json.dumps(res[1])))
+    """res : (labels, infos) des règles, ou (labels, infos, detail) de TotalSegmentator ; le dernier calcul remplace l'autre."""
+    extra = {"detail": res[2]} if len(res) > 2 else {}
+    save(folder, "organs", fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
 
 
 def load_organs(folder, fp):
     z = load(folder, "organs", fp)
-    return z and (z["labels"], {int(k): v for k, v in json.loads(str(z["info"])).items()})
+    if not z:
+        return z
+    res = (z["labels"], {int(k): v for k, v in json.loads(str(z["info"])).items()})
+    return (*res, z["detail"]) if "detail" in z else res
 
 
 def save_nodes(folder, fp, nodes):

@@ -51,6 +51,17 @@ def _core(mask, soft, erode, dilate, region=None):
     return out & region if region is not None else out
 
 
+def grow_heart(lab, p, free, iterations):
+    """Étend en place le cœur (3) au myocarde fixant qui en déborde. TEP en respiration libre, CT en apnée : il dépasse
+    souvent de 1-2 cm du cœur du CT (vers le poumon ou le foie). Myocarde nettement fixant : on rattache au cœur ce qui,
+    contigu, fixe plus de la moitié de son max (un ganglion cardio-phrénique, bien moins fixant, reste dehors).
+    free : corps hors os ; seuls les voxels libres ou de poumon sont repris."""
+    heart = lab == 3
+    if heart.any() and p[heart].max() >= 6:
+        hot = (p >= 0.5 * p[heart].max()) & free & (lab <= 2)
+        lab[ndimage.binary_dilation(heart, iterations=iterations, mask=heart | hot)] = 3
+
+
 def segment_organs(suv, ct, spacing, step=2, body=None):
     """suv, ct : volumes [z,y,x] de même grille ; spacing (z,y,x) en mm ; step : sous-échantillonnage de calcul ; body : masque
     du corps déjà calculé, `_body(ct[::step, ::step, ::step])` (partagé avec `nodes.detect_nodes`).
@@ -149,13 +160,7 @@ def segment_organs(suv, ct, spacing, step=2, body=None):
             box &= (X > min(xr - mm(10, sx), xmid - mm(45, sx))) & (X < xl + mm(20, sx)) & (Y > yl.min() + mm(5, sy)) & \
                 (Y < ysp - mm(5, sy))
             put(_core(soft & ~lungs & (lab == 0), soft & (lab == 0), 3, 3, box), 3)
-            # TEP en respiration libre, CT en apnée : le myocarde fixant déborde souvent de 1-2 cm du cœur du CT (vers le
-            # poumon ou le foie). Myocarde nettement fixant : on rattache au cœur ce qui, contigu, fixe plus de la moitié
-            # de son max (un ganglion cardio-phrénique, bien moins fixant, reste dehors)
-            heart = lab == 3
-            if heart.any() and p[heart].max() >= 6:
-                hot = (p >= 0.5 * p[heart].max()) & body & ~bone & (lab <= 2)
-                lab[ndimage.binary_dilation(heart, iterations=mm(25, sx), mask=heart | hot)] = 3
+            grow_heart(lab, p, body & ~bone, mm(25, sx))
         # Foie : sous la coupole droite (qui monte bien au-dessus du bas des poumons) jusqu'au lobe gauche, au-delà de la
         # ligne médiane. Noyau = plus grosse masse compacte (CT lissé : le foie non injecté, ~55 HU, est bruité), puis
         # croissance limitée (30 mm) dans les voxels proches de sa densité médiane : rend les bords que l'érosion a coupés.

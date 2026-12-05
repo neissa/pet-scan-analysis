@@ -126,11 +126,11 @@ def _jpeg(rgb):
     return buf.getvalue()
 
 
-def _organs_overlay(rgb, lab):
+def _organs_overlay(rgb, lab, names=ORGANS):
     """Teinte translucide + contour de chaque organe (rgb : float32 en 0..255 ; lab : étiquettes de la même taille)."""
     for oid in np.unique(lab):
-        if oid in ORGANS:
-            col = np.array(matplotlib.colors.to_rgb(ORGANS[oid][1]), np.float32) * 255
+        if oid in names:
+            col = np.array(matplotlib.colors.to_rgb(names[oid][1]), np.float32) * 255
             m = lab == oid
             rgb[m] = 0.72 * rgb[m] + 0.28 * col
             rgb[m & ~ndimage.binary_erosion(m, iterations=2)] = col
@@ -159,12 +159,12 @@ def _add_b(lesions, bsuv, spacing, radius_mm=12, rel=(0, 0, 0), native=None):
     return lesions
 
 
-def _organ_at_peak(labels, spacing, peak, radius_mm=15):
+def _organ_at_peak(labels, spacing, peak, radius_mm=15, names=ORGANS, bones=BONES):
     """Organe du pic (« dans X ») ou organe le plus proche à ≤ radius_mm (« près de X », squelette exclu), sinon None.
     Calcul local : seule la fenêtre autour du pic est lue, pas tout le volume."""
     oid = int(labels[tuple(peak)])
-    if oid in ORGANS:
-        return f"dans {ORGANS[oid][0]}"
+    if oid in names:
+        return f"dans {names[oid][0]}"
     r = [int(np.ceil(radius_mm / s)) for s in spacing]
     lo = [max(0, c - n) for c, n in zip(peak, r)]
     hi = [min(m, c + n + 1) for c, n, m in zip(peak, r, labels.shape)]
@@ -172,13 +172,13 @@ def _organ_at_peak(labels, spacing, peak, radius_mm=15):
     centre = np.array(peak) - lo
     best = None
     for k in np.unique(win):
-        if int(k) not in ORGANS or int(k) in BONES:  # le squelette est trop répandu pour dire « près de »
+        if int(k) not in names or int(k) in bones:  # le squelette est trop répandu pour dire « près de »
             continue
         pts = np.argwhere(win == k)
         d = float(np.sqrt((((pts - centre) * spacing) ** 2).sum(axis=1).min()))  # distance en mm au voxel le plus proche
         if d <= radius_mm and (best is None or d < best[0]):
             best = (d, int(k))
-    return f"près de {ORGANS[best[1]][0]}" if best else None
+    return f"près de {names[best[1]][0]}" if best else None
 
 
 ANGLES = range(0, 360, 10)  # angles du MIP rotatif
@@ -211,7 +211,7 @@ def _angle(i):
 
 
 def render_rgb(suv, view, i, vmax, cmap="jet", spacing=(1, 1, 1), ctv=None, mode="pet", alpha=0.6, box=(0, 0, 1), labels=None,
-           mip=None, off=(0, 0, 0)):
+           mip=None, off=(0, 0, 0), names=ORGANS):
     """PNG d'une coupe (axial/coronal/sagittal) ou de la MIP coronale (toujours TEP seul). i est borné.
     mode : "pet", "ct" ou "fusion" (TEP en couleur sur CT ; opacité nulle à SUV 0, pleine dès 25 % de vmax).
     Fenêtre CT fixe -160..240 HU (tissus mous). labels : volume d'organes à superposer (sauf sur la MIP)."""
@@ -234,7 +234,7 @@ def render_rgb(suv, view, i, vmax, cmap="jet", spacing=(1, 1, 1), ctv=None, mode
     else:
         img = _lut(cmap)[idx].astype(np.float32)
     if show_organs:
-        img = _organs_overlay(img, np.rint(_up(_slice_off(labels, view, i, off), view, spacing, box, order=0)).astype(np.uint8))
+        img = _organs_overlay(img, np.rint(_up(_slice_off(labels, view, i, off), view, spacing, box, order=0)).astype(np.uint8), names)
     return np.clip(img, 0, 255).astype(np.uint8)
 
 
@@ -258,19 +258,19 @@ def _diff_rgb(a, b, view, i, vmax, spacing, box, alpha, oa=(0, 0, 0), ob=(0, 0, 
 
 
 def render_study(a, b, cmp, split, view, i, vmax, cmap, spacing, mode, alpha, box, labels=None, mip=None,
-                 oa=(0, 0, 0), ob=(0, 0, 0), fmt="png"):
+                 oa=(0, 0, 0), ob=(0, 0, 0), fmt="png", names=ORGANS):
     """Rendu avec comparaison. a, b : (suv, ctv) des deux séances (b déjà recalée sur la grille de a, ou None).
     cmp : "a", "b", "swipe" (A à gauche du curseur `split` de 0 à 1, B à droite) ou "diff" (SUV A − B).
     oa, ob : décalages manuels (dz, dy, dx) en voxels de chaque séance, indépendants.
     Les organes et le MIP tourné ne concernent que la séance A."""
     enc = _jpeg if fmt == "jpg" else _png
     if b is None or cmp == "a" or mip is not None:
-        return enc(render_rgb(a[0], view, i, vmax, cmap, spacing, a[1], mode, alpha, box, labels, mip, oa))
+        return enc(render_rgb(a[0], view, i, vmax, cmap, spacing, a[1], mode, alpha, box, labels, mip, oa, names))
     if cmp == "b":
         return enc(render_rgb(b[0], view, i, vmax, cmap, spacing, b[1], mode, alpha, box, None, None, ob))
     if cmp == "diff":
         return enc(_diff_rgb(a, b, view, i, vmax, spacing, box, alpha, oa, ob))
-    ra = render_rgb(a[0], view, i, vmax, cmap, spacing, a[1], mode, alpha, box, labels, None, oa)
+    ra = render_rgb(a[0], view, i, vmax, cmap, spacing, a[1], mode, alpha, box, labels, None, oa, names)
     out = render_rgb(b[0], view, i, vmax, cmap, spacing, b[1], mode, alpha, box, None, None, ob)
     x = int(round(split * out.shape[1]))
     out[:, :x] = ra[:, :x]

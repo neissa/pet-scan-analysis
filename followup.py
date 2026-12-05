@@ -13,8 +13,15 @@ from method_recist import mark_node
 from nodes import node_at
 from petscan import _seg_dist, analyze, blood_pool_reference, excluder, measure_at, ureter_paths, vol_floor
 from render import CMAPS, _add_b, _organ_at_peak, thumb_png
+from totalseg import shown
 from thumbs import _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, series_thumb, thumb_crop
 from tracking import NEW_MAX, _hu_at, _vals, _with_ct, origin_info, origin_of, rigid_shift, track
+
+
+def _where(org, spacing, peak):
+    """Organe d'un point (« dans X », « près de X »), avec les noms de la méthode qui a produit les organes `org`."""
+    lab, names, bones = shown(org)
+    return _organ_at_peak(lab, spacing, peak, names=names, bones=bones)
 
 
 def to_mm(vox, origin, spacing):
@@ -137,7 +144,7 @@ def _lesions(state, vol, thr, q=None):
     les = [dict(l) for l in hit[2]]
     if org is not None:
         for lesion in les:
-            lesion["organe"] = _organ_at_peak(org[0], spacing, lesion["peak"])
+            lesion["organe"] = _where(org, spacing, lesion["peak"])
     # classe de pertinence : foie, sang, CT au pic, trajet urétéral (< 20 mm, comme `measure_at`)
     refs, sp = _refs(state, vol, org[0] if org is not None else None), np.array(spacing)
     ure = ureter_paths(org[0], spacing) if org is not None else []
@@ -504,7 +511,8 @@ def _ref_post(state, path, req, vol):
     ure = ureter_paths(labels, spacing) if labels is not None else []
     floor = _floor(state, vol, labels)
     meas = lambda vox: _with_ct(measure_at(suv, spacing, vox, state.sul["factor"], labels, ure, floor=floor), ctv, spacing)
-    organ = lambda p: _organ_at_peak(labels, spacing, p) if labels is not None else None
+    org = state.organs
+    organ = lambda p: _where(org, spacing, p) if labels is not None and org is not None else None
     text = lambda v: str(v or "")[:200]
     # drapeau ganglion automatique : ganglion candidat déjà calculé à ≤ 10 mm (le choix manuel prime, `mark_node`)
     nd = state.nodes_of(vol, labels, compute=False) if labels is not None else None

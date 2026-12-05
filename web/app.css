@@ -336,6 +336,8 @@
   .ux2-dlg .tb-lead { flex-wrap: wrap; margin: 0 0 12px; }
   .ux2-dlg .tb-lead > b { flex: 0 0 5.5em; }
   .ux2-help { margin: 0 0 12px 28px; }   /* aide sous chaque case, alignée sur son libellé */
+  #tssteps li { margin-bottom: 12px; }
+  #tssteps code { display: block; overflow-x: auto; white-space: pre-wrap; word-break: break-all; padding: 6px 8px; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; user-select: all; }
   .ux2-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 16px 0 0; }
   .ux2-icon { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 4px 6px; }
   @media (pointer: coarse) { .ux2-icon { min-width: 44px; min-height: 44px; } }

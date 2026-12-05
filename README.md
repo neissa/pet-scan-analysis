@@ -29,6 +29,46 @@ pytest -q   # ~110 tests (dossier tests/) sur fantômes synthétiques, rejoués 
 
 Depuis les sources, la page est relue à chaque chargement mais le code Python ne l'est qu'au lancement : après une mise à jour (`git pull`), **quittez puis relancez** `viewer.py`. Sinon la page, plus récente que le serveur, appelle des fonctions qu'il n'a pas (« Adresse inconnue du serveur local », par exemple sur le bouton Évolution) ; un bandeau en haut à droite le signale (`/info` : `stale`, un module `*.py` modifié depuis le lancement, ou un serveur trop ancien pour le dire). Lancé depuis les sources (build interne : ni l'application packagée ni Android), un bouton « Relancer le serveur Python » (icône ↻, en haut à droite) relance le processus avec les mêmes arguments (`POST /restart`, `/info` : `dev`) puis recharge la page ; la route n'existe pas dans l'application packagée. Sous Windows, le nouveau serveur prend la place dans la même fenêtre de terminal.
 
+## Installer TotalSegmentator (facultatif)
+
+NETScan ne l'embarque pas : il vit dans un Python à part (`~/.netscan-totalseg`, ou la variable `PETSCAN_TOTALSEG` qui désigne l'interpréteur), avec plusieurs Go à télécharger. Le calcul se fait sur la carte NVIDIA dès que PyTorch la voit (sinon sur le processeur, bien plus lent ; la page indique lequel) ; la remise en forme du résultat reste sur le processeur. Mesuré sur un PC (carte RTX 4060 8 Go, 31 Go de mémoire vive) : environ 5 min 30 pour un corps entier ; prévoir une quinzaine de Go de mémoire vive libre, faute de quoi le calcul échoue et les organes précédents sont gardés. L'envoi de statistiques d'usage, actif par défaut chez TotalSegmentator, est coupé ; aucune donnée patient n'est envoyée, et seuls les voxels du CT passent par un dossier temporaire supprimé après le calcul (si l'ordinateur ou NETScan s'arrête brutalement pendant un calcul, un reste `netscan-ts-*` peut subsister dans le dossier temporaire : il est purgé au lancement suivant, une heure après). La page affiche les mêmes étapes (bouton « Recalculer avec TotalSegmentator » quand il est absent). Sous Windows (PowerShell) :
+
+1. Installer uv (gestionnaire Python), puis rouvrir le terminal :
+
+```powershell
+winget install astral-sh.uv
+```
+
+2. Créer un Python 3.12 réservé à TotalSegmentator :
+
+```powershell
+uv venv --python 3.12 "$HOME\.netscan-totalseg"
+```
+
+3. Installer PyTorch (carte NVIDIA ; sans carte, remplacer l'adresse par https://download.pytorch.org/whl/cpu, calcul bien plus lent) :
+
+```powershell
+uv pip install --python "$HOME\.netscan-totalseg" torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+4. Installer TotalSegmentator :
+
+```powershell
+uv pip install --python "$HOME\.netscan-totalseg" TotalSegmentator
+```
+
+5. Vérifier que la carte graphique est vue (doit afficher True ; sinon le calcul se fera sur le processeur) :
+
+```powershell
+& "$HOME\.netscan-totalseg\Scripts\python.exe" -c "import torch; print(torch.cuda.is_available())"
+```
+
+6. Couper l'envoi de statistiques et télécharger le modèle :
+
+```powershell
+$env:TOTALSEG_HOME_DIR="$HOME\.netscan-totalseg\home"; New-Item -ItemType Directory -Force $env:TOTALSEG_HOME_DIR | Out-Null; Set-Content "$env:TOTALSEG_HOME_DIR\config.json" '{"totalseg_id": "netscan", "send_usage_stats": false, "prediction_counter": 0}'; & "$HOME\.netscan-totalseg\Scripts\totalseg_download_weights.exe" -t total
+```
+
 ## Fonctions
 
 ### Chargement et SUV
@@ -44,6 +84,7 @@ Depuis les sources, la page est relue à chaque chargement mais le code Python n
 - **Préréglages de fenêtre SUV** : « Corps entier », « Foie », « Cerveau », « Lésions » (SUV max 5, 3, 10 et 8 ; touches 1 à 4) en plus du curseur ; dès que la référence foie PERCIST est connue, corps, foie et lésions deviennent 2,5 ×, 1,5 × et 4 × le SUV moyen du foie (arrondis à 0,5). Le préréglage actif est rempli et coché.
 - **Opacité du TEP** : curseur de 0 à 100 %, toujours visible dans la barre d'outils (quel que soit l'outil) et repris dans l'onglet Image. En mesure, réglé automatiquement (TEP ≥ 70 %, CT ≤ 20 %), modifiable ensuite.
 - **MIP rotatif** : projection d'intensité maximale, curseur d'angle et lecture ; trois MIP alignés sur une ligne en comparaison.
+- **Deux méthodes pour les organes et les os** (section « Organes » du panneau). Par défaut, les **règles** de NETScan (rapides, approximatives), calculées à l'ouverture. À la demande, **« Recalculer avec TotalSegmentator »** (réseau publié, Apache-2.0, 117 structures : vertèbres et côtes nommées, lobes, pancréas, vaisseaux, muscles…) les remplace ; « Recalculer (règles) » revient en arrière. Le dernier résultat est gardé dans le cache de calculs et revient à la réouverture (cache désactivé : en mémoire seulement ; « Vider les calculs » revient aux règles). Les mesures (exclusions physiologiques, référence foie et aorte, ganglions, pertinence, PERCIST) lisent les mêmes catégories qu'avec les règles, mais sur d'autres contours : leurs valeurs peuvent différer un peu d'une méthode à l'autre. Les règles complètent le modèle (liquide libre, os des avant-bras, mains et jambes, uretères estimés). Le modèle lit le CT ramené sur la grille du TEP, pas le CT natif. Non validé pour un usage clinique. PC seulement (pas Android) ; voir « Installer TotalSegmentator ».
 - **Avatar 3D** (bouton près du MIP, `avatar.html` dans une fenêtre) : le corps reconstruit depuis le CT de la séance affichée, exploré en vol. Calques Peau (bord du corps, translucide), Squelette, Organes (surfaces éclairées de la segmentation de la page, dès qu'elle est calculée ; avant, squelette au seuil CT ~200 HU) et Lésions (sphères colorées par SUVmax, volume = MTV, au seuil et avec les zones exclues de la page principale, PERCIST compris), chacun avec sa case et son curseur d'opacité ; liste « Structures » pour masquer un organe ou une région osseuse ; Volume TEP/CT (rendu volumique, TEP de 1,5 à 10 SUV). **Coupe du scan** : plan axial, coronal ou sagittal (TEP en couleur sur CT) placé à sa position dans le corps, avec curseur. Lancer de rayons WebGL2 dans des textures 3D ([three.js](https://threejs.org) 0.160.1 embarqué, servi localement, aucune requête externe), sans maillage ; la caméra peut entrer dans le corps. Commandes : glisser = regarder ; Z Q S D (W A S D en QWERTY, touches lues par position) ou flèches = avancer, reculer, aller de côté ; Espace / Maj = monter, descendre ; molette = vitesse ; boutons Avancer / Reculer (maintenus au tactile, un pas au clavier). « Aller » place la caméra devant une lésion (côté ventral), « Vue d'ensemble » revient de face. Repères D (droite du patient), G et Tête ; vue de face, la droite du patient est à gauche de l'écran (convention radiologique, rotation sans miroir). Sans CT : TEP seul ; organes en calcul : nouvel essai automatique. Fermer la fenêtre arrête le rendu.
 - **Zoom et navigation** : molette = coupe, Ctrl + molette = zoom sous la souris, curseur de zoom, boutons −/+ à répétition, réinitialisation.
 - **Raccourcis clavier** (touche `?` ou roue des réglages › « Raccourcis clavier… » : fenêtre qui rappelle aussi l'usage de la souris) : ↑ / ↓ coupe suivante / précédente de la vue survolée ou cliquée (Maj ×10), Page↑ / Page↓ 10 coupes, + / − / 0 zoom, N / R / M outil (Naviguer, Règle, Mesure auto), 1 à 4 préréglages SUV, < / > SUV max ∓ 0,5, J / K lésion suivante / précédente, B alterner A / B. Inactifs pendant la saisie (champ, liste) et avec Ctrl / Alt / Cmd ; les flèches restent aux curseurs, onglets, boutons radio et lignes de tableau qui s'en servent ; chiffres lus par position (mêmes touches en AZERTY et QWERTY).
