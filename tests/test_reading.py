@@ -19,7 +19,7 @@ def test_relevance_filter():
     for v in ("all", "mid", "high"):
         assert f'name="relf" value="{v}"' in PAGE
     assert 'id="hidephysio"' in PAGE and "non calibré" in PAGE
-    assert "lesKeep(l)" in PAGE and 'localStorage.setItem("lesfilter"' in PAGE
+    assert "lesKeep(l)" in PAGE and 'lsSet("lesfilter"' in PAGE
     assert "filtre des lésions" in PAGE  # inventaire du panneau « Données enregistrées »
 
 
@@ -66,10 +66,6 @@ def test_numeric_inputs_have_minus_left_plus_right():
     """Seuil, volume minimum et durée du verrou : [−] champ [+] (− à gauche, + à droite)."""
     import re
     html = PAGE
-    found = {}
-    for m in re.finditer(r'<span class="stepper">(.*?)</span>', html, re.S):
-        body = m.group(1)
-        inp = re.search(r'<input[^>]*id="(\w+)"', body).group(1)
-        assert body.index('data-d="-1"') < body.index(f'id="{inp}"') < body.index('data-d="1"'), inp
-        found[inp] = True
-    assert set(found) == {"thr", "volmin", "sidle"}, found
+    found = {m.group(1) for m in re.finditer(r'<input[^>]*id="(\w+)"[^>]*data-stepper="[^"]+"', html)}
+    assert found == {"thr", "volmin", "sidle"}, found                # composant stepper (commun.js)
+    assert 'box.append(btn(-1, "−", "Diminuer"), inp, btn(1, "+", "Augmenter"))' in html

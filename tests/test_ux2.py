@@ -83,7 +83,7 @@ def test_fixations_tab_validate_session_and_followed_card():
     assert '$("pane-suivies").prepend(c); c.open = true;' in PAGE and '$("lescount").before(c); c.open = refOpen;' in PAGE
     assert ">Valider la séance et appliquer le suivi<" in PAGE
     nxt = PAGE[PAGE.index("async function goNext"):PAGE.index("async function rerunRef")]
-    assert nxt.index("applyFollow(false)) return") < nxt.index('"/ref/record", { key: fkey, reviewed: true }') < nxt.index("nextSess()")
+    assert nxt.index("applyFollow(false)) return") < nxt.index('refRecord({ reviewed: true })') < nxt.index("nextSess()")
     assert "b.dataset.busy" in nxt and "finally" in nxt
     assert "a_valider" not in PAGE and "pendingN" not in PAGE and '$("fapply").disabled = !has || !frefsN;' in PAGE
     assert 'id="fstep4"' in PAGE and 'id="fstep5"' not in PAGE
@@ -135,13 +135,13 @@ def test_resize_grip_merged_into_tab_bar():
     assert "vgrip" not in tablist  # un tablist ne contient que des onglets
     for k in ("ArrowUp:", "PageUp:", "Home:", "End:"):
         assert k in PAGE
-    assert 'localStorage.setItem("insph"' in PAGE and "#vgrip { min-height: 44px; }" in PAGE
+    assert 'lsSet("insph"' in PAGE and "#vgrip { min-height: 44px; }" in PAGE
 
 
 def test_lesions_tab_shows_origin_and_followed_evolution():
     """Onglet Lésions : tranche et date d'origine d'une lésion suivie sous son nom ; son bouton Évolution ouvre l'évolution de la lésion."""
     assert "function originTxt(l)" in PAGE and "originTxt(l.reflesion)" in PAGE
-    assert "rows[tr.dataset.i].reflesion ? evoLesion(rows[tr.dataset.i].reflesion)" in PAGE
+    assert "l.reflesion ? evoLesion(l.reflesion)" in PAGE
 
 
 def test_followed_card_shows_origin():

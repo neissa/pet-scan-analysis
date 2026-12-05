@@ -53,7 +53,6 @@ document.addEventListener("keydown", e => {
 new ResizeObserver(layout).observe(document.querySelector("main"));  // fenêtre, panneau ou roue crantée : les images suivent la largeur
 syncTool();
 buildOffsets();
-let tab0 = "image"; try { tab0 = localStorage.getItem("insptab") || tab0; } catch {}
-selectTab(tab0);
+selectTab(lsGet("insptab") || "image");
 renderSteps();
 start();

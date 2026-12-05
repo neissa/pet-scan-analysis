@@ -3,25 +3,26 @@
 // Renvoie le statut final ("ready", "error", "cancelled", "idle"). Pendant le chargement, « Charger » est désactivé (pas de double clic).
 async function watch(rebuild = true) {
   for (;;) {
-    const s = await (await fetch("/status")).json(), loading = s.status === "loading";
+    const s = await getJson("/status"), loading = s.status === "loading";
     for (const id of ["open", "eopen"]) { $(id).disabled = loading; $(id).title = loading ? "Chargement en cours : attendez la fin ou annulez-le" : ""; }
-    if (s.message) toast(s.message, loading, s.progress, loading ? { cancel: "load" } : { ok: s.status === "cancelled" });
+    if (loading) busy("load", s.message || "Chargement…", s.progress, "load");
+    else { busy("load", ""); if (s.message) toast(s.message, { ok: s.status === "cancelled" }); }
     if (!loading) { if (s.status === "ready") await (rebuild ? start() : afterCt()); return s.status; }
     await sleep(700);
   }
 }
 
 async function start() {
-  const info = await (await fetch("/info")).json();
+  const info = await getJson("/info");
   // code Python changé (ou serveur d'une version précédente) : ses routes ne sont pas celles de cette page
   if (info.dev) {  // build interne : relance du serveur (le bouton attend que /info réponde de nouveau, puis recharge)
     $("restart").hidden = false;
     $("restart").onclick = async () => {
-      $("restart").disabled = true; toast("Relance du serveur Python…", true);
+      $("restart").disabled = true; busy("restart", "Relance du serveur Python…");
       try { await fetch("/restart", { method: "POST" }); } catch {}
       await sleep(1500);  // l'ancien serveur s'arrête après 0,5 s : ne pas recharger sur lui
       for (let k = 0; k < 60; k++) { await sleep(500); try { if ((await fetch("/info")).status) { location.reload(); return; } } catch {} }
-      $("restart").disabled = false; toast("Le serveur ne répond pas : relancez-le à la main.");
+      $("restart").disabled = false; busy("restart", ""); toast("Le serveur ne répond pas : relancez-le à la main.");
     };
   }
   if (info.stale !== false && $("stale").hidden) { $("stale").hidden = false; toast($("stale").textContent + " Sinon, certaines fonctions (dont l'évolution) répondent « Adresse inconnue »."); }
@@ -36,7 +37,7 @@ async function start() {
 
 // Patient : cadre replié par défaut (l'identité ne s'affiche pas d'office) ; masqué s'il n'y a rien (démo).
 async function loadPatient() {
-  const p = await (await fetch("/patient")).json();
+  const p = await getJson("/patient");
   window.patientInfo = p;
   sessDate.a = fmtDate(p["Date de l'examen"]); showDates();
   const keys = Object.keys(p);
@@ -61,10 +62,11 @@ function layout() {
   drawAll();
 }
 
+const LOAD_BUSY = "Un chargement est déjà en cours : attendez la fin ou annulez-le.";
 const ROWNAME = { a: "A", b: "B", m: "Mix" };
 const VNAME = { axial: "axiale", coronal: "coronale", sagittal: "sagittale", mip: "MIP" };
 // Date de chaque lot d'images dans les légendes : JJ/MM, avec l'année (JJ/MM/AAAA) si ce n'est pas l'année en cours. Entrée : « JJ/MM/AAAA » du DICOM.
-const fmtDate = d => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || ""); return !m ? "" : +m[3] === new Date().getFullYear() ? `${m[1]}/${m[2]}` : d; };
+const fmtDate = d => { const m = dmy(d); return !m ? "" : +m[2] === new Date().getFullYear() ? `${m[0]}/${m[1]}` : d; };
 const sessDate = { a: "", b: "" };
 function showDates() {
   for (const e of document.querySelectorAll("[data-rd]")) e.textContent = ROWNAME[e.dataset.rd] + (sessDate[e.dataset.rd] ? " " + sessDate[e.dataset.rd] : "");
@@ -97,9 +99,9 @@ function ux2Open(id) {
   const d = $(id);
   if (d.open) return;
   const from = document.activeElement;
-  // le toast (progression, erreurs) passe dans la modale pour rester au premier plan, au-dessus du voile
-  d.addEventListener("close", () => { document.body.append($("toast")); if (from && from.isConnected) from.focus(); }, { once: true });
-  d.append($("toast"));
+  // toast et widget de chargement passent dans la modale pour rester au premier plan, au-dessus du voile
+  d.addEventListener("close", () => { document.body.append($("toast"), $("loadq")); if (from && from.isConnected) from.focus(); }, { once: true });
+  d.append($("toast"), $("loadq"));
   d.showModal();
 }
 // Séances : bouton-icône du haut et « Ouvrir un dossier DICOM » de l'écran d'accueil ; reste ouverte pendant le chargement (barre globale)
@@ -277,11 +279,7 @@ function setSplit(f) {
 function setupSplit() {
   for (const bar of document.querySelectorAll(".splitbar")) {
     const at = e => { const b = bar.getBoundingClientRect(); setSplit((e.clientX - b.left) / b.width); };
-    bar.onpointerdown = e => {
-      e.preventDefault(); bar.setPointerCapture(e.pointerId); bar.querySelector(".knob").focus(); at(e);
-      bar.onpointermove = at;
-      bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null; };
-    };
+    bar.onpointerdown = e => { drag(bar, e, at); bar.querySelector(".knob").focus(); at(e); };
     bar.querySelector(".knob").onkeydown = e => {
       const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
       if (!d) return;
@@ -312,35 +310,32 @@ function setCmpReady(on) {
 let mipToken = 0, playTimer = 0;
 async function watchMips() {
   const my = ++mipToken, play = $("play");
-  mipsReady = false; syncMip(); play.textContent = "Calcul du MIP…"; bgToast("mip", "Calcul du MIP rotatif…", 0);
+  mipsReady = false; syncMip(); play.textContent = "Calcul du MIP…"; busy("mip", "Calcul du MIP rotatif…", 0);
   for (let k = 0; k < 300 && my === mipToken; k++) {
-    const r = await (await fetch("/mips")).json();
+    const r = await getJson("/mips");
     if (my !== mipToken) return;  // une autre séance a pris le relais (et son propre toast)
-    if (r.ready >= r.total) { mipsReady = true; syncMip(); play.textContent = playTimer ? "Pause" : "Lecture"; bgToast("mip", ""); return; }
+    if (r.ready >= r.total) { mipsReady = true; syncMip(); play.textContent = playTimer ? "Pause" : "Lecture"; busy("mip", ""); return; }
     play.textContent = `Calcul du MIP… ${Math.round(100 * r.ready / r.total)} %`;
-    bgToast("mip", "Calcul du MIP rotatif…", r.ready / r.total);
+    busy("mip", "Calcul du MIP rotatif…", r.ready / r.total);
     await sleep(500);
   }
-  if (my === mipToken) bgToast("mip", "");
+  if (my === mipToken) busy("mip", "");
 }
 // Alignement fin : trois curseurs (z, y, x) par séance. Chaque séance se décale indépendamment ; tableau et mesures suivent.
 const AXES = [["z", "tête (+) / pieds (−)"], ["y", "arrière (+) / avant (−)"], ["x", "gauche du patient (+) / droite (−)"]];
 function buildOffsets() {
   $("offs").innerHTML = ["A", "B"].map(s => `<fieldset class="layers"><legend>Séance ${s}</legend>` +
-    AXES.map(([a, hint], k) => `<label class="row"><span>${a} · ${hint} <b id="o${s}${k}v">0</b></span>` +
+    AXES.map(([a, hint], k) => `<label class="row"><span>${a} · ${hint} <b>0</b></span>` +
       `<input id="o${s}${k}" type="range" min="-40" max="40" step="1" value="0"></label>`).join("") +
     `<button id="o${s}r">Remettre à zéro</button></fieldset>`).join("");
   for (const s of ["A", "B"]) {
-    for (let k = 0; k < 3; k++) $(`o${s}${k}`).oninput = () => { off[s][k] = +$(`o${s}${k}`).value; offLabel(s, k); offChanged(); };
+    for (let k = 0; k < 3; k++) slider($(`o${s}${k}`), v => `${v > 0 ? "+" : ""}${v} vox ≈ ${fx(v * (spacing ? spacing[k] : 1.6), 1)} mm`,
+                                     v => { off[s][k] = v; offChanged(); });
     $(`o${s}r`).onclick = () => { zeroOffsets(s); offChanged(); };
   }
 }
-function offLabel(s, k) {
-  const v = off[s][k];
-  $(`o${s}${k}v`).textContent = `${v > 0 ? "+" : ""}${v} vox ≈ ${(v * (spacing ? spacing[k] : 1.6)).toFixed(1)} mm`;
-}
 function zeroOffsets(s = null) {
-  for (const t of s ? [s] : ["A", "B"]) for (let k = 0; k < 3; k++) { off[t][k] = 0; $(`o${t}${k}`).value = 0; offLabel(t, k); }
+  for (const t of s ? [s] : ["A", "B"]) for (let k = 0; k < 3; k++) { off[t][k] = 0; $(`o${t}${k}`).value = 0; $(`o${t}${k}`).sync(); }
 }
 // Alignement automatique de B sur A (A reste fixe) : le serveur renvoie le nouveau décalage de B, on règle les curseurs.
 // « Autour de l'affichage » : zone de ±70 mm autour des coupes affichées (précis au voxel) ; « Corps entier » : tout le volume.
@@ -348,21 +343,21 @@ function zeroOffsets(s = null) {
 async function autoAlign(fromCenter = false) {
   const btn = $("autoalign"), local = fromCenter || $("aascope").value === "local";
   btn.disabled = true; $("aamsg").textContent = "Alignement en cours…";
-  if (fromCenter) toast("Autocentrage : alignement de B sur A…", true);
+  if (fromCenter) busy("align", "Autocentrage : alignement de B sur A…");
   try {
-    const r = await (await fetch(`/autoalign?scope=${local ? "local" : "global"}&c=${cur("axial")},${cur("coronal")},${cur("sagittal")}` +
-                                 `&oa=${offParam("A")}&ob=${offParam("B")}`)).json();
+    const r = await getJson(`/autoalign?scope=${local ? "local" : "global"}&c=${cur("axial")},${cur("coronal")},${cur("sagittal")}` +
+                                 `&oa=${offParam("A")}&ob=${offParam("B")}`);
     if (r.error) { $("aamsg").textContent = r.error; fromCenter ? toast(r.error) : say(r.error, true); return; }
     const val = r.ob.map(v => -v), limited = val.some(v => Math.abs(v) > 40);
-    for (let k = 0; k < 3; k++) { off.B[k] = clamp(val[k], -40, 40); $(`oB${k}`).value = off.B[k]; offLabel("B", k); }
-    const sc = fr(r.score.toFixed(2));
+    for (let k = 0; k < 3; k++) { off.B[k] = clamp(val[k], -40, 40); $(`oB${k}`).value = off.B[k]; $(`oB${k}`).sync(); }
+    const sc = fx(r.score, 2);
     $("aamsg").textContent = `B ${r.e.every(v => v === 0) ? "déjà alignée" : "recalée de (z ; y ; x) = " + r.e.map(v => -v).join(" ; ") + " voxels"}` +
       ` — corrélation du squelette ${sc}` + (r.score < 0.3 ? " (faible : peu d'os dans la zone, essayez « Corps entier » ou une autre coupe)" : "") +
       (limited ? ". Décalage limité à ±40 voxels." : ".");
-    if (fromCenter) toast("Autocentrage : " + $("aamsg").textContent, false, null, { ok: true }); else say($("aamsg").textContent);
+    if (fromCenter) toast("Autocentrage : " + $("aamsg").textContent, { ok: true }); else say($("aamsg").textContent);
     offChanged();
   } catch (e) { $("aamsg").textContent = OFFLINE; fromCenter ? toast(OFFLINE) : say(OFFLINE, true); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = false; busy("align", ""); }
 }
 
 let offT = 0;
@@ -391,21 +386,22 @@ async function openCompare() {
 // Séance A : celle du pool choisie devient la séance affichée (sans relecture si son volume complet est encore en mémoire)
 async function srsShowA(id) {
   const r = await srsPost("/srs/show", { id });
-  if (r.started === false) srsSay("Un chargement est déjà en cours : attendez la fin ou annulez-le.", true);
+  if (r.started === false) srsSay(LOAD_BUSY, true);
   else if (r.started) return watch();  // build() referme la modale ; -> état final du chargement ("ready"…)
 }
 async function watchCompare() {
   for (;;) {
-    const s = await (await fetch("/cstatus")).json(), loading = s.status === "loading";
+    const s = await getJson("/cstatus"), loading = s.status === "loading";
     $("cload").disabled = loading; $("cload").title = loading ? "Comparaison en cours : attendez la fin ou annulez-la" : "";
-    if (loading) { toast(s.message, true, s.progress, { cancel: "compare" }); await sleep(700); continue; }
-    toast(s.status === "error" || s.status === "cancelled" ? s.message : "", false, null, { ok: s.status === "cancelled" });
+    if (loading) { busy("compare", s.message || "Comparaison…", s.progress, "compare"); await sleep(700); continue; }
+    busy("compare", "");
+    if (s.status === "error" || s.status === "cancelled") toast(s.message, { ok: s.status === "cancelled" });
     setCmpReady(!!s.ready);
     sessDate.b = s.ready ? fmtDate(s.date_b) : ""; showDates();
     if (s.ready) {
       const mm = (s.shift_mm || []).map(fr).join(" ; ");
       $("cinfo").textContent = `A : ${s.date_a || "?"}${s.weight_a ? " (" + s.weight_a + ")" : ""} · B : ${s.date_b || "?"}${s.weight_b ? " (" + s.weight_b + ")" : ""}. ` +
-        `B décalée de (z ; y ; x) = ${mm} mm` + (s.score != null ? `, corrélation du squelette ${fr(s.score.toFixed(2))}` : ", sans recalage (pas de CT)") +
+        `B décalée de (z ; y ; x) = ${mm} mm` + (s.score != null ? `, corrélation du squelette ${fx(s.score, 2)}` : ", sans recalage (pas de CT)") +
         ". Translation seule : la tête et les membres peuvent rester décalés. Les SUV ne sont comparables que si les conditions d'acquisition sont proches." + (s.warning ? ` ⚠ ${s.warning}.` : "");
       rev++; lesions(); refresh();
     }
@@ -421,7 +417,7 @@ function togglePlay() {
 }
 
 // Après un changement de série CT : mêmes coupes, nouvelle image, organes et mesures CT recalculés.
-function afterCt() { toast(""); rev++; refresh(); watchOrgans(true); remeasure(); }
+function afterCt() { rev++; refresh(); watchOrgans(true); remeasure(); }
 
 // Organes : calculés par le serveur en arrière-plan ; la case s'active quand c'est prêt, avec légende et tableau.
 let orgToken = 0;
@@ -429,14 +425,14 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
   const my = ++orgToken, box = $("orgs"), was = keep && box.checked;
   box.checked = false; box.disabled = true; $("organs").hidden = true; $("tip").hidden = true;
   nodeList = []; renderNodes(); loadNodes();  // ganglions de la nouvelle séance (ou du nouveau CT) : calculés après les organes
-  bgToast("nodes", ""); bgToast("organs", "Segmentation des organes…");
+  busy("nodes", ""); busy("organs", "Segmentation des organes…");
   for (let k = 0; k < 180 && my === orgToken; k++) {
-    const r = await (await fetch("/organs")).json();
+    const r = await getJson("/organs");
     if (my !== orgToken) return;
-    if (r.status === "unavailable") { $("orgbox").hidden = true; bgToast("organs", ""); return; }
+    if (r.status === "unavailable") { $("orgbox").hidden = true; busy("organs", ""); return; }
     if (r.status === "ready") {
-      bgToast("organs", ""); watchNodesToast(my, r.nodes);
-      $("orgmsg").textContent = ""; $("orgbox").removeAttribute("aria-busy");
+      busy("organs", ""); watchNodesToast(my, r.nodes);
+      $("orgmsg").textContent = ""; setBusy($("orgbox"), false);
       $("orgtbl").innerHTML = "<tr><th style='text-align:left'>Organe</th><th>Volume ml</th><th>SUVmax</th><th>SUVmean</th><th>HU moyen</th></tr>" +
         r.organes.map(o => `<tr><td style="text-align:left"><span style="color:${o.couleur}">■</span> ${o.nom}</td><td>${o.volume_ml.toFixed(0)}</td>` +
                            `<td>${o.suv_max.toFixed(1)}</td><td>${o.suv_mean.toFixed(1)}</td><td>${o.hu_mean.toFixed(0)}</td></tr>`).join("");
@@ -446,10 +442,10 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
       lesions();  // la localisation des points de fixation n'est disponible qu'une fois les organes calculés
       return;
     }
-    $("orgmsg").textContent = "Segmentation des organes…"; $("orgbox").setAttribute("aria-busy", "true");
+    $("orgmsg").textContent = "Segmentation des organes…"; setBusy($("orgbox"), true);
     await sleep(1000);
   }
-  if (my === orgToken) bgToast("organs", "");
+  if (my === orgToken) busy("organs", "");
 }
 // Méthode qui a produit les organes affichés, et recalcul à la demande (les précédents restent jusqu'au résultat).
 function showOrgMethod(r) {
@@ -464,8 +460,8 @@ function showOrgMethod(r) {
 }
 async function watchOrgJob(my) {
   while (my === orgToken) {
-    await new Promise(r => setTimeout(r, 2000));
-    const r = await fetch("/organs").then(x => x.json()).catch(() => null);
+    await sleep(2000);
+    const r = await getJson("/organs").catch(() => null);
     if (my !== orgToken || !r) continue;
     if (r.job && r.job.running) continue;
     showOrgMethod(r);
@@ -481,7 +477,7 @@ async function computeOrgans(method) {
   watchOrgJob(orgToken);
 }
 async function openTsGuide() {
-  const g = await (await fetch("/organs/guide")).json();
+  const g = await getJson("/organs/guide");
   $("tsbody").hidden = !g.steps.length; $("tscheck").hidden = !g.steps.length;
   $("tsmsg").textContent = g.steps.length ? "" : "TotalSegmentator n'est pas disponible sur cet appareil : utilisez NETScan sur un ordinateur.";
   $("tssteps").replaceChildren(...g.steps.map(s => {
@@ -498,7 +494,7 @@ async function openTsGuide() {
 $("orgrules").onclick = () => computeOrgans("regles");
 $("orgts").onclick = () => computeOrgans("totalseg");
 $("tscheck").onclick = async () => {
-  const g = await (await fetch("/organs/guide")).json();
+  const g = await getJson("/organs/guide");
   $("tsmsg").textContent = g.available ? "TotalSegmentator détecté : fermez ce guide et lancez le recalcul." :
     "Toujours introuvable : vérifiez que chaque commande s'est terminée sans erreur.";
 };
@@ -506,11 +502,11 @@ $("tscheck").onclick = async () => {
 // Les ganglions candidats sont calculés par le serveur juste après les organes : un toast tant que ce n'est pas fini.
 async function watchNodesToast(my, state) {
   for (let k = 0; k < 120 && my === orgToken && state === "computing"; k++) {
-    bgToast("nodes", "Détection des ganglions candidats…");
+    busy("nodes", "Détection des ganglions candidats…");
     await sleep(1500);
-    state = (await fetch("/organs").then(x => x.json()).catch(() => ({}))).nodes;
+    state = (await getJson("/organs").catch(() => ({}))).nodes;
   }
-  if (my === orgToken) bgToast("nodes", "");
+  if (my === orgToken) busy("nodes", "");
 }
 
 // Nom de l'organe sous la souris (si la surcouche est active) ; une requête à la fois.
@@ -522,7 +518,7 @@ async function organTip(v, row, x, y) {
   tipBusy = true;
   const r = $("img-" + key(v, row)).getBoundingClientRect(), [X, Y] = toFull(v, (x - r.left) / r.width, (y - r.top) / r.height);
   try {
-    const o = await (await fetch(`/organ_at?view=${v}&i=${cur(v)}&fx=${X}&fy=${Y}&oa=${offParam("A")}`)).json();
+    const o = await getJson(`/organ_at?view=${v}&i=${cur(v)}&fx=${X}&fy=${Y}&oa=${offParam("A")}`);
     tip.hidden = !o.nom || v === "mip"; tip.textContent = o.nom || "";
     tip.style.left = (x + 14) + "px"; tip.style.top = (y + 14) + "px";
   } finally { tipBusy = false; }
@@ -538,8 +534,7 @@ const syncTool = () => { $("autoopts").hidden = tool() !== "auto"; syncSrc(); };
 
 // Opacité du TEP : un seul réglage, deux curseurs (panneau de droite et barre d'outils) gardés identiques.
 function setAlpha(a) {
-  $("alpha").value = $("alpha2").value = a;
-  $("alphav").textContent = Math.round($("alpha").value * 100);
+  for (const id of ["alpha", "alpha2"]) { $(id).value = a; $(id).sync(); }
   refresh();
 }
 // Au choix de la mesure auto ou de sa source (TEP / CT) : TEP au moins 70 % pour bien le voir ; CT au plus 20 % pour voir le CT.
@@ -560,16 +555,16 @@ document.addEventListener("wheel", e => {
 }, { passive: false });
 
 // Réglages statiques (créés une seule fois)
-$("vmax").oninput = $("cmap").onchange = refresh;
-$("alpha").oninput = () => setAlpha($("alpha").value);
-$("alpha2").oninput = () => setAlpha($("alpha2").value);
+$("cmap").onchange = refresh;
+slider($("vmax"), fr, refresh);
+for (const id of ["alpha", "alpha2"]) slider($(id), v => Math.round(v * 100), setAlpha);
 $("mode").onchange = () => { if ($("mode").value === "ct" && !$("srcbox").hidden) $("src").value = "ct"; syncSrc(); refresh(); };
 $("src").onchange = syncSrc;
 $("orgs").onchange = refresh;
 $("mixmode").onchange = () => { syncMix(); refresh(); };
 // Comparer : A est d'abord affichée si ce n'est pas déjà la séance affichée, puis B lui est comparée
 $("cload").onclick = async () => {
-  const a = $("srs-a").value, disp = ((srsSt || {}).sessions || []).find(s => s.displayed);
+  const a = $("srs-a").value, disp = srsSt.sessions.find(s => s.displayed);
   if (a && (!disp || disp.id !== a) && await srsShowA(a) !== "ready") return;
   openCompare();
 };
@@ -592,10 +587,10 @@ $("ctlayers").onchange = async () => {
   const uid = ctChosen();
   if (!uid) { $("lpet").checked = true; return syncMode(); }  // « Aucun CT » : le TEP reste la seule couche
   if (uid !== curCt) {  // autre série : rechargement du seul CT en arrière-plan (quelques secondes)
-    const r = await (await fetch("/ctseries?uid=" + encodeURIComponent(uid))).json();
+    const r = await getJson("/ctseries?uid=" + encodeURIComponent(uid));
     const back = () => { const b = document.querySelector(`input[name=ctl][value="${curCt}"]`); if (b) b.checked = true; };
     if (r.error || r.started === false) {
-      toast(r.error || "Un chargement est déjà en cours : attendez la fin ou annulez-le.");
+      toast(r.error || LOAD_BUSY);
       return back();
     }
     if (r.started === true && await watch(false) !== "ready") return back();  // erreur ou annulation : la couche reste l'ancienne
@@ -607,50 +602,35 @@ $("volmin").oninput = renderLesions;
 // Thème : clair, sombre ou identique au système (suit le changement du système en direct) ; mémorisé dans le navigateur
 const lightQ = matchMedia("(prefers-color-scheme: light)");
 function applyTheme() {
-  const p = localStorage.getItem("theme") || "system";
+  const p = lsGet("theme") || "system";
   $("theme").value = p;
   document.documentElement.dataset.theme = p === "system" ? (lightQ.matches ? "light" : "dark") : p;
 }
-$("theme").onchange = () => { localStorage.setItem("theme", $("theme").value); applyTheme(); };
+$("theme").onchange = () => { lsSet("theme", $("theme").value); applyTheme(); };
 lightQ.addEventListener("change", applyTheme);
 applyTheme();
 // Avatar 3D : fermer la boîte décharge la page du cadre (rendu arrêté, mémoire graphique rendue) ; ouvert, le clavier va au cadre
 $("avatardlg").onclose = () => { $("avatarfr").src = "about:blank"; };
 $("avatarfr").onload = () => { if ($("avatardlg").open) $("avatarfr").contentWindow.focus(); };
-// Boutons − (à gauche) et + (à droite) des champs numériques (seuil, volume mini, durée du verrou) : un pas par appui, répétition en maintenant ; sans clavier
-for (const b of document.querySelectorAll("button.step")) {
-  const inp = $(b.dataset.for), go = () => {
-    const st = +inp.step || 1, d = +b.dataset.d, dec = (String(st).split(".")[1] || "").length;
-    inp.value = Math.min(inp.max !== "" ? +inp.max : Infinity, Math.max(+inp.min || 0, +(((parseFloat(inp.value) || 0) + d * st)).toFixed(dec)));
-    inp.dispatchEvent(new Event("input", { bubbles: true }));
-  };
-  let t0 = 0, t1 = 0;
-  const end = () => { clearTimeout(t0); clearInterval(t1); };
-  b.onpointerdown = e => { e.preventDefault(); go(); end(); t0 = setTimeout(() => { t1 = setInterval(go, 90); }, 450); };
-  b.onpointerup = b.onpointerleave = b.onpointercancel = end;
-  b.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } };
-}
 $("thr").onchange = lesions; // Entrée ou perte du focus : tout de suite
 // saisir un seuil repasse en mode manuel
 $("thr").oninput = () => { $("thrmode").value = "manuel"; clearTimeout(lesTimer); lesTimer = setTimeout(lesions, 350); };  // en tapant ou avec les flèches : après une courte pause
 $("thrmode").onchange = lesions;
-$("pct").oninput = () => { $("pctv").textContent = $("pct").value; remeasure(); };
-$("tol").oninput = () => { $("tolv").textContent = $("tol").value; remeasure(); };
+slider($("pct"), String, remeasure);
+slider($("tol"), String, remeasure);
 // Un clic dans le champ dossier du pool ouvre le sélecteur de dossier natif : celui du serveur sur PC, celui d'Android dans
 // l'application (le pont PetScanAndroid est fourni par la WebView). Au clavier (Tab), on peut toujours saisir un chemin.
 let browseOk = false, browsing = false;
-for (const [id, open] of [["sfolder", () => srsAddFolder()]]) {
-  $(id).onclick = async () => {
-    if (window.PetScanAndroid) return PetScanAndroid.pick(id);
-    if (!browseOk) return;
-    if (browsing) return toast("Le sélecteur de dossier est déjà ouvert (il peut être derrière cette fenêtre).", true);
-    browsing = true;  // un seul dialogue à la fois (le serveur attend la fermeture de la boîte)
-    toast("Choisissez le dossier dans la fenêtre qui s'ouvre…", true);
-    try { const r = await (await fetch("/browse")).json(); toast(""); if (r.folder) { $(id).value = r.folder; open(); } }
-    catch { toast("Sélecteur de dossier indisponible : saisissez le chemin du dossier dans le champ.", false); }
-    finally { browsing = false; }
-  };
-}
+$("sfolder").onclick = async () => {
+  if (window.PetScanAndroid) return PetScanAndroid.pick("sfolder");
+  if (!browseOk) return;
+  if (browsing) return toast("Le sélecteur de dossier est déjà ouvert (il peut être derrière cette fenêtre).");
+  browsing = true;  // un seul dialogue à la fois (le serveur attend la fermeture de la boîte)
+  busy("browse", "Choisissez le dossier dans la fenêtre qui s'ouvre…");
+  try { const r = await getJson("/browse"); busy("browse", ""); if (r.folder) { $("sfolder").value = r.folder; srsAddFolder(); } }
+  catch { toast("Sélecteur de dossier indisponible : saisissez le chemin du dossier dans le champ."); }
+  finally { browsing = false; busy("browse", ""); }
+};
 if (window.PetScanAndroid) $("sfolder").readOnly = true;
 $("sfolder").title = "Cliquer pour choisir un dossier";
 // Enregistre un export (PDF, JSON). Navigateur : lien <a download>. Appli Android (WebView, où ce lien ne marche pas) :
@@ -664,7 +644,20 @@ async function saveBlob(blob, name) {
   const url = await new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ko(f.error); f.readAsDataURL(blob); });
   const mime = name.endsWith(".pdf") ? "application/pdf" : "application/json";
   if (!NetScanAndroid.saveFile(name, mime, url.slice(url.indexOf(",") + 1))) throw new Error("Enregistrement refusé par l'appareil : vérifiez l'espace de stockage libre, puis réessayez.");
-  toast((mime === "application/pdf" ? "PDF" : "Fichier") + " enregistré dans Téléchargements : " + name, false, null, { ok: true });
+  toast((mime === "application/pdf" ? "PDF" : "Fichier") + " enregistré dans Téléchargements : " + name, { ok: true });
+}
+// PDF construit par le serveur (POST de body sur path) puis enregistré sous name : bouton occupé (texte label) et ligne
+// indéterminée du widget de chargement (court, sans étapes : pas d'annulation) ; -> message d'erreur, ou null si enregistré
+async function downloadPdf(btn, label, msg, path, body, name, fail) {
+  const was = btn.textContent;
+  btn.disabled = true; btn.textContent = label; busy(path, msg);
+  try {
+    const r = await postJson(path, body);
+    if (!r.ok) throw new Error(await errOf(r, fail));
+    await saveBlob(await r.blob(), name);
+    return null;
+  } catch (e) { return e instanceof TypeError ? OFFLINE : e.message; }
+  finally { btn.disabled = false; btn.textContent = was; busy(path, ""); }
 }
 // Export PDF : envoie l'état de l'écran (3 coupes, zoom, réglages, mesures, infos patient) ; le serveur refait le rendu.
 // La séance exportée est celle de la dernière ligne cliquée (A, B, mix A | B ou différence).
@@ -676,24 +669,18 @@ $("pdf").onclick = async () => {
   };
   const opts = ux2PdfOpts();  // ux2 : séances et lésions choisies dans la modale (ignorées par un serveur qui ne les connaît pas)
   if (!opts.seances.length) return;
-  $("ux2-pdfdlg").close();  // ux2 : la modale se ferme, la progression s'affiche dans le toast
-  $("pdf").disabled = true; $("pdf").textContent = "Préparation du PDF…";
-  toast("Préparation du PDF (rendu des trois coupes)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
-  try {
-    const r = await postJson("/export.pdf", { state, patient: state.sans_identite ? {} : window.patientInfo || {},
-                                              sans_identite: state.sans_identite, ...opts });
-    if (!r.ok) throw new Error(await errOf(r, "Export PDF impossible : réessayez ; si l'erreur persiste, rechargez la page."));
-    toast("");
-    await saveBlob(await r.blob(), `tep-ct-${stamp()}-${new Date().toTimeString().slice(0, 5).replace(":", "")}.pdf`);
-  } catch (e) { toast(e instanceof TypeError ? OFFLINE : e.message); }
-  $("pdf").disabled = false; $("pdf").textContent = "Exporter";
+  $("ux2-pdfdlg").close();  // ux2 : la modale se ferme, la progression s'affiche dans le widget de chargement
+  const err = await downloadPdf($("pdf"), "Préparation du PDF…", "Préparation du PDF (rendu des trois coupes)…", "/export.pdf",
+    { state, patient: state.sans_identite ? {} : window.patientInfo || {}, sans_identite: state.sans_identite, ...opts },
+    `tep-ct-${stamp()}-${new Date().toTimeString().slice(0, 5).replace(":", "")}.pdf`, "Export PDF impossible : " + RETRY);
+  if (err) toast(err);
 };
 // ===== ux2 : modale « Exporter en PDF » : séances (« a », « b », « d:AAAA-MM-JJ » des dates enregistrées du suivi) et lésions choisies =====
 // Lésions : la page résout « cochées » (✓, mémorisées dans le navigateur) en liste de pics [z, y, x] (champ « peak » de /lesions,
 // identifiant d'un point) ; mêmes points que le tableau (au-dessus du volume minimum).
 const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun point coché"], ["toutes", "Toutes", "aucune lésion détectée"],
                  ["suivies", "Lésions suivies", "aucune carte de suivi choisie"]];  // suivies : résolues par le serveur (n° L…)
-const ux2Iso = d => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+const ux2Iso = d => { const m = dmy(d); return m ? `${m[2]}-${m[1]}-${m[0]}` : null; };
 function ux2PdfLesions() {
   const vmin = parseFloat($("volmin").value) || 0, vals = valMap(), shown = lesionList.filter(l => l.mtv_ml >= vmin);
   return { aucune: [], cochees: shown.filter(l => isValid(l, vals)), toutes: shown,
@@ -735,8 +722,7 @@ const UX2_WIN_MM = 80;
 function ux2AutoZoom(keep = false) {
   if (!shape) return;
   const z = keep && zoom.axial.z > 1 ? zoom.axial.z : clamp(Math.min(...SLICES.map(v => Math.min(...mmSize(v)))) / UX2_WIN_MM, 1, 16);
-  for (const v of SLICES) zoom[v] = centered(v, z);
-  syncZoom(z);
+  zoomAll(z);
   recenter();  // MIP zoomé : suit aussi
 }
 $("autocenter").onclick = () => {
@@ -751,15 +737,9 @@ $("toolsel").onchange = () => { pending = null; syncTool(); showRes(); drawAll()
 document.addEventListener("keydown", e => { if (e.key === "Escape") { pending = null; showRes(); drawAll(); } });
 // Panneau de droite redimensionnable : on glisse son bord gauche ; la largeur choisie est mémorisée dans le navigateur.
 const setInsp = w => { document.documentElement.style.setProperty("--insp", clamp(w, 320, 760) + "px"); drawAll(); };
-if (localStorage.getItem("insp")) setInsp(+localStorage.getItem("insp"));
-$("grip").onpointerdown = e => {
-  e.preventDefault(); $("grip").setPointerCapture(e.pointerId);
-  $("grip").onpointermove = ev => setInsp(innerWidth - ev.clientX);
-  $("grip").onpointerup = () => {
-    $("grip").onpointermove = null;
-    localStorage.setItem("insp", parseInt(getComputedStyle(document.documentElement).getPropertyValue("--insp")));
-  };
-};
+if (lsGet("insp")) setInsp(+lsGet("insp"));
+$("grip").onpointerdown = e => drag($("grip"), e, ev => setInsp(innerWidth - ev.clientX),
+  () => lsSet("insp", parseInt(getComputedStyle(document.documentElement).getPropertyValue("--insp"))));
 // --- Tablette (< 1000 px, panneau sous l'image) : hauteur du panneau réglée par la poignée #vgrip (glisser ou flèches),
 // mémorisée dans le navigateur sous la clé « insph » (listée dans « Données enregistrées »). Pincement, appui long et loupe : sur l'image, inchangés.
 function setInspH(h, save = true) {
@@ -768,15 +748,12 @@ function setInspH(h, save = true) {
   const g = $("vgrip");
   g.setAttribute("aria-valuemin", 160); g.setAttribute("aria-valuemax", max); g.setAttribute("aria-valuenow", v);
   g.setAttribute("aria-valuetext", `${v} pixels`);
-  if (save) try { localStorage.setItem("insph", v); } catch {}
+  if (save) lsSet("insph", v);
   layout();
 }
-try { if (localStorage.getItem("insph")) setInspH(+localStorage.getItem("insph"), false); } catch {}
-$("vgrip").onpointerdown = e => {
-  e.preventDefault(); $("vgrip").setPointerCapture(e.pointerId);
-  $("vgrip").onpointermove = ev => setInspH($("app").getBoundingClientRect().bottom - ev.clientY, false);
-  $("vgrip").onpointerup = $("vgrip").onpointercancel = () => { $("vgrip").onpointermove = null; setInspH($("inspector").offsetHeight); };
-};
+if (lsGet("insph")) setInspH(+lsGet("insph"), false);
+$("vgrip").onpointerdown = e => drag($("vgrip"), e, ev => setInspH($("app").getBoundingClientRect().bottom - ev.clientY, false),
+  () => setInspH($("inspector").offsetHeight));
 $("vgrip").onfocus = () => setInspH($("inspector").offsetHeight, false);  // valeur lue dès le focus (séparateur focalisable)
 $("vgrip").onkeydown = e => {
   const h = $("inspector").offsetHeight, d = { ArrowUp: 24, ArrowDown: -24, PageUp: 120, PageDown: -120, Home: -1e4, End: 1e4 }[e.key];
@@ -787,10 +764,10 @@ $("vgrip").onkeydown = e => {
 function setInspHidden(h) {
   $("app").classList.toggle("noinsp", h);
   $("showinsp").checked = !h;
-  try { localStorage.setItem("inspHidden", h ? "1" : ""); } catch {}
+  lsSet("inspHidden", h ? "1" : "");
 }
 $("showinsp").onchange = () => setInspHidden(!$("showinsp").checked);
-try { setInspHidden(localStorage.getItem("inspHidden") === "1"); } catch {}
+setInspHidden(lsGet("inspHidden") === "1");
 // --- Menu des réglages (roue crantée) : s'ouvre sous le bouton ; Échap, un clic ailleurs ou un 2e clic le ferment ---
 function setMenu(open, refocus = false) {
   $("settings").hidden = !open;
@@ -818,7 +795,7 @@ function selectTab(name, focus = false) {
   }
   if (focus) t.focus();
   $("panes").scrollTop = 0;
-  try { localStorage.setItem("insptab", t.dataset.tab); } catch {}
+  lsSet("insptab", t.dataset.tab);
   // une seule carte « Lésions suivies » : ouverte dans son onglet, rendue à Fixations (repliée par défaut, état gardé) quand on y revient
   const c = $("card-ref"), inTab = c.parentElement.id === "pane-suivies";
   if (t.dataset.tab === "suivies" && !inTab) { refOpen = c.open; $("pane-suivies").prepend(c); c.open = true; }

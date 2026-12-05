@@ -10,11 +10,11 @@ async function loadData() {
     $("dinv").innerHTML = "<li>Données verrouillées : saisissez la phrase secrète ci-dessous pour les voir.</li>";
     $("dwhat").replaceChildren(); $("xkey").replaceChildren(); $("dlist").textContent = ""; return;
   }
-  const [d, refs] = await Promise.all([fetch("/data").then(x => x.json()), fetch("/refs").then(x => x.json())]);
+  const [d, refs] = await Promise.all([getJson("/data"), getJson("/refs")]);
   dataSt = { d, refs: refs.refs };
   $("xkey").innerHTML = refs.refs.map(r => `<option value="${r.key}">Patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("");
   $("xgo").disabled = !refs.refs.length;
-  const favs = lsFav().length, prefs = lsKeys().length - favs, pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
+  const favs = lsFav().length, prefs = lsKeys().length - favs;
   $("dinv").innerHTML = [
     `<b>Cartes de suivi</b> : ${pl(d.patients, "patient")} pseudonymisé${d.patients > 1 ? "s" : ""}, ${pl(d.lesions, "lésion")}, ${pl(d.dates, "date")}`,
     `<b>Fichiers de l'appli</b> : ${pl(d.fichiers.length, "fichier")}, ${ko(d.octets)}`,
@@ -42,7 +42,7 @@ function dataDesc(what, key) {
 async function dataPreview() {
   const [what, key] = $("dwhat").value.split(":");
   if (!what) { $("dlist").textContent = ""; return { what, key, lines: [] }; }
-  const files = what === "fav" ? [] : await fetch(`/data/preview?what=${what}${key ? "&key=" + key : ""}`).then(x => x.json());
+  const files = what === "fav" ? [] : await getJson(`/data/preview?what=${what}${key ? "&key=" + key : ""}`);
   const local = what === "fav" ? lsFav().length : what === "all" ? lsKeys().length : 0;
   const lines = files.map(f => `${f.nom} (${ko(f.octets)})`).concat(local ? [`navigateur : ${local} entrée(s)`] : []);
   const oct = files.reduce((a, f) => a + f.octets, 0);
@@ -69,7 +69,7 @@ function syncCalc(on, forced = false) {
   for (const id of CALC_BOXES) { $(id).checked = on; $(id).disabled = forced; $(id).title = forced ? "Désactivé au lancement (option --no-calc-cache)" : ""; }
 }
 for (const id of CALC_BOXES) $(id).onchange = async () => {
-  const r = await fetch(`/settings?calc_cache=${$(id).checked ? 1 : 0}`).then(x => x.json()).catch(() => ({}));
+  const r = await getJson(`/settings?calc_cache=${$(id).checked ? 1 : 0}`).catch(() => ({}));
   syncCalc(!!r.calc_cache);  // sans réponse (données verrouillées) : décochée, le cache est alors inactif
   if (id === "dcalc") loadData();
 };
@@ -83,7 +83,7 @@ $("dcalcrebuild").onclick = async () => {
 $("datasec").ontoggle = () => { if ($("datasec").open) loadData(); };
 // --- Protection des données : chiffrement (store.py). La phrase n'est envoyée qu'en corps POST, puis le champ est vidé. ---
 async function loadSecu() {
-  const s = await fetch("/secu").then(x => x.json());
+  const s = await getJson("/secu");
   $("secu").hidden = !s.verrou;  // interface de chiffrement retirée : seulement pour une protection déjà posée (jamais bloqué)
   $("sunlock").hidden = s.ouvert;
   $("senable").hidden = true;

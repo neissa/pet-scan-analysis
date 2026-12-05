@@ -380,7 +380,7 @@ def test_page_sessions_modal_pool_only_ab_selectors_and_memory():
     for gone in ("srs-addcur", "cfolder", "srs-evodlg", "srs-evobtn", 'id="srs-evo"', "/srs/img", "/compare?folder", "openFolder"):
         assert gone not in PAGE, gone                                            # ajout de la séance affichée, Évolution globale
     assert '"/srs/compare", { id }' in PAGE and 'srsPost("/srs/show", { id })' in PAGE
-    assert '["sfolder", () => srsAddFolder()]' in PAGE                          # sélecteur natif : champ du pool
+    assert '$("sfolder").value = r.folder; srsAddFolder();' in PAGE                          # sélecteur natif : champ du pool
     assert '"s:" + s.id' in PAGE                                                 # séances de la liste dans l'export PDF
     java = (Path(__file__).parents[1] / "android/app/src/main/java/fr/petscan/MainActivity.java").read_text(encoding="utf-8")
     assert '"sfolder".equals(field)' in java and "srsAddFolder" in java

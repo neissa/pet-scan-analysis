@@ -38,26 +38,26 @@
   .tb-lead, .tb-trail { display: flex; align-items: center; gap: 8px; flex: 1 1 300px; min-width: 0; }   /* 300 px : passe à la ligne plutôt que de se chevaucher */
   .tb-lead > b { color: var(--label-2); white-space: nowrap; }
   .tb-trail { justify-content: flex-end; flex: 0 1 auto; margin-left: auto; }   /* toujours calé à droite, même seul sur sa ligne (menu Réglages dans l'écran) */
-  /* Toast : message de chargement ou d'erreur, en bas au centre, sans décaler la page */
+  /* Toast : message (erreur ou succès), en bas au centre, sans décaler la page */
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; gap: 8px;
            min-width: 240px; max-width: min(90vw, 560px); padding: 10px 16px; border-radius: 12px; background: var(--toast); border: 1px solid var(--line);
            box-shadow: 0 8px 24px rgba(0,0,0,.5); color: var(--label); }
-  #toast .trow { display: flex; align-items: center; gap: 12px; } #toast .trow:not(:has(> :not([hidden]))) { display: none; }
-  #toastpct { font-variant-numeric: tabular-nums; color: var(--label-2); } #toastpct:empty { display: none; }
-  #toast .bar { flex: 1 1 auto; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-  #toast .bar i { display: block; height: 100%; width: 0; background: var(--focus); border-radius: 3px; transition: width .25s ease-out; }
-  #toast .bar.indet i { width: 35%; animation: slide 1.1s ease-in-out infinite alternate; }   /* durée inconnue : la barre va et vient */
+  /* barre de progression (setBar) : .indet = durée inconnue, la barre va et vient */
+  .bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--focus); border-radius: 3px; transition: width .25s ease-out; }
+  .bar.indet i { width: 35%; animation: slide 1.1s ease-in-out infinite alternate; }
+  @media (prefers-reduced-motion: reduce) { .bar.indet i { animation: none; width: 100%; opacity: .5; } .bar i { transition: none; } }
   #toast.err { color: var(--warn); }
-  /* Opérations d'arrière-plan (MIP, organes, ganglions) : un petit toast par opération, en bas à droite */
-  #bgt { position: fixed; right: 16px; bottom: 24px; z-index: 19; display: flex; flex-direction: column; gap: 8px; width: min(90vw, 280px); }
-  #bgt .bgi { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-radius: 12px; background: var(--toast);
-              border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.5); color: var(--label); font-size: .9em; }
-  #bgt .bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-  #bgt .bar i { display: block; height: 100%; width: 0; background: var(--focus); border-radius: 3px; transition: width .25s ease-out; }
-  #bgt .bar.indet i { width: 35%; animation: slide 1.1s ease-in-out infinite alternate; }
-  @media (prefers-reduced-motion: reduce) { #bgt .bar.indet i { animation: none; width: 100%; opacity: .5; } #bgt .bar i { transition: none; } }
+  /* Widget de chargement (busy) : file des opérations en cours, en bas à droite ; une ligne par opération (texte, %, Annuler, barre) */
+  #loadq { position: fixed; right: 16px; bottom: 24px; z-index: 19; display: flex; flex-direction: column; gap: 8px; width: min(90vw, 340px);
+           padding: 10px 12px; border-radius: 12px; background: var(--toast); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.5);
+           color: var(--label); font-size: .9em; max-height: 50vh; overflow-y: auto; }
+  @media (max-width: 700px) { #loadq { bottom: 88px; } }  /* écran étroit : au-dessus du toast, centré en bas */
+  #loadqn { margin: 0; color: var(--label-2); } #loadqn:empty { display: none; }
+  .lq { display: flex; flex-direction: column; gap: 6px; } .lq + .lq { border-top: 1px solid var(--line); padding-top: 8px; }
+  .lqh { display: flex; align-items: center; gap: 8px; } .lqh span { flex: 1; min-width: 0; }
+  .lqh b { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--label-2); }
   @keyframes slide { from { margin-left: 0; } to { margin-left: 65%; } }
-  @media (prefers-reduced-motion: reduce) { #toast .bar.indet i { animation: none; width: 100%; opacity: .5; } #toast .bar i { transition: none; } }
   /* ux2 : une seule barre : outils à gauche (prennent la place restante et passent à la ligne entre eux), icônes groupées à droite, jamais séparées */
   .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; flex: 1 1 0; min-width: 0; }
   header .tb-trail { flex: none; align-self: flex-start; gap: 4px; }
@@ -146,13 +146,14 @@
   .pane:focus-visible { outline-offset: -2px; }
 
   /* Vues : une ligne par séance (A, B, mix), colonnes axial / coronal / sagittal, même hauteur affichée (--vh) */
-  #views { display: grid; grid-template-columns: 28px repeat(3, max-content); gap: 12px; align-items: end; }
+  #views, .miprow { display: grid; grid-template-columns: 28px repeat(3, max-content); gap: 12px; }
+  #views { align-items: end; }
   .vrow { display: contents; }
   .zcol { align-self: end; }
   .zcol input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 28px; height: var(--vh); }
   /* MIP A, B et mix sur une même ligne, dans la même grille que les vues ; leurs images sont alignées en haut :
      les figures sans poignée A | B (A, B) réservent la place de celle du mix, et le curseur d'angle est sous l'image */
-  .miprow { display: grid; grid-template-columns: 28px repeat(3, max-content); gap: 12px; align-items: start; margin-top: 20px; }
+  .miprow { align-items: start; margin-top: 20px; }
   .miprow figure:not(.mix) { padding-top: 22px; }
   .miprow figure figcaption { top: 30px; }
   .miptools { grid-column: 2 / -1; display: flex; align-items: center; gap: 16px; }

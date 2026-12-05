@@ -68,7 +68,7 @@ from store import recent, remember  # dossiers récents : désactivés par défa
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis")
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/dragon.stl")
 # routes GET qui changent l'état : refusées si la requête vient d'un autre site (Sec-Fetch-Site)
 MUTATING_GET = ("/open", "/browse", "/subdirs", "/ctseries", "/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow", "/cancel")
 _STARTED = time.time()
@@ -836,6 +836,13 @@ def make_handler(state):
         # fichiers du front : liste fermée (aucun chemin venu de la requête), relus à chaque requête (pas de redémarrage)
         for path, name in FRONT_ROUTES.items():
             route(path)(lambda self, q, vol, name=name: self._send(_page(name).read_bytes(), FRONT_TYPES[name.rsplit(".", 1)[1]]))
+
+        @route("/dragon.stl")  # modèle facultatif déposé par l'utilisateur dans le dossier de données (jamais livré)
+        def _get_dragon_stl(self, q, vol):
+            model = store.DIR / "dragon.stl"
+            if not model.is_file():
+                return self._json({"error": "pas de modèle"}, 404)
+            return self._send(model.read_bytes(), "application/octet-stream")
 
         @route("/avatar/data", vol=True)
         def _get_avatar_data(self, q, vol):

@@ -654,7 +654,8 @@ def test_index_android_save_bridge():
     page = PAGE
     assert "window.NetScanAndroid" in page and "NetScanAndroid.saveFile(" in page
     assert "readAsDataURL" in page
-    assert page.count("await saveBlob(") == 3  # /export.pdf, /followup.pdf, /data/export
+    assert page.count("await saveBlob(") == 2  # downloadPdf (/export.pdf, /followup.pdf), /data/export
+    assert page.count("await downloadPdf(") == 2
 
 
 def test_ref_define_errors_are_json(monkeypatch):
@@ -824,7 +825,7 @@ def test_index_tablet_layout_guards():
     page = PAGE
     assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page   # zoom du navigateur non bloqué
     assert 'id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0"' in page
-    assert 'localStorage.setItem("insph"' in page and "« insph »" in page               # clé unique, listée dans le panneau Données
+    assert 'lsSet("insph"' in page and "« insph »" in page               # clé unique, listée dans le panneau Données
     assert 'LES_PRIO = new Set(["inref", "ok", "n", "pertinence", "suv_max", "organe"])' in page and 'aria-expanded="${open}"' in page
     for gesture in ('"touchstart"', "pinch", "hold = setTimeout", "updateLoupe"):              # pincement, appui long, loupe
         assert gesture in page, gesture
@@ -1004,6 +1005,23 @@ def test_avatar_hidden_mode_wiring():
         js = js.decode()
         assert st == 200 and "export class Dragon" in js and "clearDepth()" in js and 'role", "status"' in js
         assert "ctrlKey" in js and "ControlLeft" not in js  # Ctrl+W fermerait l'onglet : descente par C seulement
+    finally:
+        srv.shutdown()
+
+
+def test_avatar_hidden_mode_user_model(tmp_path, monkeypatch):
+    """Modèle facultatif du mode caché : absent = 404 (dragon intégré), présent = servi tel quel depuis le dossier de données."""
+    import urllib.error
+    import store
+    monkeypatch.setattr(store, "DIR", tmp_path)
+    srv = _server(State())
+    try:
+        try:
+            assert _get(srv, "/dragon.stl")[0] == 404
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+        (tmp_path / "dragon.stl").write_bytes(b"x" * 84)
+        assert _get(srv, "/dragon.stl") == (200, b"x" * 84)
     finally:
         srv.shutdown()
 

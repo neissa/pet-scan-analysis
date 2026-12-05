@@ -20,20 +20,20 @@ for (const b of document.querySelectorAll("[data-vp]")) b.onclick = () => setPre
 // edge, head, headh, bone, spleen : zones exclues (exclQ, côté serveur)
 const LESF0 = { rel: "all", physio: false, edge: 5, head: false, headh: 0, bone: false, spleen: false };
 let lesFilter = LESF0;
-try { lesFilter = { ...LESF0, ...JSON.parse(localStorage.getItem("lesfilter") || "{}") }; } catch {}
+try { lesFilter = { ...LESF0, ...JSON.parse(lsGet("lesfilter") || "{}") }; } catch {}
 // physiologique : au contact d'un organe à fixation physiologique, ou critère « localisation » / « excrétion possible » pénalisé
 const isPhysio = l => !!l.physio || (l.pertinence_detail || []).some(c => c.effet && (c.nom === "localisation" || c.nom === "excrétion possible"));
 const lesKeep = l => ({ all: true, high: l.pertinence_classe === "haute",
                         mid: l.pertinence_classe === "haute" || l.pertinence_classe === "moyenne" })[lesFilter.rel] && !(lesFilter.physio && isPhysio(l));
 let exclZone = null;  // {edge mm, head_z} : découpes dessinées sur les vues
 async function loadExclZone() {
-  try { exclZone = await fetch(`/exclzone?${exclQ().slice(1)}`).then(x => x.json()); } catch { exclZone = null; }
+  try { exclZone = await getJson(`/exclzone?${exclQ().slice(1)}`); } catch { exclZone = null; }
   if (typeof drawAll === "function") drawAll();
 }
 const exclQ = () => `&edge=${lesFilter.edge}&head=${lesFilter.head ? 1 : 0}&head_mm=${lesFilter.headh}&bone=${lesFilter.bone ? 1 : 0}&spleen=${lesFilter.spleen ? 1 : 0}`;
 function setLesFilter(f) {
   lesFilter = { ...lesFilter, ...f };
-  try { localStorage.setItem("lesfilter", JSON.stringify(lesFilter)); } catch {}
+  lsSet("lesfilter", JSON.stringify(lesFilter));
   if (lesionList.length) renderLesions();
 }
 for (const r of document.querySelectorAll("input[name=relf]")) { r.checked = r.value === lesFilter.rel; r.onchange = () => setLesFilter({ rel: r.value }); }
@@ -133,7 +133,7 @@ const flipText = () => flipFade === 0 ? "A" + (sessDate.a ? " " + sessDate.a : "
 function setFade(f) {
   flipFade = clamp(Math.round(f * 20) / 20, 0, 1);
   $("flipfade").value = flipFade;
-  $("flipv").textContent = flipText();
+  $("flipfade").sync();
   for (const e of document.querySelectorAll("img.flipb")) e.style.opacity = flipFade;
   for (const e of document.querySelectorAll(".fliplab")) e.textContent = flipText();
 }
@@ -161,7 +161,7 @@ function syncFlip() {
 }
 $("flipbtn").onclick = () => flipToggle();
 $("flipblink").onchange = () => setBlink($("flipblink").checked);
-$("flipfade").oninput = () => { setBlink(false); useFlip(); setFade(+$("flipfade").value); };
+slider($("flipfade"), flipText, v => { setBlink(false); useFlip(); setFade(v); });
 reduceMotion.addEventListener("change", () => { if (reduceMotion.matches) setBlink(false); syncFlip(); });
 // calque B : fin de chargement (une seule requête en vol par image, comme les autres images)
 for (const ev of ["load", "error"]) document.addEventListener(ev, e => {

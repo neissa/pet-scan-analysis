@@ -31,12 +31,12 @@
     <div id="autoopts" hidden>
       <label class="row" id="srcbox"><span>Mesure sur</span>
         <select id="src"><option value="pet">TEP</option><option value="ct">CT</option></select></label>
-      <label class="row" id="pctbox" title="Molette pour ajuster"><span>Région <b id="pctv">50</b> % du max local</span>
+      <label class="row" id="pctbox" title="Molette pour ajuster"><span>Région <b>50</b> % du max local</span>
         <input id="pct" type="range" min="1" max="100" step="1" value="50"></label>
-      <label class="row" id="tolbox" title="Molette pour ajuster" hidden><span>Tolérance ± <b id="tolv">50</b> HU</span>
+      <label class="row" id="tolbox" title="Molette pour ajuster" hidden><span>Tolérance ± <b>50</b> HU</span>
         <input id="tol" type="range" min="5" max="300" step="5" value="50"></label>
     </div>
-    <label class="row" id="alphabox" title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b id="alphav">60</b> %</span>
+    <label class="row" id="alphabox" title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b>60</b> %</span>
       <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
     <div class="tb-actions">
     <button id="autocenter" aria-pressed="false" title="Autocentrage : dès l'appui, puis à chaque clic, les trois coupes se centrent et zooment (≈ 80 mm autour) sur le dernier point cliqué sur les images ou sur la lésion choisie dans un tableau ; avec deux séances comparées (A/B), B est aussi alignée sur A autour de ce point (corrélation du squelette affichée)">Autocentrage</button>
@@ -225,7 +225,7 @@
           <label class="row"><span>Confirmer la phrase</span><input type="password" id="snew2" autocomplete="new-password"></label>
           <label class="check"><input type="checkbox" id="scrypt" checked aria-describedby="scryptwhy"> <span>Chiffrer aussi les fichiers</span></label>
           <p id="scryptwhy" class="hint"></p>
-          <label class="row"><span>Verrouiller après (minutes d'inactivité)</span><span class="stepper"><button type="button" class="step" data-for="sidle" data-d="-1" aria-label="Diminuer la durée du verrou" title="Diminuer (maintenir : répéter)">−</button><input type="number" id="sidle" min="1" max="240" value="15"><button type="button" class="step" data-for="sidle" data-d="1" aria-label="Augmenter la durée du verrou" title="Augmenter (maintenir : répéter)">+</button></span></label>
+          <label class="row"><span>Verrouiller après (minutes d'inactivité)</span><input type="number" id="sidle" min="1" max="240" value="15" data-stepper="la durée du verrou"></label>
           <p class="warn">⚠ Phrase oubliée = données perdues si les fichiers sont chiffrés : aucune récupération possible.</p>
           <div class="btns"><button id="son">Protéger les données…</button></div>
         </div>
@@ -305,12 +305,12 @@
           <label class="check"><input type="checkbox" id="lpet" checked> <span>TEP</span></label>
           <div id="ctlayers" role="radiogroup" aria-label="Couche CT"></div>
         </fieldset>
-        <label class="row"><span>Opacité du TEP</span>
+        <label class="row"><span>Opacité du TEP <b>60</b> %</span>
           <input id="alpha" type="range" min="0" max="1" step="0.05" value="0.6"></label>
       </div>
       <label class="row"><span>Palette</span>
         <select id="cmap"><option>jet</option><option>hot</option><option value="gray_r">gris</option></select></label>
-      <label class="row"><span>Fenêtre SUV max <b id="vmaxv">10</b></span>
+      <label class="row"><span>Fenêtre SUV max <b>10</b></span>
         <input id="vmax" type="range" min="1" max="30" step="0.5" value="10"></label>
       <!-- ===== Préréglages de fenêtre SUV (syncPresets) : état actif = remplissage + coche ; touches 1 à 4 ===== -->
       <div class="presets" id="vpresets" role="group" aria-label="Préréglages de fenêtre SUV">
@@ -330,7 +330,7 @@
           <button id="flipbtn" type="button" aria-keyshortcuts="B" title="Montre A ou B recalée sur la ligne du bas (touche B)">Alterner A / B</button>
           <label class="check"><input type="checkbox" id="flipblink"> <span>Clignoter (2 images/s)</span></label>
         </div>
-        <label class="row"><span>Fondu A → B <b id="flipv">A</b></span>
+        <label class="row"><span>Fondu A → B <b>A</b></span>
           <input id="flipfade" type="range" min="0" max="1" step="0.05" value="0"></label>
         <p class="hint" id="fliphint"></p>
       </div>
@@ -395,9 +395,9 @@
       <label class="row" title="PERCIST : seuil de la référence foie (1,5 × moy. + 2 σ) ramené en SUV ; seuil manuel si la référence manque"><span>Seuil</span>
         <select id="thrmode"><option value="percist">PERCIST (foie)</option><option value="manuel">manuel</option></select></label>
       <label class="row"><span>Seuil des points de fixation (SUV)</span>
-        <span class="stepper"><button type="button" class="step" data-for="thr" data-d="-1" aria-label="Diminuer le seuil" title="Diminuer (maintenir : répéter)">−</button><input id="thr" type="number" value="2.5" step="0.1" min="0"><button type="button" class="step" data-for="thr" data-d="1" aria-label="Augmenter le seuil" title="Augmenter (maintenir : répéter)">+</button></span></label>
+        <input id="thr" type="number" value="2.5" step="0.1" min="0" data-stepper="le seuil"></label>
       <label class="row" title="Masque les points plus petits (bruit : quelques voxels isolés)"><span>Volume minimum (ml)</span>
-        <span class="stepper"><button type="button" class="step" data-for="volmin" data-d="-1" aria-label="Diminuer le volume minimum" title="Diminuer (maintenir : répéter)">−</button><input id="volmin" type="number" value="0.1" step="0.1" min="0"><button type="button" class="step" data-for="volmin" data-d="1" aria-label="Augmenter le volume minimum" title="Augmenter (maintenir : répéter)">+</button></span></label>
+        <input id="volmin" type="number" value="0.1" step="0.1" min="0" data-stepper="le volume minimum"></label>
       <div id="percist" class="row" role="status"></div>
       </div>
       </section>
@@ -518,10 +518,9 @@
      n'est pas dans la zone lue (le lecteur d'écran lit aria-valuenow de la barre, pas chaque tic) -->
 <!-- Zones d'annonce (lecteurs d'écran) : erreurs = assertive (role="alert"), succès et étapes = polie ; remplies par say() -->
 <div id="live-polite" class="vh" aria-live="polite"></div><div id="live-alert" class="vh" role="alert"></div>
-<div id="toast" hidden><div id="toasttxt"></div>
-  <div class="trow"><div class="bar" role="progressbar" aria-labelledby="toasttxt" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
-    <span id="toastpct" aria-hidden="true"></span><button id="tcancel" type="button" hidden>Annuler</button></div></div>
-<div id="bgt"></div>
+<div id="toast" hidden><div id="toasttxt"></div></div>
+<!-- widget de chargement (busy, commun.js) : file d'attente des opérations en cours, dans l'ordre d'arrivée -->
+<div id="loadq" hidden><p id="loadqn"></p></div>
 <div id="tip" hidden></div>
 <p id="navlive" class="vh" role="status" aria-live="polite"></p><!-- annonces de lecture (« lésion 3 sur 27 », A / B), lecteurs d'écran seulement -->
 

@@ -1,11 +1,7 @@
 // --- Suivi multi-dates : carte de référence du patient (côté serveur, pseudonymisée), mesurée à chaque séance ---
 let fkey = null, fmap = null, fres = null, refSeen = {};  // refSeen : mesures prises à l'ajout, par date puis lésion  // référence choisie, sa carte, dernier suivi appliqué à cette séance
-const ko = n => fx(n / 1024, 1) + " ko";
-// réponse non JSON (403, 413, erreur serveur) : un message pour l'appelant plutôt qu'une promesse rejetée en silence
-const post = (path, obj) => postJson(path, obj)
-  .then(r => r.json().catch(() => ({ error: `Réponse inattendue du serveur (code ${r.status}) : réessayez ; si l'erreur persiste, rechargez la page.` })));
 async function loadRefs() {
-  const r = await fetch("/refs").then(x => x.json());
+  const r = await getJson("/refs");
   fres = null; $("frecord").disabled = true; $("fmsg").textContent = "";
   $("frefs").innerHTML = r.refs.map(x => `<option value="${x.key}">${x.key.slice(0, 8)} · réf. ${esc(x.ref_date)} · ${x.n} lésion(s) · ${x.dates.length} date(s)</option>`).join("");
   $("frefs").hidden = $("fapply").disabled = !r.refs.length;
@@ -20,7 +16,7 @@ async function loadRefs() {
   await showMap();
 }
 async function showMap() {
-  fmap = fkey ? await fetch("/ref?key=" + fkey).then(x => x.json()) : null;
+  fmap = fkey ? await getJson("/ref?key=" + fkey) : null;
   if (fmap && fmap.error) fmap = null;
   $("freport").disabled = !fmap;
   renderRefs();
@@ -36,6 +32,10 @@ const NEAR_MM = 30;  // au-delà de REF_MM et jusqu'ici : « = L2 » proposé à
 const REF_MM = 10;  // un point détecté à ≤ 10 mm d'une lésion suivie en est la même fixation
 const mmBetween = (a, b) => Math.hypot(...a.map((p, k) => (p - b[k]) * spacing[k]));
 const lesStatus = l => l.status || "valide";
+const refRecord = (extra = {}) => post("/ref/record", { key: fkey, ...extra });  // mesures de cette séance enregistrées à sa date
+const APPLY_DLG = { titre: "Appliquer le suivi", ok: "Appliquer" };
+const valOf = (d, id) => (fmap.dates[d]?.values || {})[id];  // mesure enregistrée d'une lésion à une date
+const refUpdate = (op, fields) => post("/ref/update", { key: fkey, op, ...fields });  // modification de la carte du patient
 // position de chaque lésion suivie sur la séance affichée : pic mesuré par le suivi, sinon sa position de référence si cette
 // séance est la référence ; valeur = mesure de cette séance (suivi appliqué) ou enregistrée à sa date, sinon aucune
 function refPeaks() {
@@ -43,7 +43,7 @@ function refPeaks() {
   const exam = examDate(), isRef = fres ? fres.date === fmap.ref_date : !!exam && exam === fmap.ref_date;
   const al = (thumbsT && thumbsT.key === fkey && thumbsT.pos && thumbsT.pos[exam]) || {};
   return fmap.lesions.map(l => {
-    const v = (fres && fres.rows[l.id]) || (isRef ? (fmap.dates[fmap.ref_date].values || {})[l.id] : (refSeen[exam] || {})[l.id] || ((fmap.dates[exam] || {}).values || {})[l.id]) || null;
+    const v = (fres && fres.rows[l.id]) || (isRef ? valOf(fmap.ref_date, l.id) : (refSeen[exam] || {})[l.id] || valOf(exam, l.id)) || null;
     const exact = (v && v.peak) || (l.seen || {})[exam] || (isRef ? l.vox : null);
     return { l, v, peak: exact || al[l.id] || null, approx: !exact && !!al[l.id] };  // approx : alignement de la liste, à confirmer
   });
@@ -62,7 +62,7 @@ function renderRefCard() {
   // en tête de la liste : non détectées d'abord (c'est ce qu'on ne verrait pas autrement), puis par nom
   const rows = rp.map(r => ({ ...r, s: state(r) })).sort((a, b) => (b.s[1] === "nd") - (a.s[1] === "nd") || a.l.name.localeCompare(b.l.name, "fr", { numeric: true }));
   $("reftbl").innerHTML = "<tr><th>Lésion</th><th>SUVmax</th><th>SULpeak</th><th>État</th><th><span class=\"vh\">Actions</span></th></tr>" + rows.map(r =>
-    `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small>${originTxt(r.l) ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${originTxt(r.l)}</small>` : ""}</td>` +
+    `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small>${originTag(originTxt(r.l))}</td>` +
     `<td>${r.v ? n2(r.v.suv_max) : "—"}</td><td>${r.v ? n2(r.v.sul_peak) : "—"}</td><td class="${r.s[1]}">${r.s[0]}</td>` +
     `<td class="ok"><button type="button" class="ib" data-op="evo" title="Évolution à chaque date" aria-label="Évolution de ${esc(r.l.name)}">${ico("line-chart-line")}</button>` +
     `<button type="button" class="ib" data-op="${lesStatus(r.l) === "exclu" ? "valide" : "exclu"}" title="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"}" aria-label="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"} ${esc(r.l.name)}">${ico(lesStatus(r.l) === "exclu" ? "check-line" : "indeterminate-circle-line")}</button></td></tr>`).join("");
@@ -72,7 +72,7 @@ function renderRefCard() {
       const b = e.target.closest("button");
       if (!b) return gotoRef(r);
       if (b.dataset.op === "evo") return evoLesion(r.l);
-      await post("/ref/update", { key: fkey, op: "status", id: r.l.id, status: b.dataset.op });
+      await refUpdate("status", { id: r.l.id, status: b.dataset.op });
       await showMap();
     };
   }
@@ -85,7 +85,7 @@ function renderRefCard() {
 async function gotoRef(r) {
   const exam = examDate();
   let p = r.peak || (r.l.seen || {})[exam];
-  if (!p) { toast(`${r.l.name} : recherche de sa position sur cette séance…`, true); p = (await thumbsGet().catch(() => null))?.pos?.[exam]?.[r.l.id]; toast(""); }
+  if (!p) { busy("pos", `${r.l.name} : recherche de sa position sur cette séance…`); p = (await thumbsGet().catch(() => null))?.pos?.[exam]?.[r.l.id]; busy("pos", ""); }
   if (!p) return toast(`${r.l.name} : position inconnue sur cette séance. Appliquez le suivi (onglet Suivi).`);
   gotoLesion({ peak: p });
 }
@@ -109,8 +109,8 @@ async function addRef(l) {
   let r;
   if (!fmap) {
     r = await post("/ref/define", { lesions: [{ vox: l.peak }] });
-    if (r.exists) r = await post("/ref/update", { key: r.key || fkey || $("frefs").value, op: "add", vox: l.peak });
-  } else r = await post("/ref/update", { key: fkey, op: "add", vox: l.peak });
+    if (r.exists) r = await refUpdate("add", { key: r.key || fkey || $("frefs").value, vox: l.peak });
+  } else r = await refUpdate("add", { vox: l.peak });
   if (r.error) return fsay(r.error, true);
   const kept = fres;
   await loadRefs(); loadData();
@@ -120,7 +120,7 @@ async function addRef(l) {
 }
 // le point détecté est une lésion déjà suivie (position alignée décalée, lésion étalée) : son voxel sur cette séance est mémorisé
 async function attachRef(l, les) {
-  const r = await post("/ref/update", { key: fkey, op: "place", id: les.id, vox: l.peak });
+  const r = await refUpdate("place", { id: les.id, vox: l.peak });
   if (r.error) return fsay(r.error, true);
   await reloadMap(les.id, r.measure);
   toast(`Point rattaché à ${les.name}.`);
@@ -175,7 +175,7 @@ async function revAct(op) {
   const st = rev2.steps[rev2.i];
   if (st.date !== examDate()) return toast(`La séance du ${st.date} n'est pas encore affichée.`);
   const body = { key: fkey, op: op === "place" ? "place" : "review", id: st.id, value: op };
-  if (op === "place") body.vox = ["axial", "coronal", "sagittal"].map((v, k) => +sliders[v].value - off.A[k]);
+  if (op === "place") body.vox = SLICES.map((v, k) => +sliders[v].value - off.A[k]);
   rev2.busy = true;
   try {
     const r = await post("/ref/update", body);
@@ -293,19 +293,16 @@ function renderFollow() {
     tr.onkeydown = e => { if (e.key === "Enter" && e.target === tr) goFollow(l); };
   }
   $("fnew").replaceChildren(...(fres ? fres.new : []).map(n => {
-    const row = document.createElement("div");
-    row.className = "mrow" + (n.exclu ? " nexcl" : "");
-    const rel = document.createElement("span");
-    rel.className = `rel-${n.pertinence_classe}`; rel.textContent = REL[n.pertinence_classe];
+    const row = el("div", null, "mrow" + (n.exclu ? " nexcl" : "")), rel = el("span", REL[n.pertinence_classe], `rel-${n.pertinence_classe}`), acts = el("span", null, "acts");
     rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
-    row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : n.vol_ml.toFixed(1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""));
+    row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : n.vol_ml.toFixed(1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), acts);
     for (const [t, i, f] of [["Voir", "eye-line", () => gotoLesion(n)], ["Évolution", "line-chart-line", () => evoPoint(n.peak, "Nouvelle fixation")],
                              ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", async () => {
-                              const r = await post("/ref/update", { key: fkey, op: "ignore", vox: n.peak });
+                              const r = await refUpdate("ignore", { vox: n.peak });
                               if (r.error) return fsay(r.error, true);
                               fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
-      const b = document.createElement("button"); b.className = "ib"; b.dataset.act = i; b.title = t; b.innerHTML = ico(i); b.onclick = f;
-      (row.querySelector(".acts") || row.appendChild(Object.assign(document.createElement("span"), { className: "acts" }))).append(b);
+      const b = el("button", null, "ib"); b.dataset.act = i; b.title = t; b.innerHTML = ico(i); b.onclick = f;
+      acts.append(b);
       b.setAttribute("aria-label", `${t} : nouvelle fixation SUVmax ${n2(n.suv_max)}`);
     }
     return row;
@@ -338,25 +335,25 @@ function goFollow(l) {
 async function applyFollow(ask = true) {
   const key = $("frefs").value;
   if (!key || ask && !await ux2dConfirm(`Appliquer le suivi à cette séance ? Elle sera recalée sur les autres séances du patient, puis chaque lésion suivie y sera mesurée (au point où elle a été découverte si c'est cette séance, recentrée sinon).`,
-                                        { titre: "Appliquer le suivi", ok: "Appliquer" })) return;
+                                        APPLY_DLG)) return;
   // --- calcul long : actions du suivi désactivées (pas de double clic), étape et avancement lus sur /fstatus, « Annuler » sûr ---
   const btns = [...document.querySelectorAll(".factions button, .fbtns button")], was = btns.map(b => b.disabled);
   btns.forEach(b => b.disabled = true); $("fapply").textContent = "Suivi en cours…";
-  $("followsec").setAttribute("aria-busy", "true"); fsay("Suivi en cours : recalage, puis mesure de chaque lésion.");
+  setBusy($("followsec"), true); fsay("Suivi en cours : recalage, puis mesure de chaque lésion.");
   let polling = true, r;
   (async () => {
     while (polling) {
-      const t = await fetch("/fstatus").then(x => x.json()).catch(() => null);
-      if (polling && t && t.running) toast(t.step, true, t.progress, { cancel: "follow" });
+      const t = await getJson("/fstatus").catch(() => null);
+      if (polling && t && t.running) busy("follow", t.step, t.progress, "follow");
       await sleep(500);
     }
   })();
   try {
-    r = await fetch(`/follow?key=${key}&thr=${parseFloat($("thr").value) || 2.5}&vmin=${parseFloat($("volmin").value) || 0}${exclQ()}`).then(x => x.json());
+    r = await getJson(`/follow?key=${key}&thr=${parseFloat($("thr").value) || 2.5}&vmin=${parseFloat($("volmin").value) || 0}${exclQ()}`);
   } finally {
-    polling = false; toast("");
+    polling = false; busy("follow", "");
     btns.forEach((b, i) => b.disabled = was[i]); $("fapply").textContent = "Appliquer le suivi";
-    $("followsec").removeAttribute("aria-busy");
+    setBusy($("followsec"), false);
   }
   {
     if (r.error) { fsay(r.error, !r.cancelled); return; }
@@ -374,7 +371,7 @@ async function applyFollow(ask = true) {
 // --- Revue des séances : on passe de séance en séance (ordre chronologique) pour ajouter et valider les lésions de chaque date ---
 const dKey = d => String(d).split("/").reverse().join("");
 const revSet = () => new Set((fmap && fmap.seances_revues) || []);
-const poolSorted = () => ((srsSt || {}).sessions || []).filter(s => s.status === "ready" && s.can_show && s.date).sort((a, b) => dKey(a.date).localeCompare(dKey(b.date)));
+const poolSorted = () => srsSt.sessions.filter(s => s.status === "ready" && s.can_show && s.date).sort((a, b) => dKey(a.date).localeCompare(dKey(b.date)));
 const nextSess = () => { const L = poolSorted(), i = L.findIndex(s => s.displayed); return i >= 0 ? L[i + 1] : undefined; };
 // bouton du bas du volet Fixations « Valider la séance et appliquer le suivi » : suivi appliqué à la séance affichée et enregistré
 // à sa date, séance marquée vue, puis séance suivante (recalée sur la référence pour voir où sont les lésions), ou le Suivi après
@@ -385,7 +382,7 @@ async function goNext() {
   b.dataset.busy = "1"; b.disabled = true;
   try {
     if (!await applyFollow(false)) return toast($("fmsg").textContent || "Suivi non appliqué : la séance reste affichée.");
-    const r = await post("/ref/record", { key: fkey, reviewed: true });
+    const r = await refRecord({ reviewed: true });
     if (r.error) return toast(r.error);
     await showMap(); loadData();
     const n = nextSess();
@@ -409,27 +406,27 @@ $("refrerun").onclick = rerunRef;
 // « Appliquer le suivi » : chaque séance de la liste est affichée, recalée sur la référence, mesurée (lésions détectées ou non) puis
 // enregistrée ; la séance de départ est ré-affichée à la fin.
 async function applyAll() {
-  const todo = ((srsSt || {}).sessions || []).filter(s => s.status === "ready" && s.can_show);
+  const todo = srsSt.sessions.filter(s => s.status === "ready" && s.can_show);
   if (!todo.length) return applyFollow();
   if (!await ux2dConfirm(`Appliquer le suivi à ${todo.length} séance${todo.length > 1 ? "s" : ""} de la liste ? Chacune sera affichée, recalée, mesurée aux lésions suivies puis enregistrée (nombres seulement).`,
-                         { titre: "Appliquer le suivi", ok: "Appliquer" })) return;
-  const home = ((srsSt || {}).sessions || []).find(s => s.displayed), done = [], failed = [];
+                         APPLY_DLG)) return;
+  const home = srsSt.sessions.find(s => s.displayed), done = [], failed = [];
   for (const [i, s] of todo.entries()) {
-    toast(`Séance ${i + 1} sur ${todo.length} : affichage…`, true);
+    busy("applyall", `Appliquer le suivi : séance ${i + 1} sur ${todo.length}`, i / todo.length);
     await srsPoll();  // état frais : la séance affichée a changé depuis l'itération précédente
-    const fresh = ((srsSt || {}).sessions || []).find(x => x.id === s.id) || s;
+    const fresh = srsSt.sessions.find(x => x.id === s.id) || s;
     if (!fresh.displayed && await srsShowA(s.id) !== "ready") { failed.push(s.date || s.id); continue; }
     await loadRefs();  // la page se reconstruit après l'affichage : on attend que la liste des références soit relue
     fres = null;  // jamais un suivi resté d'une autre séance : on n'enregistre que ce qui vient d'être calculé pour celle-ci
     await applyFollow(false);
     if (fres && fres.date === s.date) {
-      const r = await post("/ref/record", { key: fkey });
+      const r = await refRecord();
       r.error ? failed.push(`${s.date} : ${r.error}`) : done.push(s.date);
-    } else failed.push(`${s.date} : ${document.getElementById("fmsg").textContent.slice(0, 120) || "suivi non appliqué"}`);
+    } else failed.push(`${s.date} : ${$("fmsg").textContent.slice(0, 120) || "suivi non appliqué"}`);
     await srsPoll();
   }
-  toast("");
-  if (home && !((srsSt || {}).sessions || []).find(s => s.displayed && s.id === home.id)) await srsShowA(home.id);
+  busy("applyall", "");
+  if (home && !srsSt.sessions.find(s => s.displayed && s.id === home.id)) await srsShowA(home.id);
   await showMap(); loadData();
   fsay(`Suivi appliqué à ${done.length} séance${done.length > 1 ? "s" : ""}` + (failed.length ? `, ${failed.length} en échec (${failed.join(", ")})` : "") + ".", !!failed.length);
 }
@@ -437,7 +434,7 @@ async function addLesion(vox) {
   if (!fkey) return fsay("Aucune référence choisie : choisissez-en une dans la liste ou définissez-en une.", true);
   const name = await ux2dPrompt("Nom de la lésion (facultatif)", "", { titre: "Ajouter une lésion", ok: "Ajouter" });
   if (name === null) return;
-  const r = await post("/ref/update", { key: fkey, op: "add", vox, name });
+  const r = await refUpdate("add", { vox, name });
   if (r.error) return fsay(r.error, true);
   if (fres && fres.date !== fmap.ref_date) await applyFollow(false); else await showMap();
 }
@@ -467,7 +464,7 @@ $("fapply1").onclick = () => applyFollow();
 $("frecord").onclick = async () => {
   if (!fres || !await ux2dConfirm(`Enregistrer les mesures du ${fres.date} dans la carte du patient (nombres seulement) ?`,
                                   { titre: "Enregistrer la date", ok: "Enregistrer" })) return;
-  const r = await post("/ref/record", { key: fkey });
+  const r = await refRecord();
   fsay(r.error || `Mesures du ${fres.date} enregistrées.`, !!r.error);
   await showMap(); loadData();
 };
@@ -481,8 +478,8 @@ const VERDICT = { RMC: ["✓", "resp"], RC: ["✓", "resp"], RMP: ["↘", "resp"
 async function renderAnalyse() {
   $("fanalyse").hidden = $("fmeth").hidden = !fmap;
   if (!fmap) return setBadge("badge-suivi", 0);
-  mcat = mcat || await fetch("/methods").then(x => x.json());
-  const a = await fetch("/avis?key=" + fkey).then(x => x.json()), ch = a.choix || fmap.analyse || {};
+  mcat = mcat || await getJson("/methods");
+  const a = await getJson("/avis?key=" + fkey), ch = a.choix || fmap.analyse || {};
   lastAvis = a; renderCurves(a);
   $("fcancer").innerHTML = mcat.cancers.map(c => `<option value="${c.id}">${esc(c.nom)}</option>`).join("");
   if (ch.cancer) $("fcancer").value = ch.cancer;
@@ -516,7 +513,7 @@ async function renderAnalyse() {
       a.tableau.lignes.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("") + "</table>" : "") +
     `</details><p class="note">${esc(a.mention)}</p>`;
   for (const cb of $("favis").querySelectorAll("input[data-pe]")) cb.onchange = async () => {
-    const r = await post("/ref/update", { key: fkey, op: "pe_non_cible", date: cb.dataset.pe, value: cb.checked });
+    const r = await refUpdate("pe_non_cible", { date: cb.dataset.pe, value: cb.checked });
     if (r.error) fsay(r.error, true);
     await renderAnalyse();
   };
@@ -535,7 +532,7 @@ function fillMethods(sel) {
   $("fmethod").value = sel || (cat && cat.defaut) || "";
 }
 async function saveMethod() {
-  const r = await post("/ref/update", { key: fkey, op: "method", cancer: $("fcancer").value, methode: $("fmethod").value });
+  const r = await refUpdate("method", { cancer: $("fcancer").value, methode: $("fmethod").value });
   if (r.error) fsay(r.error, true);
   await showMap();
 }
@@ -604,13 +601,13 @@ function renderCurves(a) {
   const exc = l => {
     if (l.status === "exclu") return "exclue de la carte";
     const s = det.flatMap(x => x.exclues || []).find(t => t.startsWith(l.name + " (")); if (s) return s.slice(l.name.length + 2, -1);
-    return dates.some(d => ((fmap.dates[d].values || {})[l.id] || {}).flags?.includes("excrétion possible")) ? "excrétion possible" : null;  // sans avis (une seule date)
+    return dates.some(d => valOf(d, l.id)?.flags?.includes("excrétion possible")) ? "excrétion possible" : null;  // sans avis (une seule date)
   };
   const all = fmap.lesions.map((l, i) => {
     const why = exc(l);
     return { id: String(l.id), g: CURVE_G[i % 5], nom: l.name + (why ? ` (exclue : ${why})` : ""), c: why ? "var(--label-3)" : CURVE_C[i % 6], sh: CURVE_SH[i % 5],
       dash: !!why, lw: why ? 1.5 : l.name === tgt ? 3.5 : 1.5,
-      pts: dates.map(d => { const v = val((fmap.dates[d].values || {})[l.id]); return v == null ? null : { v, tip: `${l.name} · ${d} : ${fnum(v)} ${u2}` }; }) };
+      pts: dates.map(d => { const v = val(valOf(d, l.id)); return v == null ? null : { v, tip: `${l.name} · ${d} : ${fnum(v)} ${u2}` }; }) };
   });
   const vis = all.filter(s => !fcurveHidden.has(s.id));
   const leg = all.map(s => { const off = fcurveHidden.has(s.id); return `<button type="button" data-lid="${esc(s.id)}" aria-pressed="${!off}" class="${off ? "off" : ""}">` +
@@ -640,9 +637,9 @@ $("fcurves").onchange = e => { if (e.target.id === "fcmet") { fcurveMet = e.targ
 async function renderThumbs() {
   const box = $("fthumbgrid");
   if (!fmap || !$("fthumbs").open) return box.replaceChildren();
-  box.setAttribute("aria-busy", "true");
+  setBusy(box, true);
   if (!box.firstChild) box.innerHTML = `<p class="hint" role="status">Préparation des vignettes…</p>`;
-  const t = await thumbsGet().finally(() => box.removeAttribute("aria-busy"));
+  const t = await thumbsGet().finally(() => setBusy(box, false));
   if (t.error || !t.lesions.length) return box.innerHTML = `<p class="hint">${esc(t.error || "Aucune lésion retenue.")}</p>`;
   const view = $("fthumbco").checked ? "coronal" : "axial", vn = view === "axial" ? "axiale" : "coronale";
   const img = (l, d) => vignette(thumbSrc(l.id, d, view), `${l.name}, ${d} : coupe ${vn} TEP/CT centrée sur la lésion`,
@@ -651,7 +648,7 @@ async function renderThumbs() {
     `croix au centre ; un clic sur une vignette y amène les trois coupes (la séance de cette date est affichée si elle est dans la liste). « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     t.lesions.map(l => `<tr><th>${esc(l.name)}` +
-      (l.origine ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">tr. ${l.origine[1]} · ${esc(l.origine[0])}</small>` : "") +
+      originTag(l.origine && `tr. ${l.origine[1]} · ${esc(l.origine[0])}`) +
       `<br><button type="button" class="evob" data-l="${esc(l.id)}" title="Évolution de ${esc(l.name)} à chaque date">Évolution</button></th>` + t.dates.map(d => (t.have[d] || []).includes(l.id) ? `<td>${img(l, d)}${revDone(revLes(l.id) || {}, d) ? `<br><small>${revDone(revLes(l.id), d)}</small>` : ""}</td>`
       : `<td title="${esc(d)} : appliquez le suivi à cette séance pour sa vignette">—</td>`).join("") + "</tr>").join("") + "</table></div>";
 }
@@ -662,7 +659,7 @@ function vignette(src, alt, title, data) {
     `<img loading="lazy" decoding="async" src="${src}" alt="${esc(alt)}"></button>`;
 }
 let thumbsT = null;  // dernière grille /thumbs (positions par date, séances de la liste) : clic sur une vignette, évolution d'une lésion
-const thumbsGet = () => { const key = fkey; return fetch("/thumbs?key=" + key).then(x => x.json()).then(t => (thumbsT = { ...t, key })); };
+const thumbsGet = () => { const key = fkey; return getJson("/thumbs?key=" + key).then(t => (thumbsT = { ...t, key })); };
 const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`;
 $("vmax").addEventListener("change", () => { if (fmap && $("fthumbs").open) renderThumbs(); });
 $("fthumbgrid").onclick = e => {
@@ -707,10 +704,10 @@ $("evogrid").onclick = e => {
 async function evoPoint(peak, name) {
   evoRedraw = () => evoPoint(peak, name);
   const view = $("evoplane").value;
-  toast("Évolution : préparation des images…", true);
-  const r = await fetch(`/srs/evo?c=${peak.join(",")}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`).then(x => x.json()).catch(() => ({ error: OFFLINE }));
-  toast(r.error || "");
-  if (r.error) return;
+  busy("evo", "Évolution : préparation des images…");
+  const r = await getJson(`/srs/evo?c=${peak.join(",")}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`).catch(() => ({ error: OFFLINE }));
+  busy("evo", "");
+  if (r.error) return toast(r.error);
   const exam = examDate();
   evoShow(`Évolution · ${name}`, `Coupe ${EVO_PLANE[view][1]} au même point anatomique dans chaque séance de la liste (alignée sur la référence), fusion TEP sur CT, ` +
     `fenêtre SUV de l'image (0 → ${fnum(r.vmax)}, curseur « Fenêtre SUV max »), croix au centre ; versions réduites (affichage seulement, pas de mesure). Un clic sur une image y amène les trois coupes.` +
@@ -729,11 +726,11 @@ async function evoLesion(l) {
   evoShow(`Évolution · ${l.name}`, `Coupe ${EVO_PLANE[view][1]} centrée sur la lésion à chaque date (positions recalées par le suivi, ou lues dans la liste des séances), ` +
     `fusion TEP sur CT, fenêtre SUV de l'image (0 → ${$("vmax").value}), croix au centre. « pas d'image » : séance pas encore ouverte avec le suivi appliqué ni dans la liste. ` +
     `Un clic sur une image y amène les trois coupes.`,
-    t.dates.map(d => { const v = (fmap.dates[d]?.values || {})[l.id], have = (t.have[d] || []).includes(l.id);
+    t.dates.map(d => { const v = valOf(d, l.id), have = (t.have[d] || []).includes(l.id);
       return { date: d, src: have ? thumbSrc(l.id, d, view) : null, none: "pas d'image", pos: t.pos?.[d]?.[l.id], sid: t.srs?.[d],
                sub: [v ? `SUVmax ${n2(v.suv_max)}` : null, revDone(revLes(l.id) || {}, d)].filter(Boolean).join(" · ") }; }));
   $("evocurve").innerHTML = [["sul_peak", `SULpeak (${fmap.unit || "SUL"})`], ["vol_ml", "Volume (ml)"]].map(([k, titre], n) => {
-    const pts = t.dates.map(d => { const v = (fmap.dates[d]?.values || {})[l.id]?.[k]; return v == null ? null : { v, tip: `${d} : ${fnum(v)}` }; });
+    const pts = t.dates.map(d => { const v = valOf(d, l.id)?.[k]; return v == null ? null : { v, tip: `${d} : ${fnum(v)}` }; });
     if (!pts.some(Boolean)) return "";
     const s = [{ nom: titre, c: "var(--label)", sh: "circle", lw: 2, pts }];
     return `<p class="hint"><b>${esc(titre)}</b></p>` + curveSvg("evoc" + n, t.dates, s, titre, null,
@@ -746,14 +743,10 @@ $("fthumbco").onchange = renderThumbs;
 // --- Rapport de suivi (PDF) : le serveur le construit sans identité à partir de la carte et de l'avis ---
 $("freport").onclick = async () => {
   if (!fkey) return;
-  $("freport").disabled = true; $("freport").textContent = "Préparation du rapport…";
-  toast("Préparation du rapport de suivi (PDF)…", true);  // court, sans étapes : barre indéterminée, pas d'annulation
-  try {
-    const r = await postJson("/followup.pdf", { key: fkey, cmap: $("cmap").value, vmax: +$("vmax").value, view: $("fthumbco").checked ? "coronal" : "axial" });
-    if (!r.ok) throw new Error(await errOf(r, "Rapport de suivi impossible : réessayez ; si l'erreur persiste, rechargez la page."));
-    toast("");
-    await saveBlob(await r.blob(), `suivi-${stamp()}.pdf`);
-  } catch (e) { toast(""); fsay(e instanceof TypeError ? OFFLINE : e.message, true); }
-  $("freport").disabled = !fmap; $("freport").textContent = "Rapport de suivi (PDF)";
+  const err = await downloadPdf($("freport"), "Préparation du rapport…", "Préparation du rapport de suivi (PDF)…", "/followup.pdf",
+    { key: fkey, cmap: $("cmap").value, vmax: +$("vmax").value, view: $("fthumbco").checked ? "coronal" : "axial" },
+    `suivi-${stamp()}.pdf`, "Rapport de suivi impossible : " + RETRY);
+  if (err) fsay(err, true);
+  $("freport").disabled = !fmap;
 };
 

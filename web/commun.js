@@ -1,39 +1,45 @@
 const $ = id => document.getElementById(id);
 // icône du sprite Remix Icon (décorative : le nom accessible est sur le bouton, aria-label + title)
 const ico = n => `<svg class="ri" aria-hidden="true" focusable="false"><use href="#ri-${n}"/></svg>`;
-// Toast : busy = calcul en cours (reste affiché) ; sinon message qui disparaît seul (erreur, ou succès si opt.ok). Texte vide = masquer.
-// opt.cancel : "load" | "compare" | "follow" = bouton « Annuler » (annulation coopérative côté serveur, /cancel)
+// Toast : message court qui disparaît seul (erreur, ou succès si opt.ok) ; texte vide = masquer. Les calculs en cours vont dans busy().
 let toastT = 0;
-function toast(msg, busy = false, pct = null, opt = {}) {  // pct : avancement 0..1 renvoyé par le serveur (null = barre indéterminée)
+function toast(msg, opt = {}) {
   clearTimeout(toastT);
-  const bar = $("toast").querySelector(".bar"), p = setBar(bar, busy ? pct : null);
-  $("toast").hidden = !msg; $("toast").classList.toggle("err", !busy && !opt.ok);
-  bar.hidden = !busy;
-  if ($("toasttxt").textContent !== (msg || "")) { $("toasttxt").textContent = msg || ""; if (msg) say(msg, !busy && !opt.ok); }  // même étape : rien de neuf à annoncer
-  $("toastpct").textContent = p == null ? "" : p + " %";
-  const c = $("tcancel"), show = busy && !!opt.cancel;
-  if (!show || c.dataset.what !== opt.cancel) { c.disabled = false; c.textContent = "Annuler"; }
-  c.hidden = !show; c.dataset.what = show ? opt.cancel : "";
-  if (msg && !busy) toastT = setTimeout(() => $("toast").hidden = true, 7000);
+  $("toast").hidden = !msg; $("toast").classList.toggle("err", !opt.ok);
+  if (!msg) return;
+  $("toasttxt").textContent = msg; say(msg, !opt.ok);
+  toastT = setTimeout(() => $("toast").hidden = true, 7000);
 }
-// Toast d'une opération d'arrière-plan (id : "mip", "organs", "nodes"), indépendant du toast principal ; msg vide = le retirer.
-// pct 0..1 : barre déterminée, sinon indéterminée. Annoncé une seule fois (à l'apparition), pas à chaque pourcentage.
-function bgToast(id, msg, pct = null) {
-  let el = $("bg-" + id);
-  if (!msg) { if (el) el.remove(); return; }
-  if (!el) {
-    el = document.createElement("div"); el.id = "bg-" + id; el.className = "bgi";
-    el.innerHTML = '<span></span><div class="bar" role="progressbar" aria-label="Avancement"><i></i></div>';
-    $("bgt").append(el); say(msg);
+// ===== Widget de chargement : une seule file d'attente pour toutes les opérations en cours, dans l'ordre d'arrivée =====
+// busy(id, msg, pct, cancel) met en file l'opération id (ou met à jour sa ligne) ; msg vide = terminée, ligne retirée.
+// pct 0..1 : barre déterminée, sinon indéterminée. cancel ("load", "compare", "follow", "series") : bouton « Annuler »
+// (annulation coopérative côté serveur, /cancel : l'arrêt a lieu à la fin de l'étape en cours). Chaque nouvelle étape est
+// annoncée une fois (jamais chaque pourcentage) ; le compte en tête dit combien d'opérations attendent leur fin.
+function busy(id, msg, pct = null, cancel = "") {
+  const q = $("loadq");
+  let it = [...q.children].find(e => e.dataset.id === id);
+  if (!msg) { it?.remove(); return syncLoadq(); }
+  if (!it) {
+    it = el("div", null, "lq"); it.dataset.id = id;
+    it.innerHTML = '<div class="lqh"><span></span><b aria-hidden="true"></b><button type="button" hidden>Annuler</button></div>' +
+                   '<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>';
+    const c = it.querySelector("button");
+    c.onclick = async () => { c.disabled = true; c.textContent = "Annulation…"; await fetch("/cancel?what=" + c.dataset.what).catch(() => {}); };
+    q.append(it);
   }
-  const p = setBar(el.querySelector(".bar"), pct);
-  el.firstElementChild.textContent = p == null ? msg : `${msg} ${p} %`;
+  const [txt, pc, c] = it.firstElementChild.children, bar = it.querySelector(".bar");
+  if (txt.textContent !== msg) { txt.textContent = msg; bar.setAttribute("aria-label", msg); c.setAttribute("aria-label", "Annuler : " + msg); say(msg); }
+  const p = setBar(bar, pct);
+  pc.textContent = p == null ? "" : p + " %";
+  if (c.dataset.what !== cancel) { c.dataset.what = cancel; c.disabled = false; c.textContent = "Annuler"; }
+  c.hidden = !cancel;
+  syncLoadq();
 }
-$("tcancel").onclick = async () => {
-  const c = $("tcancel");
-  c.disabled = true; c.textContent = "Annulation…";  // l'arrêt a lieu à la fin de l'étape en cours (lot de fichiers, lésion)
-  await fetch("/cancel?what=" + c.dataset.what).catch(() => {});
-};
+function syncLoadq() {
+  const n = $("loadq").querySelectorAll(".lq").length;
+  $("loadq").hidden = !n;
+  $("loadqn").textContent = n > 1 ? `${n} opérations en cours` : "";
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // --- Annonces et messages d'erreur : une phrase, ce qui ne va pas puis que faire (jamais de trace technique ni de chemin) ---
 function say(msg, err = false) {  // vidée puis remplie : un même message répété est relu
@@ -46,7 +52,9 @@ addEventListener("unhandledrejection", e => { if (e.reason instanceof TypeError 
 // message d'une réponse en erreur (JSON du serveur), sinon `fallback`
 const errOf = async (r, fallback) => (await r.json().catch(() => ({}))).error || fallback;
 // message du suivi : texte visible sous les boutons, annoncé (erreur : assertive)
-function fsay(text, err = false) { $("fmsg").textContent = text; $("fmsg").classList.toggle("warn", err); say(text, err); }
+// texte d'état visible (id), annoncé ; err : en avertissement et annoncé en assertif
+function sayIn(id, text, err = false) { $(id).textContent = text; $(id).classList.toggle("warn", err); say(text, err); }
+const fsay = (text, err) => sayIn("fmsg", text, err);
 // ===== ux2d : boîtes de dialogue de la page (confirmer, saisir un texte) =====
 // Remplacent confirm()/prompt() natifs : dans la WebView Android sans WebChromeClient, ils renvoient false / null sans rien
 // afficher, et chaque action gardée échouait en silence (« Définir comme référence »…). <dialog> modal natif : focus piégé,
@@ -94,7 +102,22 @@ const n1 = v => v == null ? "—" : fx(v, 1);
 const n2 = v => v == null ? "—" : fx(v, 2);
 const examDate = () => (window.patientInfo || {})["Date de l'examen"];  // séance affichée, « JJ/MM/AAAA »
 const stamp = (d = new Date()) => { const p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`; };
+const getJson = url => fetch(url).then(r => r.json());
 const postJson = (path, obj) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
+// réponse non JSON (403, 413, erreur serveur) : un message pour l'appelant plutôt qu'une promesse rejetée en silence
+const RETRY = "réessayez ; si l'erreur persiste, rechargez la page.";
+const post = (path, obj) => postJson(path, obj)
+  .then(r => r.json().catch(() => ({ error: `Réponse inattendue du serveur (code ${r.status}) : ${RETRY}` })));
+// stockage du navigateur : jamais d'exception (stockage désactivé, WebView restreinte)
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+// aria-busy posé (calcul en cours) ou retiré
+const setBusy = (e, on) => on ? e.setAttribute("aria-busy", "true") : e.removeAttribute("aria-busy");
+const pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
+const ko = n => fx(n / 1024, 1) + " ko";
+const mo = b => b >= 2 ** 30 ? fx(b / 2 ** 30, 1) + " Go" : Math.round(b / 2 ** 20) + " Mo";
+// date « JJ/MM/AAAA » du DICOM -> [jour, mois, année] (chaînes), ou null
+const dmy = d => /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(d || "")?.slice(1) || null;
 
 // --- petits composants partagés ---
 // barre de progression : p 0..1, ou autre chose = indéterminée (ARIA : sans valeur) ; renvoie le pourcentage ou null
@@ -113,12 +136,66 @@ function checkLabel(type, value, checked, text, name = "") {  // textContent : j
   return lab;
 }
 const option = (value, textContent) => Object.assign(document.createElement("option"), { value, textContent });
+// élément avec texte (textContent : jamais interprété) et classe facultatifs
+const el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
+// tri d'un tableau : un 2e clic sur la même colonne inverse ; sinon croissant si up, décroissant sinon
+const nextSort = (sort, k, up) => sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: up ? 1 : -1 };
+// glisser au pointeur depuis pointerdown e : move(ev) à chaque déplacement, end() au relâchement
+function drag(target, e, move, end) {
+  e.preventDefault(); target.setPointerCapture(e.pointerId);
+  target.onpointermove = move;
+  target.onpointerup = target.onpointercancel = () => { target.onpointermove = null; end?.(); };
+}
 // en-tête de colonne triable : columnheader avec aria-sort, le tri est un vrai bouton dedans
 const sortTh = (k, sort, label, title, cls = "") => `<th data-k="${k}"${cls ? ` class="${cls}"` : ""} ` +
   `aria-sort="${k === sort.key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="sortb" title="${title}">${label}` +
   `${k === sort.key ? `<span aria-hidden="true">${sort.dir > 0 ? " ▲" : " ▼"}</span>` : ""}</button></th>`;
 // Entrée ou Espace sur l'élément lui-même (pas sur ses cases et boutons, qui ont leur action native)
 const onActivate = (el, fn) => el.onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); fn(e); } };
+// ===== Composants réutilisables =====
+// Curseur (input range dans un label.row) : la valeur s'affiche dans le <b> du libellé et sert de texte lu par les lecteurs
+// d'écran (aria-valuetext, avec l'unité qui suit le <b>) ; fmt(valeur) -> texte ; onInput(valeur) à chaque changement.
+// inp.sync() : à appeler quand le code change la valeur (pas d'événement « input » dans ce cas).
+function slider(inp, fmt = String, onInput = null) {
+  const b = inp.closest("label")?.querySelector("b");
+  inp.sync = () => {
+    const t = String(fmt(+inp.value));
+    if (b) b.textContent = t;
+    inp.setAttribute("aria-valuetext", t + (b?.nextSibling?.textContent.trimEnd() || ""));
+  };
+  inp.addEventListener("input", () => { inp.sync(); onInput?.(+inp.value); });
+  inp.sync();
+}
+// Champ numérique <input type="number" data-stepper="le seuil"> entouré de boutons − (à gauche) et + (à droite) : un pas par
+// appui, répétition en maintenant, sans clavier ; le nom complète les libellés (« Diminuer le seuil »).
+function stepper(inp) {
+  const box = el("span", null, "stepper"), what = inp.dataset.stepper;
+  const btn = (d, txt, verb) => {
+    const b = el("button", txt, "step"), go = () => {
+      const st = +inp.step || 1, dec = (String(st).split(".")[1] || "").length;
+      inp.value = Math.min(inp.max !== "" ? +inp.max : Infinity, Math.max(+inp.min || 0, +((parseFloat(inp.value) || 0) + d * st).toFixed(dec)));
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    b.type = "button"; b.dataset.d = d; b.title = `${verb} (maintenir : répéter)`; b.setAttribute("aria-label", `${verb} ${what}`);
+    let t0 = 0, t1 = 0;
+    const end = () => { clearTimeout(t0); clearInterval(t1); };
+    b.onpointerdown = e => { e.preventDefault(); go(); end(); t0 = setTimeout(() => { t1 = setInterval(go, 90); }, 450); };
+    b.onpointerup = b.onpointerleave = b.onpointercancel = end;
+    b.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } };
+    return b;
+  };
+  inp.replaceWith(box);
+  box.append(btn(-1, "−", "Diminuer"), inp, btn(1, "+", "Augmenter"));
+}
+document.querySelectorAll("input[data-stepper]").forEach(stepper);
+// En-têtes triables (sortTh) d'un tableau rendu : clic = onSort(clé), puis le focus revient sur l'en-tête (tableau reconstruit)
+function wireSort(table, onSort) {
+  for (const th of table.querySelectorAll("th[data-k]")) th.querySelector("button").onclick = () => {
+    const k = th.dataset.k;
+    onSort(k);
+    table.querySelector(`th[data-k="${k}"] button`)?.focus();
+  };
+}
 // viseur à centre vide : anneau et 4 branches, deux traits (noir puis couleur) pour rester visible sur tout fond
 function reticle(g, x, y, r, arm, color, outer, inner) {
   for (const [col, lw] of [["#000", outer], [color, inner]]) {
