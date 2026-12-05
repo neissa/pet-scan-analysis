@@ -4,6 +4,8 @@ import ast
 import re
 from pathlib import Path
 
+from viewer import FRONT
+
 ROOT = Path(__file__).parents[1]
 MODULES = {p.stem for p in ROOT.glob("*.py")}
 
@@ -28,16 +30,16 @@ def test_pyinstaller_reaches_every_module_from_viewer():
     assert MODULES - seen == set()
 
 
-FRONT = ("index.html", "avatar.html", "three.module.min.js")  # fichiers du front servis par viewer._page
-
-
 def test_front_files_in_every_package():
+    assert set(FRONT) == {p.name for p in (ROOT / "web").iterdir()}  # tout fichier de web/ est servi, et réciproquement
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert set(re.findall(r'(?:src|href)="/([\w.]+)"', html)) <= set(FRONT)
     yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     lines = [l for l in yml.splitlines() if "PyInstaller" in l and "--add-data" in l]
-    assert len(lines) == 2 and all(f'"{f}' in l for l in lines for f in FRONT)
+    assert len(lines) == 2 and all(re.search(r'--add-data "web[;:]web"', l) for l in lines)
     gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     java = (ROOT / "android" / "app" / "src" / "main" / "java" / "fr" / "petscan" / "MainActivity.java").read_text(encoding="utf-8")
-    assert all(f'"{f}"' in gradle and f'"{f}"' in java and (ROOT / f).is_file() for f in FRONT)
+    assert 'resolve("web")' in gradle and 'getAssets().list("web")' in java
 
 
 def test_android_copies_root_python_files():

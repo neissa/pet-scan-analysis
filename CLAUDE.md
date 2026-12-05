@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Visionneuse web locale pour études TEP/CT (FDG) au format DICOM. Python seul (numpy, scipy, pydicom, matplotlib, pillow) ; le front est en JS natif, sans build : `index.html` (la visionneuse) et `avatar.html` (avatar 3D, module ES qui importe `three.module.min.js`, three.js 0.160.1 embarqué, MIT, `three.LICENSE`), servis par `viewer._page` (à côté de `PETSCAN_INDEX` sur Android). Le README (en français) liste les fonctions ; l'UI et les commentaires sont en français.
+Visionneuse web locale pour études TEP/CT (FDG) au format DICOM. Python seul (numpy, scipy, pydicom, matplotlib, pillow) ; le front est en JS natif, sans build : tout est dans `web/` : `index.html` (la visionneuse) avec `app.css` et des scripts classiques chargés dans l'ordre (`commun.js` : utilitaires et composants partagés, à réutiliser ; `images.js`, `interface.js`, `suivi.js`, `donnees.js`, `lecture.js`, `seances.js`, `demarrage.js` ; portée globale commune), et `avatar.html` (avatar 3D, module ES qui importe `three.module.min.js`, three.js 0.160.1 embarqué, MIT, `three.LICENSE`). Servis par `viewer._page` (à côté de `PETSCAN_INDEX` sur Android) ; un nouveau fichier de `web/` s'ajoute à `viewer.FRONT`. Les tests lisent la page réassemblée (`tests/page.py`). Le README (en français) liste les fonctions ; l'UI et les commentaires sont en français.
 
 ## Commandes
 
@@ -13,11 +13,11 @@ python viewer.py --demo              # volume synthétique, sans DICOM (deux sé
 python petscan.py <dossier> --thr 2.5 --mip mip.png   # CLI : SUV + lésions
 pytest -q                            # tous les tests, dans `tests/` (dont `test_packaging.py` : modules de la racine présents dans pyproject, PyInstaller et APK) (à rejouer aussi sous Python 3.10 + numpy 1.23 / scipy 1.8.1 / matplotlib 3.6, versions de l'APK ; interpréteur `buildPython` de android/local.properties) (~10 s, fantômes synthétiques, pas de DICOM)
 pytest -q tests/test_viewer.py -k autoalign   # un seul test
-python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "index.html;." --add-data "avatar.html;." --add-data "three.module.min.js;." viewer.py   # app Windows dans dist/PetScan (voir README)
+python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "web;web" viewer.py   # app Windows dans dist/PetScan (voir README)
 cd android; $env:JAVA_HOME="<JDK 17/21>"; .\gradlew.bat assembleDebug   # APK Android (Chaquopy, Python 3.10) : android/app/build/outputs/apk/debug (voir README)
 ```
 
-Lancer depuis la racine : `viewer.py` relit `index.html` et `avatar.html` à chaque requête (recharger la page suffit pour le front), mais tout changement Python demande de relancer le serveur.
+Lancer depuis la racine : `viewer.py` relit les fichiers de `web/` à chaque requête (recharger la page suffit pour le front), mais tout changement Python demande de relancer le serveur.
 
 ## Architecture
 

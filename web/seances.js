@@ -1,0 +1,162 @@
+// ===== srs : liste de N séances (modale « Séances ») et vue « Évolution temporelle » (series.py, routes /srs/*) =====
+// Liste suivie par /srs/status (toutes les 0,7 s tant que le serveur travaille) ; ni identité ni chemin : dates, états, alignements.
+let srsSt = { sessions: [], rev: 0 }, srsTimer = 0, srsWasBusy = false, srsAutoA = false;
+const srsFmt = s => s.date || "date inconnue";
+function srsSay(t, err = false) { $("srs-msg").textContent = t; $("srs-msg").classList.toggle("warn", err); say(t, err); }
+async function srsPost(path, body = {}) {  // -> réponse JSON ; erreur : phrase du serveur affichée et annoncée
+  try {
+    const j = await (await postJson(path, body)).json();
+    if (j.error) srsSay(j.error, true);
+    return j;
+  } catch { srsSay(OFFLINE, true); return { error: OFFLINE }; }
+}
+async function srsPoll() {
+  clearTimeout(srsTimer);
+  try { srsSt = await (await fetch("/srs/status")).json(); } catch { return; }
+  srsRender();
+  renderSteps();  // l'étape « Séance ultérieure » dépend du nombre de séances prêtes
+  // rien d'affiché et une séance prête : le serveur ouvre la 1re (State._series_ready) ; la page suit ce chargement
+  if (!shape && !srsAutoA && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; watch().finally(() => { srsAutoA = false; }); }
+  if (srsSt.running) srsTimer = setTimeout(srsPoll, 700);
+  else if (srsWasBusy) srsSay(`${srsSt.sessions.filter(s => s.status === "ready").length} séance(s) prête(s) sur ${srsSt.sessions.length}.`);
+  srsWasBusy = srsSt.running;
+}
+// État d'alignement d'une séance, en une phrase (corrélation, décalage du centre, rotation retenue)
+function srsAlignText(s) {
+  const a = s.align || {}, mm = (a.shift_mm || []).map(fr).join(" ; ");
+  if (s.status !== "ready") return "";
+  return { ref: "Référence de l'alignement.", pending: "Alignement en attente…", cancelled: "Alignement annulé : « Réessayer » le relance.",
+           error: "Alignement impossible : affichée sans décalage.", unaligned: "Non alignée (pas de CT)." }[a.status] ||
+    `Alignée · corrélation du squelette ${n2(a.score)} · décalage (z ; y ; x) ${mm} mm` +
+    (a.rigid?.applied ? ` · rotation ${a.rigid.angles.map(fr).join(" ; ")}°` : "") + ".";
+}
+const SRS_STATE = { pending: "En attente", loading: "Lecture", ready: "Prête", error: "Erreur", cancelled: "Annulée" };
+// Options (date, « référence ») reconstruites seulement si la liste change (un menu ouvert ne se ferme pas, le choix en cours
+// reste) ; val : valeur posée à la reconstruction (A : la séance affichée)
+function srsOpts(sel, list, val) {
+  const sig = list.map(s => s.id + srsFmt(s) + s.ref + s.displayed).join("|"), keep = sel.value;
+  if (sel.dataset.sig === sig) return;
+  sel.dataset.sig = sig;
+  sel.replaceChildren(...list.map(s => option(s.id, srsFmt(s))));
+  if (!list.length) sel.append(option("", "Aucune séance prête"));
+  const v = [val, keep].find(x => list.some(s => s.id === x));
+  if (v) sel.value = v;
+  sel.disabled = !list.length;
+}
+const mo = b => b >= 2 ** 30 ? fx(b / 2 ** 30, 1) + " Go" : Math.round(b / 2 ** 20) + " Mo";
+function srsRender() {
+  const list = $("srs-list"), act = document.activeElement, keep = list.contains(act) && act.dataset.k;  // focus gardé d'un rendu à l'autre
+  const L = srsSt.sessions, el = (tag, txt, cls) => { const e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
+  list.replaceChildren(...L.map(s => {
+    const li = el("li"), head = el("div", null, "srs-head"), d = srsFmt(s);
+    head.append(el("b", d), el("span", (SRS_STATE[s.status] || s.status) + (s.status === "loading" && s.progress != null ? ` ${Math.round(s.progress * 100)} %` : "") +
+      (s.displayed ? " · affichée" : "") + (s.full ? " · volume complet en mémoire" : "")));
+    if (s.name) head.append(el("span", s.name));
+    li.append(head);
+    if (s.status === "loading") { const p = el("progress"); p.max = 1; if (s.progress != null) p.value = s.progress; p.setAttribute("aria-label", `Lecture de la séance du ${d}`); li.append(p); }
+    if (s.status === "error") li.append(el("p", s.message, "warn"));
+    if (s.status === "ready") li.append(el("p", srsAlignText(s), "hint"));
+    for (const w of s.warnings || []) li.append(el("p", "⚠ " + w, "warn"));
+    const acts = el("div", null, "srs-acts");
+    const btn = (k, txt, label, dis = false) => { const b = el("button", txt); b.type = "button"; b.dataset.act = k; b.dataset.id = s.id; b.dataset.k = s.id + ":" + k;
+      b.setAttribute("aria-label", `${label} la séance du ${d}`); b.disabled = dis; acts.append(b); };
+    btn("show", s.displayed ? "Affichée" : "Afficher", "Afficher", s.status !== "ready" || !s.can_show || s.displayed);
+    if (s.status === "error" || s.status === "cancelled" || ["cancelled", "error"].includes(s.align?.status)) btn("retry", "Réessayer", "Réessayer");
+    if (s.cache) btn("clean", `Vider le cache (${mo(s.cache)})`, "Vider le cache de");
+    btn("rm", "Retirer", "Retirer");
+    li.append(acts);
+    return li;
+  }));
+  if (keep) list.querySelector(`[data-k="${keep}"]`)?.focus();
+  const ready = L.filter(s => s.status === "ready").length, t = srsSt.task;
+  $("srs-cancel").hidden = !srsSt.running;
+  $("srs-reset").disabled = !L.length;
+  // A et B : séances prêtes du pool (A : avec dossier, pour mesurer sur le volume natif ; B : toute autre que A)
+  const R = L.filter(s => s.status === "ready"), A = R.find(s => s.displayed);
+  srsOpts($("srs-a"), R.filter(s => s.can_show), A && A.id);
+  srsOpts($("srs-b"), R.filter(s => !s.displayed));
+  $("open").disabled = !$("srs-a").value || $("srs-a").value === (A && A.id);
+  $("cload").disabled = !$("srs-b").value || !shape;
+  // barre globale : par séance, lecture (0→1) puis alignement (0 ou 1) ; visible tant que le serveur travaille, la modale reste ouverte
+  const part = s => (["error", "cancelled"].includes(s.status) ? 2 : (s.status === "ready" ? 1 : s.status === "loading" ? s.progress || 0 : 0) + (s.status === "ready" && s.align && s.align.status !== "pending" ? 1 : 0));
+  $("srs-bar").hidden = !srsSt.running || !L.length;
+  if (L.length) $("srs-bar").value = L.reduce((a, s) => a + part(s), 0) / (2 * L.length);
+  // référence d'alignement : « Automatique » (la plus ancienne parmi les plus nombreuses à partager la même grille) ou une séance prête
+  const rsel = $("srs-ref"), rdy = R.filter(s => s.align || s.ref), auto = L.find(s => s.ref_default);
+  const rsig = rdy.map(s => s.id + srsFmt(s)).join("|") + "|" + (auto && srsFmt(auto)) + "|" + srsSt.ref_auto + "|" + srsSt.ref;
+  $("srs-refrow").hidden = R.length < 2;
+  if (rsel.dataset.sig !== rsig) {
+    rsel.dataset.sig = rsig;
+    rsel.replaceChildren(option("", "Automatique" + (auto ? ` (${srsFmt(auto)})` : "")), ...R.map(s => option(s.id, srsFmt(s))));
+    rsel.value = srsSt.ref_auto ? "" : srsSt.ref;
+  }
+  if (srsSt.running && t) $("srs-msg").textContent = t.step + (t.progress != null ? ` ${Math.round(t.progress * 100)} %` : "");
+  else if (!L.length) $("srs-msg").textContent = "Aucune séance dans la liste : ajoutez les dossiers DICOM du patient, dans n'importe quel ordre (triés par date d'examen).";
+}
+async function srsAddOne(folder) {  // -> {id} ou {error}
+  return postJson("/srs/add", { folder })
+    .then(x => x.json()).catch(() => ({ error: OFFLINE }));
+}
+// Un dossier qui contient des sous-dossiers de fichiers est proposé en liste à cocher (une séance par sous-dossier) ;
+// sinon c'est une séance et elle est ajoutée directement. direct : toujours une séance (dossiers récents).
+async function srsAddFolder(direct = false) {
+  const f = $("sfolder").value.trim();
+  if (!f) return srsSay("Choisissez un dossier (clic dans le champ) ou saisissez son chemin, puis « Ajouter des séances ».", true);
+  const r = direct ? {} : await fetch("/subdirs?folder=" + encodeURIComponent(f)).then(x => x.json()).catch(() => ({ error: OFFLINE }));
+  if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
+    // un examen = un patient + une date : le TEP et son CT rangés dans deux sous-dossiers ne font qu'une ligne (le dossier du TEP est ajouté)
+    const nom = g => (g.date ? `${g.date.slice(6)}/${g.date.slice(4, 6)}/${g.date.slice(0, 4)}` : "Date inconnue") + " · " +
+      (g.modalites.map(m => ({ PT: "TEP" }[m] || m)).join(" + ") || "?") + (g.separe ? " (CT dans un autre sous-dossier : lu seulement s'il est sous celui du TEP)" : "");
+    const items = [{ name: "Ce dossier entier (une seule séance)", path: r.folder, on: r.own }, ...r.groupes.map(g => ({ ...g, name: nom(g), on: !r.own }))];
+    $("srs-multilist").replaceChildren(...items.map(it => checkLabel("checkbox", it.path, it.on, it.name + (it.n ? ` · ${it.n} fichiers` : ""))));
+    $("srs-multibox").hidden = false;
+    return srsSay(`${r.groupes.length} examen(s) trouvé(s) (TEP et CT regroupés par patient et par date) : décochez ceux à ignorer, puis « Ajouter la sélection ».`);
+  }
+  const a = await srsPost("/srs/add", { folder: f });
+  if (a.id) { $("sfolder").value = ""; srsSay("Séance ajoutée : lecture en arrière-plan."); srsPoll(); }
+}
+$("srs-add").onclick = () => (browseOk || window.PetScanAndroid) && !$("sfolder").value.trim() ? $("sfolder").click() : srsAddFolder();
+$("sfolder").onkeydown = e => { if (e.key === "Enter") srsAddFolder(); };
+$("srs-multino").onclick = () => { $("srs-multibox").hidden = true; };
+$("srs-multigo").onclick = async () => {
+  const paths = [...$("srs-multilist").querySelectorAll("input:checked")].map(c => c.value);
+  if (!paths.length) return srsSay("Cochez au moins un dossier.", true);
+  $("srs-multigo").disabled = true;
+  let ok = 0, errs = [];
+  for (const folder of paths) {  // un par un : la lecture est séquentielle côté serveur de toute façon
+    const r = await srsAddOne(folder);
+    r.id ? ok++ : errs.push(r.error);
+  }
+  $("srs-multigo").disabled = false; $("srs-multibox").hidden = true; $("sfolder").value = "";
+  srsSay(`${ok} séance(s) ajoutée(s), lecture en arrière-plan.` + (errs.length ? ` ${errs.length} refusée(s) : ${[...new Set(errs)].join(" ")}` : ""), !!errs.length);
+  srsPoll();
+};
+$("srs-cancel").onclick = async () => { await fetch("/cancel?what=series").catch(() => {}); srsSay("Annulation… (à la fin de l'étape en cours)"); };
+$("srs-reset").onclick = async () => {
+  if (!await ux2dConfirm("Retirer toutes les séances de la liste ? Les dossiers DICOM ne sont pas touchés ; les alignements calculés sont oubliés.",
+                         { titre: "Tout retirer", ok: "Tout retirer", danger: true })) return;
+  if ((await srsPost("/srs/reset")).ok) { srsSay("Liste vidée."); srsPoll(); }
+};
+$("srs-list").onclick = async e => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const s = srsSt.sessions.find(x => x.id === b.dataset.id), d = s ? srsFmt(s) : "";
+  if (b.dataset.act === "rm") {
+    if (!await ux2dConfirm(`Retirer la séance du ${d} de la liste ? Le dossier DICOM n'est pas touché.`, { titre: "Retirer la séance", ok: "Retirer", danger: true })) return;
+    if ((await srsPost("/srs/remove", { id: b.dataset.id })).ok) { srsSay(`Séance du ${d} retirée.`); srsPoll(); }
+  } else if (b.dataset.act === "retry") {
+    if ((await srsPost("/srs/retry", { id: b.dataset.id })).ok) srsPoll();
+  } else if (b.dataset.act === "clean") {
+    if (!await ux2dConfirm(`Vider le cache disque de la séance du ${d} (${mo(s.cache)}) ? Calculs et volume complet seront refaits à la prochaine ouverture ; le dossier DICOM n'est pas touché.`,
+                           { titre: "Vider le cache", ok: "Vider", danger: true })) return;
+    const r = await srsPost("/srs/clean", { id: b.dataset.id });
+    if (r.ok) { srsSay(`Cache de la séance du ${d} vidé (${r.deleted} fichier${r.deleted > 1 ? "s" : ""}).`); srsPoll(); }
+  } else if (b.dataset.act === "show") srsShowA(b.dataset.id);
+};
+$("srs-ref").onchange = async () => {  // l'alignement des autres séances repart sur la nouvelle référence (suivi par le polling)
+  if ((await srsPost("/srs/ref", { id: $("srs-ref").value || null })).ok) { srsSay("Référence de l'alignement changée : réalignement en cours."); srsPoll(); }
+};
+$("srs-a").onchange = () => srsRender();  // « Afficher » s'active pour une autre séance que A
+$("ux2-sessbtn").addEventListener("click", srsPoll);
+$("eopen").addEventListener("click", srsPoll);
+

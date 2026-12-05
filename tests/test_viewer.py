@@ -1,4 +1,5 @@
 import pytest
+from page import PAGE
 
 import http.client
 import json
@@ -650,7 +651,7 @@ def test_rigid_shift_moves_points_not_volume():
 def test_index_android_save_bridge():
     """Garde-fou : dans l'appli Android, les exports passent par le pont NetScanAndroid.saveFile (pas de <a download>)."""
     from pathlib import Path
-    page = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
+    page = PAGE
     assert "window.NetScanAndroid" in page and "NetScanAndroid.saveFile(" in page
     assert "readAsDataURL" in page
     assert page.count("await saveBlob(") == 3  # /export.pdf, /followup.pdf, /data/export
@@ -679,7 +680,7 @@ def test_index_no_native_dialogs():
     afficher ; la page passe par ux2dConfirm / ux2dPrompt (<dialog> modal)."""
     import re
     from pathlib import Path
-    page = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
+    page = PAGE
     code = re.sub(r"<!--.*?-->|/\*.*?\*/", "", page, flags=re.S)
     code = re.sub(r"(?<![:\"'])//[^\n]*", "", code)  # commentaires de ligne (pas les URL http://)
     assert not re.findall(r"(?<![\w$])(?:confirm|prompt|alert)\s*\(", code)
@@ -806,7 +807,7 @@ def test_index_accessibility_guards():
     """Garde-fous de la page : ordre de tabulation, en-têtes triables valides, annonces, préférences système, annulation."""
     import re
     from pathlib import Path
-    page = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
+    page = PAGE
     assert not re.search(r'tabindex="[1-9]', page)                                    # aucun tabindex > 0
     assert 'role="button" title="Trier' not in page and 'class="sortb"' in page       # aria-sort sur un vrai en-tête, tri = <button>
     assert 'id="live-alert" class="vh" role="alert"' in page and 'aria-live="polite"' in page
@@ -820,7 +821,7 @@ def test_index_accessibility_guards():
 def test_index_tablet_layout_guards():
     """Tablette : poignée de hauteur accessible et mémorisée (clé documentée dans « Données »), colonnes prioritaires, gestes intacts."""
     from pathlib import Path
-    page = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
+    page = PAGE
     assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page   # zoom du navigateur non bloqué
     assert 'id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0"' in page
     assert 'localStorage.setItem("insph"' in page and "« insph »" in page               # clé unique, listée dans le panneau Données

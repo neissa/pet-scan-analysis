@@ -110,10 +110,16 @@ def demo():
 
 
 def _page(name):
-    """Fichier du front (index.html, avatar.html, three.module.min.js) : à côté de la page (PETSCAN_INDEX, Android) ou du module."""
-    return Path(os.environ.get("PETSCAN_INDEX") or Path(__file__).with_name("index.html")).with_name(name)
+    """Fichier du front (dossier web/) : à côté de la page PETSCAN_INDEX (Android) ou dans web/, à côté du module."""
+    return Path(os.environ.get("PETSCAN_INDEX") or Path(__file__).parent / "web" / "index.html").with_name(name)
 
 
+# front (web/) : avatar.html est l'avatar 3D (ouvert dans une boîte de la page), three.js 0.160.1 est embarqué (MIT,
+# three.LICENSE : aucun accès réseau) ; les scripts de la page sont des scripts classiques, chargés dans l'ordre d'index.html
+FRONT = ("index.html", "app.css", "commun.js", "images.js", "interface.js", "suivi.js", "donnees.js", "lecture.js", "seances.js",
+         "demarrage.js", "avatar.html", "three.module.min.js")
+FRONT_TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8"}
+FRONT_ROUTES = {"/": "index.html", "/avatar": "avatar.html", **{f"/{n}": n for n in FRONT if not n.endswith(".html")}}
 AVATAR_MAX = 256  # côté maximal (voxels) des volumes de l'avatar 3D : textures 3D WebGL2 légères (≤ 16 Mo chacune)
 
 
@@ -785,18 +791,9 @@ def make_handler(state):
             return self._json({**{k: v for k, v in m.items() if k != "folder"}, "folder_name": Path(m.get("folder") or "").name,
                                "dates_sorted": sorted(m["dates"], key=store.date_key)})
 
-        @route("/")
-        def _get_index(self, q, vol):
-            # relu à chaque requête : pas de redémarrage pour modifier la page
-            return self._send(_page("index.html").read_bytes(), "text/html; charset=utf-8")
-
-        @route("/avatar")  # avatar 3D du patient (avatar.html, ouvert dans une boîte de la page)
-        def _get_avatar(self, q, vol):
-            return self._send(_page("avatar.html").read_bytes(), "text/html; charset=utf-8")
-
-        @route("/three.module.min.js")  # three.js 0.160.1 embarqué (MIT, three.LICENSE) : aucun accès réseau
-        def _get_three(self, q, vol):
-            return self._send(_page("three.module.min.js").read_bytes(), "text/javascript; charset=utf-8")
+        # fichiers du front : liste fermée (aucun chemin venu de la requête), relus à chaque requête (pas de redémarrage)
+        for path, name in FRONT_ROUTES.items():
+            route(path)(lambda self, q, vol, name=name: self._send(_page(name).read_bytes(), FRONT_TYPES[name.rsplit(".", 1)[1]]))
 
         @route("/avatar/data", vol=True)
         def _get_avatar_data(self, q, vol):

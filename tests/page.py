@@ -1,0 +1,9 @@
+"""La page réassemblée (CSS et scripts remis en ligne, dans l'ordre de index.html) pour les garde-fous sans navigateur."""
+import re
+from pathlib import Path
+
+WEB = Path(__file__).parents[1] / "web"
+_read = lambda name: (WEB / name).read_text(encoding="utf-8")
+SCRIPTS = re.findall(r'<script src="/([^"]+)"></script>', _read("index.html"))
+PAGE = _read("index.html").replace('<link rel="stylesheet" href="/app.css">\n', f"<style>\n{_read('app.css')}</style>\n")
+PAGE = PAGE.replace("".join(f'<script src="/{n}"></script>\n' for n in SCRIPTS), "<script>\n" + "".join(map(_read, SCRIPTS)) + "</script>\n")

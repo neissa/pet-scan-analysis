@@ -2,7 +2,7 @@
 import re
 from pathlib import Path
 
-PAGE = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
+from page import PAGE
 
 
 def _header():

@@ -5,7 +5,7 @@ plugins {
     id("com.chaquo.python")
 }
 
-// Sources du dépôt (racine) recopiées à chaque build, sans les dupliquer dans git : modules Python (les tests sont dans tests/) et la page.
+// Sources du dépôt (racine) recopiées à chaque build, sans les dupliquer dans git : modules Python (les tests sont dans tests/) et la page (web/).
 val repoRoot = rootProject.projectDir.parentFile
 val gen = layout.buildDirectory.dir("petscan")
 // Python 3.10 du poste (pip, compilation) : `buildPython=` dans local.properties, sinon Chaquopy cherche `py -3.10` / python3.10
@@ -17,8 +17,8 @@ val copyPython by tasks.registering(Sync::class) {
     into(gen.map { it.dir("python") })
 }
 val copyPage by tasks.registering(Sync::class) {
-    from(repoRoot) { include("index.html", "avatar.html", "three.module.min.js") }
-    into(gen.map { it.dir("assets") })
+    from(repoRoot.resolve("web"))
+    into(gen.map { it.dir("assets/web") })
 }
 
 // la copie des sources doit précéder tout le reste (sinon l'APK part sans le code Python ni la page)

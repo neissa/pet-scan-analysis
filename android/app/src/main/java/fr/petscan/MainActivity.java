@@ -160,8 +160,8 @@ public class MainActivity extends Activity {
                 if (!serverStarted) {
                     File page = new File(getFilesDir(), "index.html");
                     // fichiers du front, côte à côte : le serveur les cherche à côté de PETSCAN_INDEX (viewer._page)
-                    for (String name : new String[]{"index.html", "avatar.html", "three.module.min.js"}) {
-                        try (InputStream in = getAssets().open(name); OutputStream out = new FileOutputStream(new File(getFilesDir(), name))) {
+                    for (String name : getAssets().list("web")) {
+                        try (InputStream in = getAssets().open("web/" + name); OutputStream out = new FileOutputStream(new File(getFilesDir(), name))) {
                             byte[] b = new byte[65536];
                             for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
                         }

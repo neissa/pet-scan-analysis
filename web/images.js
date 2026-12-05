@@ -1,0 +1,536 @@
+// --- Accessibilité : coupe annoncée (polie, une fois la molette au repos) quand elle change hors de son curseur ; mouvement réduit ---
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let cutT = 0;
+function sayCut(v) {
+  clearTimeout(cutT);
+  cutT = setTimeout(() => say(v === "mip" ? `MIP ${cur(v)} degrés` : `Coupe ${VNAME[v]} ${cur(v) + 1} sur ${+sliders[v].max + 1}`), 700);
+}
+const views = [["axial", 0], ["coronal", 1], ["sagittal", 2], ["mip", null]];
+const SLICES = ["axial", "coronal", "sagittal"];
+const ROWCOL = { axial: [1, 2], coronal: [0, 2], sagittal: [0, 1], mip: [0, 2] };  // axes (ligne, colonne) de [z, y, x]
+const sliders = {}, zoom = {};  // un curseur et un zoom par vue, partagés par toutes les lignes (A, B, mix)
+// cmpMode : séance de la dernière ligne cliquée (a | b | swipe | diff), reprise par le PDF
+let cmpMode = "a", mipsReady = false, cmpReady = false, split = 0.5;  // split : position de la séparation A | B (0..1)
+// Lignes : « a » (séance A), « b » (séance B recalée), « m » (mix A | B ou différence A − B) ; id d'image : vue, vue-b, vue-m
+const ROWS = ["a", "b", "m"];
+const key = (v, r) => r === "a" ? v : `${v}-${r}`;
+// « f » : calque B de la ligne du bas en mode « Alterner A / B » (la ligne du bas montre alors A, B par-dessus en fondu)
+const rows = () => cmpReady ? (mixMode() === "flip" ? [...ROWS, "f"] : ROWS) : ["a"];
+const mixMode = () => $("mixmode").value;
+const rowCmp = r => r === "a" ? "a" : r === "b" || r === "f" ? "b" : mixMode() === "flip" ? "a" : mixMode();
+// Décalage manuel de chaque séance (voxels, [z, y, x]) : valeur affichée = déplacement visuel de l'image vers les indices croissants
+// (+z vers la tête, +y vers l'arrière, +x vers la gauche du patient). Le serveur reçoit l'opposé : out[i] = vol[i + d].
+const off = { A: [0, 0, 0], B: [0, 0, 0] };
+const offParam = s => off[s].map(v => -v).join(",");
+let rev = 0;  // révision des données : change l'URL des images quand le CT change (même URL = le navigateur ne recharge pas)
+const ms = [];  // mesures : {v, i, kind: "ruler"|"auto", source, items, text, X, Y (auto : point cliqué, fractions de l'image entière)}
+let shape, spacing, pending = null;  // pending : 1er point de la règle {v, i, a, cur}
+let lastTouch = 0;                  // dernier événement tactile (les souris synthétisées juste après sont ignorées)
+let lastMove = null;                 // dernière position souris {v, r, x, y} pour la loupe
+
+const cur = v => sliders[v] ? +sliders[v].value : 0;
+const curFor = (v, r) => v === "mip" && r !== "a" ? 0 : cur(v);  // MIP de B et du mix : toujours de face
+const tool = () => $("toolsel").value;
+const mmSize = v => { const [r, c] = ROWCOL[v]; return [shape[c] * spacing[c], shape[r] * spacing[r]]; };  // [largeur, hauteur] mm
+const mmDist = (v, a, b) => { const [W, H] = mmSize(v); return Math.hypot((b[0] - a[0]) * W, (b[1] - a[1]) * H); };
+// fractions de l'image affichée (zoomée) <-> fractions de l'image entière
+const toFull = (v, fx, fy) => [zoom[v].x0 + fx / zoom[v].z, zoom[v].y0 + fy / zoom[v].z];
+const toView = (v, X, Y) => [(X - zoom[v].x0) * zoom[v].z, (Y - zoom[v].y0) * zoom[v].z];
+// une ligne par mesure, avec « × » pour la supprimer ; `extra` : consigne en cours (ex. règle)
+const showRes = extra => $("res").replaceChildren(...ms.map(m => {
+  const row = document.createElement("div"), x = document.createElement("button");
+  row.className = "mrow"; row.append(m.text);
+  x.className = "x"; x.textContent = "×"; x.title = "Supprimer cette mesure"; x.setAttribute("aria-label", x.title);
+  x.onclick = () => { ms.splice(ms.indexOf(m), 1); showRes(); drawAll(); };
+  row.append(x);
+  return row;
+}), ...(extra ? [Object.assign(document.createElement("div"), { textContent: extra })] : []));
+const drawAll = () => views.forEach(([v]) => draw(v));
+// Clic (X, Y fractions de l'image entière) -> positionne les coupes des autres vues.
+// Coronal/sagittal/MIP ont la tête en haut : z = 1 - Y.
+function pick(view, X, Y) {
+  const [nz, ny, nx] = shape;
+  const set = (v, n, f) => sliders[v].value = Math.min(n - 1, Math.floor(f * n));
+  if (view === "axial") { set("sagittal", nx, X); set("coronal", ny, Y); }
+  else if (view === "sagittal") { set("coronal", ny, X); set("axial", nz, 1 - Y); }
+  else { set("sagittal", nx, X); set("axial", nz, 1 - Y); }  // coronal ou mip
+  if (autoCenter) ux2AutoZoom(true);  // centré sur ce point dès le premier clic (zoom ≈ 80 mm s'il n'y en avait pas)
+  refresh();
+  if (autoCenter && cmpReady) autoAlign(true);  // B réalignée sur A autour du point cliqué
+  if (lesionList.length) renderLesions();  // la colonne Dist. repart du nouveau point
+}
+
+// Point du curseur croisé (coupes courantes) sur une vue, en fractions de l'image entière.
+function crossCenter(v) {
+  const [nz, ny, nx] = shape, z = cur("axial"), y = cur("coronal"), x = cur("sagittal");
+  if (v === "axial") return [(x + .5) / nx, (y + .5) / ny];
+  if (v === "sagittal") return [(y + .5) / ny, 1 - (z + .5) / nz];
+  return [(x + .5) / nx, 1 - (z + .5) / nz];  // coronal ou mip
+}
+// Autocentrage : les vues zoomées suivent le curseur croisé (après un clic, un curseur de coupe ou la molette)
+let autoCenter = false;
+const recenter = () => { for (const [v] of views) if (zoom[v].z > 1) zoom[v] = centered(v, zoom[v].z); };
+const centered = (v, z) => { const [cx, cy] = crossCenter(v), w = 1 / z; return { z, x0: clamp(cx - w / 2, 0, 1 - w), y0: clamp(cy - w / 2, 0, 1 - w) }; };
+// Curseurs verticaux de zoom (un par ligne, synchronisés) : reflètent le dernier zoom appliqué
+const syncZoom = z => document.querySelectorAll(".zoomr").forEach(s => { s.value = z; s.setAttribute("aria-valuetext", `zoom × ${fx(+z, 1)}`); });
+function setZoom(z) {
+  for (const v of SLICES) zoom[v] = centered(v, z);
+  syncZoom(z);
+  SLICES.forEach(refreshView);
+}
+
+// fmt "jpg" : défilement (léger, mis en cache en masse) ; "png" : image au repos, sans perte
+function imgUrl(v, r = "a", i = curFor(v, r), fmt = "jpg") {
+  const z = zoom[v];
+  return `/img?fmt=${fmt}&view=${v}&i=${i}&vmax=${$("vmax").value}&cmap=${$("cmap").value}` +
+    `&mode=${$("mode").value}&alpha=${$("alpha").value}&z=${z.z}&x0=${z.x0}&y0=${z.y0}&organs=${$("orgs").checked ? 1 : 0}&r=${rev}&cmp=${rowCmp(r)}&split=${split}&oa=${offParam("A")}&ob=${offParam("B")}`;
+}
+
+// Une seule requête d'image en vol par image, la dernière demande gagne : en faisant glisser un curseur, le serveur
+// ne calcule pas toutes les coupes intermédiaires (elles seraient abandonnées de toute façon).
+const imgBusy = {}, dirty = {}, busyT = {}, pfT = {}, pngT = {}, isPng = {};
+function settled(v, r) {
+  const k = key(v, r);
+  clearTimeout(busyT[k]); imgBusy[k] = false;
+  if (dirty[k]) { dirty[k] = false; loadImg(v, r); }
+}
+function loadImg(v, r, png = false) {
+  const k = key(v, r);
+  clearTimeout(pngT[k]);  // une nouvelle demande annule le passage au PNG en attente
+  if (imgBusy[k]) { dirty[k] = true; return; }
+  imgBusy[k] = true;
+  isPng[k] = png;
+  busyT[k] = setTimeout(() => settled(v, r), 8000);  // garde-fou si aucun événement load/error n'arrive
+  $("img-" + k).src = imgUrl(v, r, curFor(v, r), png ? "png" : "jpg");
+}
+// Image arrivée en JPEG : après 250 ms sans nouvelle demande, la même image est rechargée en PNG (sans perte).
+function upgradePng(v, r) {
+  const k = key(v, r);
+  clearTimeout(pngT[k]);
+  if (!isPng[k]) pngT[k] = setTimeout(() => loadImg(v, r, true), 250);
+}
+function refreshView(v) {
+  if (sliders[v]) {
+    const t = v === "mip" ? `${cur(v)}°` : `${cur(v) + 1} / ${+sliders[v].max + 1}`;
+    sliders[v].setAttribute("aria-valuetext", v === "mip" ? `${cur(v)} degrés` : `${cur(v) + 1} sur ${+sliders[v].max + 1}`);
+    document.querySelectorAll(`[data-n="${v}"]`).forEach(e => e.textContent = t);
+  }
+  for (const r of rows()) loadImg(v, r);
+}
+
+// Préchargement : une fois la coupe affichée et la souris au repos, le serveur prépare les coupes voisines (il les met en cache).
+function prefetch(v, r) {
+  const k = key(v, r);
+  clearTimeout(pfT[k]);
+  if (v === "mip" || !sliders[v]) return;
+  pfT[k] = setTimeout(() => {
+    for (const d of [1, -1]) {
+      const i = cur(v) + d;
+      if (i >= 0 && i <= +sliders[v].max) fetch(imgUrl(v, r, i), { priority: "low" }).then(r => r.arrayBuffer()).catch(() => {});
+    }
+  }, 250);
+}
+
+function refresh() {
+  const v = +$("vmax").value;
+  $("vmaxv").textContent = $("vmax").value;
+  $("barmax").textContent = v;
+  $("bar").src = "/bar?cmap=" + $("cmap").value;
+  $("diffhint").textContent = `Différence A − B : rouge = hausse, bleu = baisse, échelle ±${v / 2} SUV.`;
+  syncPresets();
+  for (const [v] of views) refreshView(v);
+}
+
+// --- surcouche de mesures (chacune n'est visible que sur la coupe où elle a été faite, sur toutes les lignes) ---
+function draw(v) { for (const r of rows()) drawCell(v, r); }
+function drawCell(v, r) {
+  const k = key(v, r), img = $("img-" + k), c = $("cv-" + k), i = curFor(v, r);
+  if (!img || !c) return;
+  c.width = img.clientWidth; c.height = img.clientHeight;
+  const g = c.getContext("2d"), P = ([X, Y]) => { const [a, b] = toView(v, X, Y); return [a * c.width, b * c.height]; };
+  g.font = "bold 13px system-ui"; g.lineWidth = 2;
+  // étiquette au-delà du bout du segment (côté opposé à l'autre bout) pour ne pas masquer la lésion
+  const label = (pt, from, text, color) => {
+    const [x, y] = P(pt), [fx, fy] = P(from), w = g.measureText(text).width + 8, dx = x - fx, dy = y - fy;
+    const [lx, ly] = Math.abs(dx) > Math.abs(dy) ? [dx > 0 ? x + 8 : x - 8 - w, y - 9] : [x - w / 2, dy > 0 ? y + 8 : y - 26];
+    g.fillStyle = "rgba(0,0,0,.75)"; g.fillRect(lx, ly, w, 18);
+    g.fillStyle = color; g.fillText(text, lx + 4, ly + 13);
+  };
+  const dot = (pt, color) => { const [x, y] = P(pt); g.fillStyle = color; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); };
+  // petites barres perpendiculaires aux deux extrémités (repères de règle)
+  const bars = (a, b, color) => {
+    const [ax, ay] = P(a), [bx, by] = P(b), dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1, nx = -dy / d * 7, ny = dx / d * 7;
+    g.strokeStyle = color; g.beginPath();
+    for (const [x, y] of [[ax, ay], [bx, by]]) { g.moveTo(x - nx, y - ny); g.lineTo(x + nx, y + ny); }
+    g.stroke();
+  };
+  const items = [];
+  if (pending && pending.v === v && pending.i === i && pending.cur)
+    items.push({ t: "line", a: pending.a, b: pending.cur, color: "#0f0", bars: true, text: mmDist(v, pending.a, pending.cur).toFixed(1) + " mm" });
+  for (const m of ms) if (m.v === v && m.i === i) items.push(...m.items);  // pour le MIP, « i » est l'angle
+  for (const it of items) {
+    if (it.t === "dots") { g.fillStyle = it.color; for (const p of it.pts) { const [x, y] = P(p); g.fillRect(x - 1, y - 1, 2, 2); } }
+    else if (it.t === "dot") dot(it.p, it.color);
+    else {
+      g.globalAlpha = it.bars ? .85 : 1;  // règle : à peine transparente, sans pastilles aux extrémités
+      g.strokeStyle = it.color; g.beginPath(); g.moveTo(...P(it.a)); g.lineTo(...P(it.b)); g.stroke();
+      if (it.bars) bars(it.a, it.b, it.color);
+      else { dot(it.a, it.color); dot(it.b, it.color); }
+      g.globalAlpha = 1;
+      label(it.b, it.a, it.text, it.color);
+    }
+  }
+  drawExcl(v, g, P);
+  drawMarker(v, r, g, P);
+  if (r === "m" && mixMode() === "swipe") {  // trait de séparation A | B (il suit la poignée)
+    const x = split * c.width;
+    g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, c.height); g.stroke();
+    g.font = "bold 12px system-ui"; g.fillStyle = "#fff";
+    g.fillText("A", Math.max(4, x - 16), c.height - 8); g.fillText("B", Math.min(c.width - 14, x + 8), c.height - 8);
+  }
+}
+
+// --- loupe ×4 : zone sous le curseur agrandie, viseur à centre vide ---
+function updateLoupe() {
+  const L = $("loupe"), m = lastMove;
+  const img = m && $("img-" + key(m.v, m.r)), c = m && $("cv-" + key(m.v, m.r));
+  if (!m || !img || !img.naturalWidth || !c.width) { L.hidden = true; return; }
+  const r = img.getBoundingClientRect(), S = 160, Z = 4, w = S / Z, k = img.naturalWidth / r.width;
+  const cx = m.x - r.left, cy = m.y - r.top, g = L.getContext("2d");
+  g.fillStyle = "#000"; g.fillRect(0, 0, S, S);
+  g.drawImage(img, (cx - w / 2) * k, (cy - w / 2) * k, w * k, w * k, 0, 0, S, S);
+  g.drawImage(c, cx - w / 2, cy - w / 2, w, w, 0, 0, S, S);  // mesures par-dessus
+  const mid = S / 2;
+  reticle(g, mid, mid, 11, 30, "#fff", 4, 2);
+  L.style.left = (m.x + 24 + S > innerWidth ? m.x - 24 - S : m.x + 24) + "px";
+  L.style.top = (m.touch ? (m.y - 40 - S < 0 ? m.y + 40 : m.y - 40 - S) : m.y + 24 + S > innerHeight ? m.y - 24 - S : m.y + 24) + "px";
+  L.hidden = false;
+}
+
+// (Re)calcule une mesure auto avec les réglages courants : % de région (TEP) ou tolérance HU (CT).
+async function fetchAuto(m) {
+  const ct = m.source === "ct", tag = `Auto ${ct ? "CT " : ""}${m.cmp === "b" ? "séance B " : ""}${m.v} ${m.i + 1}`;
+  const r = await (await fetch(`/measure?view=${m.v}&i=${m.i}&fx=${m.X}&fy=${m.Y}&source=${m.source}&pct=${$("pct").value}&tol=${$("tol").value}&cmp=${m.cmp || "a"}&oa=${offParam("A")}&ob=${offParam("B")}`)).json();
+  if (r.error) { m.items = []; m.text = `${tag} : ${r.error}`; return; }
+  m.items = [
+    { t: "dots", pts: r.boundary, color: "rgba(255,255,0,.8)" },
+    { t: "line", a: r.axes[0], b: r.axes[1], color: "#0ff", text: "Longueur " + r.length_mm.toFixed(1) + " mm" },
+    { t: "line", a: r.perp[0], b: r.perp[1], color: "#f0f", text: "Largeur " + r.width_mm.toFixed(1) + " mm" }];
+  const stats = ct ? `HU moyen ${r.hu_mean.toFixed(0)}, aire ${(r.area_mm2 / 100).toFixed(2)} cm²`
+                   : `SUVmax ${r.suv_max.toFixed(2)}, SUVmean ${r.suv_mean.toFixed(2)}, aire ${(r.area_mm2 / 100).toFixed(2)} cm²`;
+  m.text = `${tag} : longueur ${r.length_mm.toFixed(1)} mm × largeur ${r.width_mm.toFixed(1)} mm — ${stats}`;
+}
+
+// Temps réel : si un curseur bouge pendant un calcul, on en relance un seul après (pas de file d'attente).
+let busy = false, again = false;
+async function remeasure() {
+  if (busy) { again = true; return; }
+  busy = true;
+  do {
+    again = false;
+    await Promise.all(ms.filter(m => m.kind === "auto").map(fetchAuto));
+    showRes(); drawAll();
+  } while (again);
+  busy = false;
+}
+
+async function onClick(v, r, fx, fy) {
+  const [X, Y] = toFull(v, fx, fy), t = tool(), i = curFor(v, r);
+  cmpMode = r === "m" && mixMode() === "flip" ? (flipB() ? "b" : "a") : rowCmp(r);  // Alterner A / B : la séance montrée
+  if (t === "nav") return pick(v, X, Y);
+  if (t === "ruler") {
+    if (!pending || pending.v !== v || pending.i !== i) { pending = { v, i, a: [X, Y], cur: [X, Y] }; showRes("Règle : cliquez le 2e point"); return draw(v); }
+    const d = mmDist(v, pending.a, [X, Y]);
+    ms.push({ v, i, kind: "ruler", text: `Règle ${v} ${i + 1} : ${d.toFixed(1)} mm`,
+              items: [{ t: "line", a: pending.a, b: [X, Y], color: "#0f0", bars: true, text: d.toFixed(1) + " mm" }] });
+    pending = null;
+    showRes();
+    return draw(v);
+  }
+  // ligne B : séance B ; ligne mix A | B : la séance qui est sous le point cliqué ; en différence, la séance A
+  const cmp = r === "b" ? "b" : r === "m" && mixMode() === "swipe" && fx >= split ? "b" : r === "m" && mixMode() === "flip" && flipB() ? "b" : "a";
+  const m = { v, i, kind: "auto", source: v === "mip" ? "pet" : $("src").value, cmp, X, Y, items: [], text: "" };
+  await fetchAuto(m);
+  ms.push(m);
+  showRes(); draw(v);
+}
+
+// Points de fixation : un clic sur une ligne (ou Entrée) amène les 3 coupes sur le pic et pose un repère.
+let lesionList = [], marker = null;  // marker = {z, y, x} (indices de voxel)
+let lesTok = 0, lesTimer = 0;
+async function lesions() {
+  clearTimeout(lesTimer);
+  if (!isFinite(parseFloat($("thr").value))) return;  // champ vide ou en cours de saisie
+  const my = ++lesTok;  // une réponse plus ancienne ne doit pas écraser une plus récente
+  $("tbl").style.opacity = .5;
+  ux2Thr(ux2ThrText(null), "Détection des fixations…", true);
+  let p, r;
+  try {
+    p = await fetch("/percist").then(x => x.json());
+    // seuil PERCIST si choisi et si la référence foie existe ; sinon seuil manuel
+    var auto = $("thrmode").value === "percist" && p.ref;
+    if (auto) $("thr").value = p.ref.seuil_suv.toFixed(2);
+    if (my === lesTok) ux2Thr(ux2ThrText(p), "Détection des fixations…", true);
+    r = await fetch(`/lesions?thr=${auto ? "percist" : $("thr").value}&oa=${offParam("A")}&ob=${offParam("B")}${exclQ()}`).then(x => x.json());
+  } catch { if (my === lesTok) { $("tbl").style.opacity = 1; ux2Thr(ux2ThrText(p), OFFLINE, false); } return; }
+  if (my !== lesTok) return;
+  p.auto = auto;
+  $("tbl").style.opacity = 1;
+  // ux2 : reste « en cours » tant que la segmentation du foie n'a pas donné le seuil PERCIST (watchOrgans relance lesions())
+  const wait = $("thrmode").value === "percist" && !!p.computing;
+  if (!Array.isArray(r)) return ux2Thr(ux2ThrText(p), r.error || "Détection impossible : rechargez la page.", wait);
+  ux2Thr(ux2ThrText(p), `${r.length} fixation${r.length > 1 ? "s" : ""} détectée${r.length > 1 ? "s" : ""}`, wait);
+  lesionList = r; loadExclZone();
+  percist = p; syncPresets();  // préréglages SUV : adaptés au foie dès que la référence est connue
+  if (lesFolder !== $("folder").value) { lesFolder = $("folder").value; lesSort = LES_SORT0; }  // nouvelle séance : tri par pertinence
+  lesionList.forEach((l, i) => l.n = i + 1);  // « # » = rang par SUVmax décroissant, conservé quel que soit le tri
+  renderLesions();
+}
+
+// ===== ux2 : bloc d'état « Points de fixation » : seuil en cours de calcul ou utilisé (avec sa formule ou la raison du repli), puis détection =====
+// Lent : la référence foie attend la segmentation des organes (/percist « computing ») ; en attendant, la détection tourne au seuil manuel.
+function ux2Thr(thrHtml, det, busy) {
+  $("ux2-thrline").innerHTML = thrHtml; $("ux2-detline").textContent = det;
+  $("ux2-thr").setAttribute("aria-busy", String(busy)); $("ux2-thr").querySelector(".ux2-indet").hidden = !busy;
+  $("ux2-thr").classList.toggle("busy", busy);
+}
+$("thrgear").onclick = () => { const o = $("detset").hidden; $("detset").hidden = !o; $("thrgear").setAttribute("aria-expanded", String(o)); };
+function ux2ThrText(p) {
+  const thr = esc(fr($("thr").value));
+  const val = v => `<span class="thrval">${v} SUV</span>`, wait = t => `<span class="thrwait"><i class="spin" aria-hidden="true"></i><span>${t}</span></span>`;
+  if ($("thrmode").value !== "percist") return `Seuil utilisé : ${val(thr)} (manuel)`;
+  if (!p) return wait("Calcul du seuil PERCIST en cours : mesure de la référence foie…");
+  if (p.ref) {
+    const r = p.ref, u = p.unit || "SUL";
+    return `Seuil utilisé : ${val(fx(+r.seuil_suv, 2))}<br><small>PERCIST : 1,5 × ${fx(+r.mean, 2)} + 2 × ${fx(+r.sd, 2)}${u === "SUV" ? "" : ` = ${fx(+r.seuil, 2)} ${esc(u)}`}</small>`;
+  }
+  if (p.computing) return wait(`Calcul du seuil PERCIST en cours : segmentation du foie (quelques secondes)…<br><small>En attendant, les points sont détectés au seuil manuel ${thr} SUV.</small>`);
+  return `Référence foie indisponible → seuil manuel ${val(thr)}<span class="warn">${esc(p.error || p.ref_msg || "")}</span>`;
+}
+
+// Tri par colonne : clic sur l'en-tête (ou Entrée) ; un 2e clic inverse. Les valeurs manquantes (Δ % sans B, localisation) restent toujours en bas.
+// Identifiant d'un point : sa position de pic (z,y,x).
+const lesId = l => l.peak.join(",");
+// Validation PERCIST : le serveur retire déjà les voxels des organes à fixation physiologique (et leur marge) ; un point à leur contact est seulement signalé (physio) ;
+// le choix de l'utilisateur, mémorisé dans le navigateur par dossier, l'emporte. Champ valide absent (organes pas encore calculés) : retenu.
+let percist = {};
+const valKey = () => "val:" + $("folder").value.trim();
+const valMap = () => JSON.parse(localStorage.getItem(valKey()) || "{}");
+const isValid = (l, m = valMap()) => m[lesId(l)] ?? l.valide ?? true;
+function toggleValid(l) {
+  const m = valMap();
+  m[lesId(l)] = !isValid(l, m);
+  localStorage.setItem(valKey(), JSON.stringify(m));
+  renderLesions();
+}
+// Distance (mm) entre le curseur croisé (dernier point cliqué ou point de fixation choisi) et le pic, en tenant compte des décalages de A.
+const distTo = l => Math.hypot(...l.peak.map((p, k) => (p + off.A[k] - cur(["axial", "coronal", "sagittal"][k])) * spacing[k]));
+const LES_COLS =[["inref", "Réf."], ["ok", "✓"], ["n", "#"], ["pertinence", "Pertinence"], ["dist", "Dist. mm"], ["sul_peak", "SULpeak"], ["sul_max", "SULmax"], ["suv_max", "SUVmax"], ["suv_mean", "SUVmean"], ["mtv_ml", "MTV ml"], ["tlg", "TLG"],
+                  ["suv_b", "SUVmax B"], ["delta_pct", "Δ %"], ["organe", "Localisation"]];
+// dir : 1 croissant, -1 décroissant ; le tri est conservé quand le seuil ou les décalages changent, remis à la pertinence décroissante à chaque séance
+const LES_SORT0 = { key: "pertinence", dir: -1 };
+let lesSort = LES_SORT0, lesFolder = null;
+// détail de l'indice : critères et points (infobulle et liste repliable)
+const REL = { haute: "à examiner", moyenne: "ambiguë", faible: "fond ou physio" };  // classes de relevance.py
+const relPts = c => `${c.nom} : ${c.valeur}${c.effet ? ` → ${c.effet}` : ""}`;
+const REL_NOTE = "Classe d'après des critères publiés : ni une probabilité ni un avis médical";
+const relCell = l => l.pertinence == null ? "<td>—</td>" : `<td class="rel rel-${l.pertinence_classe}"><details><summary title="${esc(
+  REL_NOTE + "\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${REL[l.pertinence_classe]}</b></summary>` +
+  `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul></details></td>`;
+// tablette : colonnes toujours visibles du tableau des points ; détails ouverts (par position du pic, conservés au nouveau rendu)
+const LES_PRIO = new Set(["inref", "ok", "n", "pertinence", "suv_max", "organe"]), lesOpen = new Set();
+function toggleDet(l) {
+  const id = lesId(l);
+  lesOpen.has(id) ? lesOpen.delete(id) : lesOpen.add(id);
+  renderLesions();
+  $("tbl").querySelector(`button[data-fid="${id}"]`)?.focus();
+}
+function sortBy(k) {
+  // 1er clic : le plus grand d'abord (sauf # et la localisation, par ordre alphabétique)
+  lesSort = lesSort.key === k ? { key: k, dir: -lesSort.dir } : { key: k, dir: k === "n" || k === "organe" || k === "dist" ? 1 : -1 };
+  renderLesions();
+  $("tbl").querySelector(`th[data-k="${k}"] button`)?.focus();  // le tableau est reconstruit : le focus reste sur l'en-tête
+}
+// « tr. 41 · 01/04/2026 » : coupe axiale (à partir de 1) et date de la séance où la lésion suivie a été découverte (comme tracking.origin_info)
+function originTxt(l) {
+  const d = l && (Object.keys(l.seen || {})[0] || (fmap && fmap.ref_date)), p = d && ((l.seen || {})[d] || (fmap && d === fmap.ref_date ? l.vox : null));
+  return p ? `tr. ${p[0] + 1} · ${esc(d)}` : "";
+}
+function renderLesions() {
+  const cc = lesionList.length && lesionList[0].suv_b !== undefined;  // séance B chargée : colonnes d'évolution
+  const cols = LES_COLS.filter(([k]) => (cc || (k !== "suv_b" && k !== "delta_pct")) && (percist.sul !== false || k !== "sul_max"));  // repli SUV : SULmax = SUVmax
+  if (!cols.some(([k]) => k === lesSort.key)) lesSort = LES_SORT0;  // colonne B disparue : tri par défaut
+  const { key, dir } = lesSort;
+  const vals = valMap(), rp = refPeaks();
+  lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM);
+    l.near = hit ? null : rp.filter(r => r.peak && mmBetween(r.peak, l.peak) <= NEAR_MM).sort((a, b) => mmBetween(a.peak, l.peak) - mmBetween(b.peak, l.peak))[0]?.l || null; l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
+  const vmin = parseFloat($("volmin").value) || 0;
+  const shown = lesionList.filter(l => l.mtv_ml >= vmin);
+  // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
+  const u = percist.unit || "SUL", ref = percist.ref, kept = shown.filter(l => l.ok), f2 = v => v.toFixed(2);
+  keptN = kept.length;  // même sélection que « Définir comme référence » (retenus et au-dessus du volume minimum)
+  const nextS = nextSess();
+  $("tofollow").disabled = !fmap || !!$("tofollow").dataset.busy;  // busy : validation en cours (goNext), pas de double clic
+  $("tofollow").textContent = !fmap ? "Ajoutez des points (＋) pour créer les lésions suivies" : "Valider la séance et appliquer le suivi";
+  $("tofollow").title = !fmap ? "" : `Applique le suivi à cette séance et l'enregistre, puis ${nextS ? `affiche la séance suivante (${nextS.date})` : "ouvre l'onglet Suivi (dernière séance)"}`;
+  renderSteps();
+  $("percist").innerHTML = (percist.error ? `<p class="warn">${esc(percist.error)}</p>` : "") +
+    (percist.sul === false ? `<p class="warn">${esc(percist.label)}</p>` : percist.label ? `<span>Unité <b>${esc(percist.label)}</b></span>` : "") +
+    (ref ? `<span>Référence foie (sphère ${ref.diam_mm} mm, marge ${ref.erode_mm} mm) <b>${f2(ref.mean)} ± ${f2(ref.sd)} ${u}</b></span>` +
+           `<span>Seuil PERCIST (1,5 × moy. + 2 σ) <b>${f2(ref.seuil)} ${u} = ${f2(ref.seuil_suv)} SUV</b></span>` : "") +
+    (percist.ref_msg ? `<span${ref ? ' class="warn"' : ""}>${esc(percist.ref_msg)}</span>` : "") +
+    (percist.pool ? `<span>Pool sanguin (aorte, si foie atteint) <b>${f2(percist.pool.mean)} ± ${f2(percist.pool.sd)} ${u} → seuil (2 × moy. + 2 σ) ` +
+                    `${f2(percist.pool.seuil)} ${u} = ${f2(percist.pool.seuil_suv)} SUV</b></span>` : "") +
+    `<span>Total retenu (${kept.length} point${kept.length > 1 ? "s" : ""} ✓) <b>MTV ${kept.reduce((s, l) => s + l.mtv_ml, 0).toFixed(1)} ml · ` +
+    `TLG ${kept.reduce((s, l) => s + l.tlg_sul, 0).toFixed(1)} (${u})</b></span>`;
+  const rows = shown.filter(l => lesKeep(l)).sort((a, b) => {
+    const x = a[key], y = b[key], nx = x == null || x === "", ny = y == null || y === "";
+    if (nx || ny) return nx - ny || a.n - b.n;
+    return (typeof x === "string" ? x.localeCompare(y, "fr") : x - y) * dir || a.n - b.n;
+  });
+  // compteur et badge : points affichés (volume minimum, filtre de pertinence) sur tous les points détectés
+  const nx = lesionList.filter(l => l.exclu).length;
+  $("lescount").textContent = `${rows.length} point${rows.length > 1 ? "s" : ""} affiché${rows.length > 1 ? "s" : ""} sur ${lesionList.length}` +
+    (nx ? ` · ${nx} exclu${nx > 1 ? "s" : ""} (zones exclues)` : "");
+  setBadge("badge-lesions", rows.length, "points de fixation");
+  const evo = l => {  // variation de SUVmax de B vers A, en rouge si hausse > 25 %, en bleu si baisse > 25 %
+    if (l.delta_pct == null) return `<td>—</td>`;
+    return `<td class="${l.delta_pct > 25 ? "up" : l.delta_pct < -25 ? "down" : ""}">${l.delta_pct > 0 ? "+" : ""}${l.delta_pct.toFixed(0)}</td>`;
+  };
+  // localisation : vide tant que les organes ne sont pas calculés (champ absent), « — » si aucun organe proche
+  const loc = l => `<td class="loc">${l.organe === undefined ? "" : l.organe == null ? "—" : esc(l.organe)}${l.exclu ? `<br><small class="warn">exclu : ${esc(l.exclu)}</small>` : ""}</td>`;
+  // accessibilité : en-tête = columnheader avec aria-sort, le tri est un vrai bouton dedans ; noms avec le n° du point
+  $("tbl").innerHTML = "<tr>" + cols.map(([k, t]) => sortTh(k, lesSort,
+      k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u),
+      k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne", k === "organe" ? "loc" : "")).join("") + "</tr>" +
+    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTxt(l.reflesion) ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${originTxt(l.reflesion)}</small>` : ""}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">＋</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="C'est la lésion suivie ${esc(l.near.name)}">= ${esc(l.near.name)}</button>` : ""}`}</td>` +
+      `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
+      `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${l.sul_peak.toFixed(2)}</td>${percist.sul !== false ? `<td>${l.sul_max.toFixed(2)}</td>` : ""}<td>${l.suv_max.toFixed(2)}</td>` +
+      `<td>${l.suv_mean.toFixed(2)}</td><td>${l.mtv_ml.toFixed(1)}</td><td>${l.tlg.toFixed(1)}</td>` +
+      (cc ? `<td>${l.suv_b.toFixed(2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("");
+  // --- tablette (< 1000 px) : colonnes secondaires masquées (CSS .opt), leurs valeurs dans un détail repliable sous chaque ligne ---
+  const head = $("tbl").rows[0];
+  head.insertAdjacentHTML("beforeend", '<th class="evoc"><span class="vh">Évolution</span></th><th class="more"><span class="vh">Détail</span></th>');
+  cols.forEach(([k], j) => { if (!LES_PRIO.has(k)) head.cells[j].classList.add("opt"); });
+  for (const tr of [...$("tbl").querySelectorAll("tr.les")]) {
+    const l = rows[tr.dataset.i], id = "det-" + tr.dataset.i, open = lesOpen.has(lesId(l));
+    const opt = cols.map(([k, t], j) => [t, tr.cells[j], k]).filter(([, , k]) => !LES_PRIO.has(k));
+    opt.forEach(([, c]) => c.classList.add("opt"));
+    tr.insertAdjacentHTML("beforeend", `<td class="evo"><button type="button" class="evob ib" aria-label="Évolution du point n° ${l.n} dans les séances de la liste" ` +
+      `title="Évolution : ce point à chaque date de la liste des séances, images alignées">${ico("line-chart-line")}</button></td>` +
+      `<td class="more"><button type="button" data-fid="${lesId(l)}" aria-expanded="${open}" aria-controls="${id}" ` +
+      `aria-label="Détail du point n° ${l.n}">${open ? "▾" : "▸"}</button></td>`);
+    tr.insertAdjacentHTML("afterend", `<tr class="det" id="${id}"${open ? "" : " hidden"}><td colspan="${cols.length + 2}"><dl>` +
+      opt.map(([t, c]) => `<div><dt>${esc(t.replace("SUL", u))}</dt><dd>${esc(c.textContent.trim() || "—")}</dd></div>`).join("") + "</dl></td></tr>");
+  }
+  for (const th of $("tbl").querySelectorAll("th[data-k]")) th.querySelector("button").onclick = () => sortBy(th.dataset.k);
+  for (const tr of $("tbl").querySelectorAll("tr.les")) {
+    tr.onmouseenter = tr.onfocus = () => { hover = { z: rows[tr.dataset.i].peak[0], y: rows[tr.dataset.i].peak[1], x: rows[tr.dataset.i].peak[2] }; drawAll(); };
+    tr.onmouseleave = tr.onblur = () => { hover = null; drawAll(); };
+    tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.more") ? toggleDet(rows[tr.dataset.i])
+      : e.target.closest("td.evo") ? (rows[tr.dataset.i].reflesion ? evoLesion(rows[tr.dataset.i].reflesion) : evoPoint(rows[tr.dataset.i].peak, `Point n° ${rows[tr.dataset.i].n}`))
+      : e.target.closest("td.refc") ? (e.target.closest("button.attach") ? attachRef(rows[tr.dataset.i], rows[tr.dataset.i].near) : e.target.closest("button") ? addRef(rows[tr.dataset.i]) : null)
+      : e.target.closest("td.ok") ? toggleValid(rows[tr.dataset.i]) : gotoLesion(rows[tr.dataset.i]);
+    onActivate(tr, e => tr.onclick(e));
+  }
+  navSync("les", rows);
+  renderRefCard();
+}
+
+function gotoLesion(l) {
+  marker = { z: l.peak[0], y: l.peak[1], x: l.peak[2] };  // indices de la séance A ; affichés décalés de off.A
+  const [z, y, x] = l.peak.map((p, k) => clamp(p + off.A[k], 0, shape[k] - 1));
+  sliders.axial.value = z; sliders.coronal.value = y; sliders.sagittal.value = x;
+  if (sliders.mip) sliders.mip.value = 0;  // le repère n'a de sens que sur le MIP de face
+  // vues zoomées : on recentre sur le point pour qu'il reste visible ; avec l'autocentrage, zoom sur l'entourage de la lésion (ux2)
+  if (autoCenter) ux2AutoZoom(); else recenter();
+  refresh();
+  renderLesions();  // la colonne Dist. repart de ce point
+}
+
+// Ganglions candidats (/nodes, calculés après les organes) : chargés à l'ouverture de la section ; clic = aller au centre ;
+// « Ajouter au suivi » = ajout de lésion existant (le serveur pose le drapeau ganglion, le bouton G du suivi prime).
+let nodeList = [], nodeSort = { key: "confiance", dir: -1 }, nodeTok = 0;
+const NODE_COLS = [["chaine", "Chaîne"], ["petit_axe_mm", "Petit ax."], ["grand_axe_mm", "Grand ax."], ["suv_max", "SUVmax"], ["fixant", "Fixant"], ["confiance", "Conf."]];
+async function loadNodes() {
+  const my = ++nodeTok;
+  if (!$("nodesec").open) return;
+  for (let k = 0; k < 400 && my === nodeTok; k++) {
+    const r = await fetch("/nodes").then(x => x.json()).catch(() => ({ error: OFFLINE }));
+    if (my !== nodeTok) return;
+    if (r.status !== "computing") $("nodesec").removeAttribute("aria-busy");
+    if (r.error || r.status === "unavailable") { nodeList = []; renderNodes(); $("nodemsg").textContent = r.error || "Indisponible : cette séance n'a pas de CT."; return; }
+    if (r.status === "ready") {
+      nodeList = r.nodes; renderNodes();
+      $("nodemsg").textContent = `${r.nodes.length} candidat${r.nodes.length > 1 ? "s" : ""}, dont ${r.nodes.filter(n => n.fixant).length} fixant(s) ; ` +
+        `petit axe ≥ 15 mm : ${r.nodes.filter(n => n.petit_axe_mm >= 15).length}, 10–15 mm : ${r.nodes.filter(n => n.petit_axe_mm >= 10 && n.petit_axe_mm < 15).length}.`;
+      return;
+    }
+    $("nodemsg").textContent = "Détection des ganglions candidats (après la segmentation des organes)…"; $("nodesec").setAttribute("aria-busy", "true");
+    await sleep(1500);
+  }
+}
+function renderNodes() {
+  const { key, dir } = nodeSort;
+  const rows = [...nodeList].sort((a, b) => (typeof a[key] === "string" ? a[key].localeCompare(b[key], "fr") : a[key] - b[key]) * dir);
+  $("nodetbl").innerHTML = !rows.length ? "" : "<tr>" + NODE_COLS.map(([k, t]) => sortTh(k, nodeSort, t, "Trier par cette colonne")).join("") + '<th><span class="vh">Action</span></th></tr>' +
+    rows.map((n, i) => `<tr class="les" data-i="${i}" tabindex="0" title="Aller à ce ganglion candidat (${esc(n.volume_ml)} ml, ${esc(n.hu_median)} HU)">` +
+      `<td class="loc">${esc(n.chaine)}</td><td>${n1(n.petit_axe_mm)}</td><td>${n1(n.grand_axe_mm)}</td><td>${n2(n.suv_max)}</td>` +
+      `<td>${n.fixant ? "oui" : "non"}</td><td>${n2(n.confiance)}</td><td><button data-add title="Ajoute ce point à la carte de suivi, marqué ganglion" aria-label="Ajouter au suivi : ganglion ${esc(n.chaine)}, petit axe ${n1(n.petit_axe_mm)} mm">Ajouter au suivi</button></td></tr>`).join("");
+  for (const th of $("nodetbl").querySelectorAll("th[data-k]"))
+    th.querySelector("button").onclick = () => { const k = th.dataset.k; nodeSort = nodeSort.key === k ? { key: k, dir: -nodeSort.dir } : { key: k, dir: k === "chaine" ? 1 : -1 }; renderNodes();
+      $("nodetbl").querySelector(`th[data-k="${k}"] button`)?.focus(); };
+  for (const tr of $("nodetbl").querySelectorAll("tr.les")) {
+    const vox = rows[tr.dataset.i].centre.map(Math.round);
+    tr.onclick = e => e.target.closest("button[data-add]") ? addLesion(vox) : gotoLesion({ peak: vox });
+    onActivate(tr, () => gotoLesion({ peak: vox }));
+  }
+  navSync("node", rows);
+}
+$("nodesec").ontoggle = loadNodes;
+
+// Position du repère (fractions de l'image entière) sur une vue, ou null s'il est hors de la coupe affichée.
+// Avec any (survol), le point est projeté même hors de la coupe affichée ; le 3e élément dit s'il est dans la coupe.
+function markerPos(v, r, m = marker, any = false) {
+  if (!m) return null;
+  const [nz, ny, nx] = shape, z = m.z + off.A[0], y = m.y + off.A[1], x = m.x + off.A[2];
+  const [p, d] = v === "axial" ? [[(x + .5) / nx, (y + .5) / ny], cur(v) - z]
+    : v === "coronal" ? [[(x + .5) / nx, 1 - (z + .5) / nz], cur(v) - y]
+    : v === "sagittal" ? [[(y + .5) / ny, 1 - (z + .5) / nz], cur(v) - x]
+    : [[(x + .5) / nx, 1 - (z + .5) / nz], sliders.mip && curFor(v, r) !== 0 ? 9 : 0];  // MIP : seulement à 0°
+  if (Math.abs(d) > 1 && !(any && v !== "mip")) return null;
+  return [...p, Math.abs(d) <= 1];
+}
+
+// Découpes exclues (bord du champ, tête) : hachures rouges translucides sur les coupes coronale/sagittale/axiale.
+// P prend des fractions de l'image affichée (X, Y) ; z croît vers le haut des vues coronale et sagittale (Y = 1 - z/nz).
+function drawExcl(v, g, P) {
+  if (!exclZone || !shape || v === "mip") return;
+  const [nz, ny, nx] = shape, e = exclZone.edge, hz = exclZone.head_z;
+  g.save(); g.fillStyle = "rgba(255,55,95,.22)"; g.strokeStyle = "rgba(255,55,95,.9)"; g.lineWidth = 1.5; g.setLineDash([6, 4]);
+  const band = (x0, y0, x1, y1) => { const [a, b] = P([x0, y0]), [c, d] = P([x1, y1]); g.fillRect(Math.min(a, c), Math.min(b, d), Math.abs(c - a), Math.abs(d - b)); };
+  const line = (x0, y0, x1, y1) => { g.beginPath(); g.moveTo(...P([x0, y0])); g.lineTo(...P([x1, y1])); g.stroke(); };
+  const fz = e / (nz * spacing[0]), fy = e / (ny * spacing[1]), fx = e / (nx * spacing[2]);  // bord, en fraction de chaque axe
+  if (v === "axial") {
+    if (e > 0) { band(0, 0, 1, fy); band(0, 1 - fy, 1, 1); band(0, fy, fx, 1 - fy); band(1 - fx, fy, 1, 1 - fy); }
+    if (hz != null && cur("axial") >= hz + off.A[0]) band(0, 0, 1, 1);  // coupe entière dans la tête
+  } else {
+    const h = v === "coronal" ? nx : ny, fh = v === "coronal" ? fx : fy;
+    if (e > 0) { band(0, 0, 1, fz); band(0, 1 - fz, 1, 1); band(0, fz, fh, 1 - fz); band(1 - fh, fz, 1, 1 - fz); }
+    if (hz != null) { const Y = 1 - (hz + off.A[0]) / nz; band(0, 0, 1, Y); line(0, Y, 1, Y); }
+  }
+  g.restore();
+}
+let hover = null;  // point survolé dans le tableau {z, y, x}
+function drawMarker(v, r, g, P) {
+  drawRing(v, r, g, P, markerPos(v, r), "#ff375f");
+  drawRing(v, r, g, P, markerPos(v, r, hover, true), "#ffd60a");
+}
+function drawRing(v, r, g, P, p, color) {
+  if (!p) return;
+  const [x, y] = P(p);
+  g.globalAlpha = p[2] ? 1 : .5;  // hors de la coupe affichée : repère estompé
+  reticle(g, x, y, 12, 26, color, 5, 2.5);
+  g.globalAlpha = 1;
+}
+

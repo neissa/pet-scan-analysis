@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install -e . pyinstaller
-      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "index.html;." --add-data "avatar.html;." --add-data "three.module.min.js;." viewer.py
+      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "web;web" viewer.py
       - name: Contrôle de l'exécutable
         shell: bash
         run: |
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install -e . pyinstaller
-      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --add-data "index.html:." --add-data "avatar.html:." --add-data "three.module.min.js:." viewer.py
+      - run: python -m PyInstaller --noconfirm --clean --onedir --name PetScan --add-data "web:web" viewer.py
       - name: Contrôle de l'exécutable
         run: |
           ./dist/PetScan/PetScan --demo --port 8041 &

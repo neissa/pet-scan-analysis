@@ -1,7 +1,7 @@
 """Garde-fous de la lecture de l'image et des lésions dans index.html (pas de navigateur : présence des contrôles et du câblage)."""
 from pathlib import Path
 
-PAGE = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
+from page import PAGE
 
 
 def test_suv_presets():
@@ -57,7 +57,7 @@ def test_index_no_duplicate_toplevel_declarations():
     ce test attrape ce que pytest ne voit pas, faute d'exécuter le JavaScript (déjà arrivé en fusionnant deux travaux)."""
     import re
     from collections import Counter
-    html = open("index.html", encoding="utf-8").read()
+    html = PAGE
     names = Counter(m.group(2) for m in re.finditer(r"^(const|let) (\w+)\b", html, re.M))
     assert not [n for n, c in names.items() if c > 1], [n for n, c in names.items() if c > 1]
 
@@ -65,7 +65,7 @@ def test_index_no_duplicate_toplevel_declarations():
 def test_numeric_inputs_have_minus_left_plus_right():
     """Seuil, volume minimum et durée du verrou : [−] champ [+] (− à gauche, + à droite)."""
     import re
-    html = open("index.html", encoding="utf-8").read()
+    html = PAGE
     found = {}
     for m in re.finditer(r'<span class="stepper">(.*?)</span>', html, re.S):
         body = m.group(1)

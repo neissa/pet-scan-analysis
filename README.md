@@ -152,7 +152,7 @@ Les fichiers des releases ne sont plus construits à la main : poser un tag suff
 
 ```
 pip install -e . pyinstaller
-python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "index.html;." --add-data "avatar.html;." --add-data "three.module.min.js;." viewer.py
+python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "web;web" viewer.py
 ```
 
 Résultat : `dist/PetScan/` (à garder entier). Le build est propre à l'OS ; à refaire après toute modification.
@@ -189,4 +189,4 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 ## Licence
 
-[MIT](LICENSE). Icônes : [Remix Icon](https://remixicon.com) 4.8.0, licence Apache 2.0 ([NOTICE](NOTICE), [LICENSE-remixicon](LICENSE-remixicon)), intégrées en SVG dans index.html (aucune requête externe). Rendu 3D : [three.js](https://threejs.org) 0.160.1, licence MIT ([three.LICENSE](three.LICENSE)), fichier `three.module.min.js` embarqué. Le logiciel est fourni tel quel, sans garantie ; ce n'est pas un dispositif médical.
+[MIT](LICENSE). Icônes : [Remix Icon](https://remixicon.com) 4.8.0, licence Apache 2.0 ([NOTICE](NOTICE), [LICENSE-remixicon](LICENSE-remixicon)), intégrées en SVG dans web/index.html (aucune requête externe). Rendu 3D : [three.js](https://threejs.org) 0.160.1, licence MIT ([three.LICENSE](three.LICENSE)), fichier `three.module.min.js` embarqué. Le logiciel est fourni tel quel, sans garantie ; ce n'est pas un dispositif médical.

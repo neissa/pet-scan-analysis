@@ -18,7 +18,7 @@ from test_compare import phantom
 from test_viewer import _get, _mm_session, _post, _server, _wait
 from viewer import State
 
-PAGE = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
+from page import PAGE
 PNG = b"\x89PNG"
 LES = (40, 45, 30)  # lésion de la référence (voxels)
 
