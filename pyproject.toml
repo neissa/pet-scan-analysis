@@ -13,6 +13,8 @@ chiffrement = ["cryptography>=3.4"]  # chiffrement optionnel du dossier de donn√
 py-modules = ["calc_cache", "compare", "export_pdf", "followup", "method_percist", "method_recist", "methods", "nodes", "organs", "patient", "petscan", "relevance", "render", "series", "store", "thumbs", "tracking", "viewer"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]  # les tests importent les modules de la racine
 filterwarnings = [
   "ignore::DeprecationWarning:pydicom",
   "ignore:The behavior of affine_transform with a 1-D array:UserWarning",

@@ -94,7 +94,7 @@ def stale():
     """Vrai si un module Python de NETScan a changé depuis le lancement du serveur : la page, relue à chaque requête, peut
     alors appeler des routes que ce serveur n'a pas (404 « Adresse inconnue ») ; elle demande de relancer NETScan."""
     try:
-        return any(p.stat().st_mtime > _STARTED for p in Path(__file__).parent.glob("*.py") if not p.name.startswith("test_"))
+        return any(p.stat().st_mtime > _STARTED for p in Path(__file__).parent.glob("*.py"))
     except OSError:
         return False
 

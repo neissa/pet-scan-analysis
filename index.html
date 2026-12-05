@@ -539,7 +539,6 @@
   <h2 id="ux2-sessh">Séances</h2>
   <!-- ===== srs : liste de N séances (series.py), triée par date ; dates seulement,
        jamais d'identité ni de nom de dossier. Un clic dans le champ ouvre le sélecteur natif, comme A et B ===== -->
-  <label class="check"><input type="checkbox" id="scalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté de chaque dossier ajouté</span></label>
   <div class="srs-add">
     <input id="sfolder" type="text" placeholder="Dossier d'une séance, ou dossier qui en contient plusieurs" aria-label="Dossier DICOM de la séance à ajouter">
     <button id="srs-add" type="button" class="primary" title="Choisir un dossier : une séance, ou un dossier qui contient plusieurs séances (un sous-dossier chacune) à cocher">Ajouter des séances…</button>
@@ -559,6 +558,7 @@
     <button id="srs-cancel" type="button" hidden>Annuler le chargement</button>
     <button id="srs-reset" type="button">Tout retirer…</button>
   </div>
+  <label class="check"><input type="checkbox" id="scalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté de chaque dossier ajouté</span></label>
   <details class="subsec" id="srs-ab">
     <summary>Comparer deux séances (A/B)</summary>
   <!-- A et B : choisies parmi les séances prêtes du pool ; #folder (caché) garde le dossier de A, clé des choix ✓ du navigateur.
@@ -687,15 +687,14 @@
     <!-- ===== Écran vide (aucune séance chargée) : ouvrir un dossier, dossiers récents, confidentialité ===== -->
     <section id="empty" class="empty" aria-labelledby="emptyh" hidden>
       <div class="card">
-        <h1 id="emptyh">Ouvrir une étude TEP/CT</h1>
+        <h1 id="emptyh">NETScan</h1>
         <p>Choisissez le dossier DICOM de la séance : série TEP, avec le CT s'il est présent.</p>
+        <button id="eopen" type="button" class="primary">Ouvrir un dossier des séances</button>
         <label class="check"><input type="checkbox" id="ecalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté du dossier DICOM, pour le rouvrir plus vite</span></label>
-        <button id="eopen" type="button" class="primary">Ouvrir un dossier DICOM</button>
         <div id="erecentbox" hidden>
           <h2>Dossiers récents</h2>
           <ul id="erecent"></ul>
         </div>
-        <p class="privacy">Les images restent sur cet appareil : la page ne parle qu'au serveur local (127.0.0.1), rien n'est envoyé sur Internet et aucune image n'est écrite sur le disque. Seuls les calculs dérivés (organes, ganglions, MIP) sont gardés, dans un dossier <code>.netscan_cache</code> à côté du dossier DICOM (ou dans le dossier de données de l'appli s'il est en lecture seule), sauf si la case ci-dessus est décochée avant l'ouverture.</p>
       </div>
     </section>
     <div id="views"></div>

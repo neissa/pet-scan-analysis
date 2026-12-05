@@ -18,7 +18,7 @@ from test_compare import phantom
 from test_viewer import _get, _mm_session, _post, _server, _wait
 from viewer import State
 
-PAGE = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
 PNG = b"\x89PNG"
 LES = (40, 45, 30)  # lésion de la référence (voxels)
 
@@ -319,7 +319,7 @@ def test_browse_subprocess_skips_heavy_imports(tmp_path):
         "import sys\ndef askdirectory(**k):\n    return ','.join(m for m in ('numpy', 'scipy', 'matplotlib', 'pydicom') if m in sys.modules) or 'leger'\n",
         encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
-    out = subprocess.run([sys.executable, str(Path(__file__).with_name("viewer.py")), "--browse"], capture_output=True, text=True,
+    out = subprocess.run([sys.executable, str(Path(__file__).parents[1] / "viewer.py"), "--browse"], capture_output=True, text=True,
                          timeout=60, env=env)
     assert out.stdout.strip() == "leger", (out.stdout, out.stderr[-500:])
 
@@ -382,7 +382,7 @@ def test_page_sessions_modal_pool_only_ab_selectors_and_memory():
     assert '"/srs/compare", { id }' in PAGE and 'srsPost("/srs/show", { id })' in PAGE
     assert '["sfolder", () => srsAddFolder()]' in PAGE                          # sélecteur natif : champ du pool
     assert '"s:" + s.id' in PAGE                                                 # séances de la liste dans l'export PDF
-    java = (Path(__file__).parent / "android/app/src/main/java/fr/petscan/MainActivity.java").read_text(encoding="utf-8")
+    java = (Path(__file__).parents[1] / "android/app/src/main/java/fr/petscan/MainActivity.java").read_text(encoding="utf-8")
     assert '"sfolder".equals(field)' in java and "srsAddFolder" in java
 
 

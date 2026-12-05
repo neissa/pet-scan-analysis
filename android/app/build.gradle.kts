@@ -5,7 +5,7 @@ plugins {
     id("com.chaquo.python")
 }
 
-// Sources du dépôt (racine) recopiées à chaque build, sans les dupliquer dans git : modules Python sans les tests, et la page.
+// Sources du dépôt (racine) recopiées à chaque build, sans les dupliquer dans git : modules Python (les tests sont dans tests/) et la page.
 val repoRoot = rootProject.projectDir.parentFile
 val gen = layout.buildDirectory.dir("petscan")
 // Python 3.10 du poste (pip, compilation) : `buildPython=` dans local.properties, sinon Chaquopy cherche `py -3.10` / python3.10
@@ -13,7 +13,7 @@ val hostPython: String? = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { r -> load(r) }
 }.getProperty("buildPython")
 val copyPython by tasks.registering(Sync::class) {
-    from(repoRoot) { include("*.py"); exclude("test_*.py") }
+    from(repoRoot) { include("*.py") }
     into(gen.map { it.dir("python") })
 }
 val copyPage by tasks.registering(Sync::class) {

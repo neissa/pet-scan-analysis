@@ -1,11 +1,11 @@
 """Les modules de la racine arrivent tous dans les paquets : pip (pyproject), PyInstaller (imports statiques depuis viewer.py)
-et l'APK (copie des *.py hors tests, voir android/app/build.gradle.kts)."""
+et l'APK (copie des *.py de la racine, voir android/app/build.gradle.kts)."""
 import ast
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).parent
-MODULES = {p.stem for p in ROOT.glob("*.py") if not p.stem.startswith("test_") and p.stem != "conftest"}
+ROOT = Path(__file__).parents[1]
+MODULES = {p.stem for p in ROOT.glob("*.py")}
 
 
 def test_pyproject_lists_every_root_module():
@@ -42,4 +42,4 @@ def test_front_files_in_every_package():
 
 def test_android_copies_root_python_files():
     gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
-    assert re.search(r'include\("\*\.py"\)', gradle) and 'exclude("test_*.py")' in gradle
+    assert re.search(r'include\("\*\.py"\)', gradle)

@@ -1,7 +1,7 @@
 """Garde-fous de la lecture de l'image et des lésions dans index.html (pas de navigateur : présence des contrôles et du câblage)."""
 from pathlib import Path
 
-PAGE = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).parents[1] / "index.html").read_text(encoding="utf-8")
 
 
 def test_suv_presets():
