@@ -208,13 +208,14 @@ def _visible(f, root):
 
 
 def _study(d, essais=20):
-    """(StudyInstanceUID, StudyDate, empreinte du patient, Modality) du premier fichier DICOM lisible sous le dossier d (hors dossiers
-    cachés, `essais` fichiers au plus), sinon None.
+    """(StudyInstanceUID, StudyDate, empreinte du patient, Modality, modalités) d'après le premier fichier DICOM lisible de chaque
+    dossier de série sous d (« tep/ », « ct/ » ; hors dossiers cachés, `essais` fichiers lus au plus), sinon None. Modality : « PT »
+    si une série TEP est vue, modalités : toutes celles vues (une séance rangée en tep/ + ct/ est « TEP + CT »).
     L'empreinte (SHA-256 de identifiant + naissance) ne sert qu'à regrouper : l'identité ne quitte pas cette fonction."""
     import pydicom
-    tentes = 0
+    tentes, base, vus, lus = 0, None, set(), set()
     for f in d.rglob("*"):
-        if not f.is_file() or not _visible(f, d):
+        if f.parent in lus or not f.is_file() or not _visible(f, d):  # une série = un dossier : un seul fichier lu par dossier
             continue
         tentes += 1
         if tentes > essais:
@@ -226,9 +227,15 @@ def _study(d, essais=20):
             continue
         if "StudyDate" not in h and "StudyInstanceUID" not in h:
             continue
-        who = hashlib.sha256(f"{h.get('PatientID', '')}|{h.get('PatientBirthDate', '')}".encode()).hexdigest()[:12]
-        return (str(h.get("StudyInstanceUID", "")), str(h.get("StudyDate", "")), who, str(h.get("Modality", "")))
-    return None
+        lus.add(f.parent)
+        vus.add(str(h.get("Modality", "")))
+        if base is None:
+            who = hashlib.sha256(f"{h.get('PatientID', '')}|{h.get('PatientBirthDate', '')}".encode()).hexdigest()[:12]
+            base = (str(h.get("StudyInstanceUID", "")), str(h.get("StudyDate", "")), who)
+    if base is None:
+        return None
+    mods = tuple(sorted(m for m in vus if m))
+    return (*base, "PT" if "PT" in mods else (mods[0] if mods else ""), mods)
 
 
 def _groups(dirs, studies):
@@ -241,7 +248,7 @@ def _groups(dirs, studies):
     out = []
     for (_, date), items in g.items():
         pt = next((d for d, s in items if s and s[3] == "PT"), items[0][0])
-        out.append({"date": date if len(date) == 8 else "", "modalites": sorted({s[3] for _, s in items if s and s[3]}),
+        out.append({"date": date if len(date) == 8 else "", "modalites": sorted({m for _, s in items if s for m in s[4]}),
                     "path": pt["path"], "n": sum(d["n"] for d, _ in items), "separe": len(items) > 1})
     return sorted(out, key=lambda x: x["date"])
 

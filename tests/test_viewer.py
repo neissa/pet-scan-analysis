@@ -909,8 +909,8 @@ def test_session_root_is_parent_holding_pet_and_ct(tmp_path):
 
 def test_subdirs_groups_pet_and_ct_by_patient_and_date():
     import viewer
-    studies = [("1.1", "20260101", "aaa", "CT"), ("1.2", "20260101", "aaa", "PT"),
-               ("1.3", "20260401", "aaa", "PT"), ("1.4", "20260101", "bbb", "PT")]
+    studies = [("1.1", "20260101", "aaa", "CT", ("CT",)), ("1.2", "20260101", "aaa", "PT", ("PT",)),
+               ("1.3", "20260401", "aaa", "PT", ("PT",)), ("1.4", "20260101", "bbb", "PT", ("PT",))]
     dirs = [{"name": n, "path": f"/x/{n}", "n": 2} for n in ("ct1", "pt1", "pt2", "autre")]
     g = viewer._groups(dirs, studies)
     assert [(x["date"], x["path"], x["separe"]) for x in g] == [
@@ -941,6 +941,10 @@ def test_subdirs_ignores_hidden_cache_and_unreadable_files(tmp_path):
     g = r["groupes"][0]
     assert g["date"] == "20250619" and g["modalites"] == ["PT"] and g["path"] == str(seance)
     assert r["dirs"][0]["n"] == 2  # tep/0_bruit.bin et tep/1 ; pas le fichier du cache
+    # « ct/ » lu avant « tep/ » (ordre alphabétique) : un fichier par dossier de série, la séance est « TEP + CT »
+    (seance / "ct").mkdir()
+    d.Modality = "CT"; d.save_as(str(seance / "ct" / "1"))
+    assert viewer.subdirs(str(tmp_path))["groupes"][0]["modalites"] == ["CT", "PT"]
 
 
 def test_get_routes_table_covers_data_and_mutating_routes():
