@@ -202,21 +202,32 @@ def browse():
         return None
 
 
-def _study(d):
-    """(StudyInstanceUID, StudyDate, empreinte du patient, Modality) du premier fichier DICOM lisible sous le dossier d, sinon None.
+def _visible(f, root):
+    """Faux si f est sous un dossier caché (« .netscan_cache ») de root : ce n'est pas une séance."""
+    return not any(part.startswith(".") for part in f.relative_to(root).parts[:-1])
+
+
+def _study(d, essais=20):
+    """(StudyInstanceUID, StudyDate, empreinte du patient, Modality) du premier fichier DICOM lisible sous le dossier d (hors dossiers
+    cachés, `essais` fichiers au plus), sinon None.
     L'empreinte (SHA-256 de identifiant + naissance) ne sert qu'à regrouper : l'identité ne quitte pas cette fonction."""
     import pydicom
+    tentes = 0
     for f in d.rglob("*"):
-        if f.is_file():
-            try:
-                h = pydicom.dcmread(f, stop_before_pixels=True,
-                                    specific_tags=["StudyInstanceUID", "StudyDate", "PatientID", "PatientBirthDate", "Modality"])
-            except Exception:
-                return None
-            if "StudyDate" not in h and "StudyInstanceUID" not in h:
-                return None
-            who = hashlib.sha256(f"{h.get('PatientID', '')}|{h.get('PatientBirthDate', '')}".encode()).hexdigest()[:12]
-            return (str(h.get("StudyInstanceUID", "")), str(h.get("StudyDate", "")), who, str(h.get("Modality", "")))
+        if not f.is_file() or not _visible(f, d):
+            continue
+        tentes += 1
+        if tentes > essais:
+            break
+        try:
+            h = pydicom.dcmread(f, stop_before_pixels=True,
+                                specific_tags=["StudyInstanceUID", "StudyDate", "PatientID", "PatientBirthDate", "Modality"])
+        except Exception:
+            continue
+        if "StudyDate" not in h and "StudyInstanceUID" not in h:
+            continue
+        who = hashlib.sha256(f"{h.get('PatientID', '')}|{h.get('PatientBirthDate', '')}".encode()).hexdigest()[:12]
+        return (str(h.get("StudyInstanceUID", "")), str(h.get("StudyDate", "")), who, str(h.get("Modality", "")))
     return None
 
 
@@ -248,7 +259,7 @@ def subdirs(folder, cap=5000):
             if e.is_file():
                 own = True
             elif e.is_dir() and not e.name.startswith("."):  # « .netscan_cache » n'est pas une séance
-                n = sum(1 for _ in itertools.islice((f for f in e.rglob("*") if f.is_file()), cap))
+                n = sum(1 for _ in itertools.islice((f for f in e.rglob("*") if f.is_file() and _visible(f, e)), cap))
                 if n:
                     dirs.append({"name": e.name, "path": str(e), "n": n})
                     studies.append(_study(e))

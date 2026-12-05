@@ -918,6 +918,31 @@ def test_subdirs_groups_pet_and_ct_by_patient_and_date():
     assert g[0]["modalites"] == ["CT", "PT"] and g[0]["n"] == 4 and "aaa" not in str(g)  # l'identité ne sort pas
 
 
+def test_subdirs_ignores_hidden_cache_and_unreadable_files(tmp_path):
+    """Séance avec « .netscan_cache » (écrit en premier) et un fichier non DICOM : date et modalité lues sur le DICOM, cache non compté."""
+    import viewer
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+
+    seance = tmp_path / "2025_06_19"
+    (seance / ".netscan_cache").mkdir(parents=True)
+    (seance / ".netscan_cache" / "x.npy").write_bytes(b"\x93NUMPY")  # le cache ne doit ni donner la date ni compter
+    (seance / "tep").mkdir()
+    (seance / "tep" / "0_bruit.bin").write_bytes(b"pas du DICOM")     # illisible : on passe au fichier suivant
+    path = seance / "tep" / "1"
+    m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
+    m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"; m.MediaStorageSOPInstanceUID = generate_uid()
+    d = FileDataset(str(path), {}, file_meta=m, preamble=b"\0" * 128)
+    d.StudyInstanceUID, d.StudyDate, d.Modality = "1.1", "20250619", "PT"
+    d.is_little_endian, d.is_implicit_VR = True, False
+    d.save_as(str(path))
+
+    r = viewer.subdirs(str(tmp_path))
+    g = r["groupes"][0]
+    assert g["date"] == "20250619" and g["modalites"] == ["PT"] and g["path"] == str(seance)
+    assert r["dirs"][0]["n"] == 2  # tep/0_bruit.bin et tep/1 ; pas le fichier du cache
+
+
 def test_get_routes_table_covers_data_and_mutating_routes():
     """Table de routes GET : toute route de données et toute route qui change l'état y figure (sinon 404 silencieux)."""
     import viewer

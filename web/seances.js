@@ -118,7 +118,7 @@ async function srsAddFolder(direct = false) {
   if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
     // un examen = un patient + une date : le TEP et son CT rangés dans deux sous-dossiers ne font qu'une ligne (le dossier du TEP est ajouté)
     const nom = g => (g.date ? `${g.date.slice(6)}/${g.date.slice(4, 6)}/${g.date.slice(0, 4)}` : "Date inconnue") + " · " +
-      (g.modalites.map(m => ({ PT: "TEP" }[m] || m)).join(" + ") || "?") + (g.separe ? " (CT dans un autre sous-dossier : lu seulement s'il est sous celui du TEP)" : "");
+      (g.modalites.map(m => ({ PT: "TEP" }[m] || m)).join(" + ") || "?") + " · " + g.path.split(/[\\/]/).pop() + (g.separe ?" (CT dans un autre sous-dossier : lu seulement s'il est sous celui du TEP)" : "");
     const items = [{ name: "Ce dossier entier (une seule séance)", path: r.folder, on: r.own }, ...r.groupes.map(g => ({ ...g, name: nom(g), on: !r.own }))];
     $("srs-multilist").replaceChildren(...items.map(it => checkLabel("checkbox", it.path, it.on, it.name + (it.n ? ` · ${it.n} fichiers` : ""))));
     $("srs-multibox").hidden = false;
