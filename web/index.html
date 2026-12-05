@@ -109,15 +109,14 @@
     <button id="srs-cancel" type="button" hidden>Annuler le chargement</button>
     <button id="srs-reset" type="button">Tout retirer…</button>
   </div>
-  <label class="check"><input type="checkbox" id="scalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté de chaque dossier ajouté</span></label>
   <details class="subsec" id="srs-ab">
-    <summary>Comparer deux séances (A/B)</summary>
+    <summary>Comparer deux séances (A · affichée, B · comparée)</summary>
   <!-- A et B : choisies parmi les séances prêtes du pool ; #folder (caché) garde le dossier de A, clé des choix ✓ du navigateur.
        Une seule ligne : A, B, Comparer (A est affichée d'abord si ce n'est pas déjà la séance affichée) ; « Afficher » reste pour le code, masqué -->
   <input id="folder" type="hidden">
   <div class="srs-cmp">
-    <label><b>A</b> <select id="srs-a" aria-label="Séance A (affichée)"></select></label>
-    <label><b>B</b> <select id="srs-b" aria-label="Séance B (comparée à A)"></select></label>
+    <label><b>A · affichée</b> <select id="srs-a" aria-label="Séance A (affichée)"></select></label>
+    <label><b>B · comparée</b> <select id="srs-b" aria-label="Séance B (comparée à A)"></select></label>
     <button id="cload" type="button" class="primary">Comparer</button>
     <button id="open" type="button" hidden>Afficher</button>
   </div>
@@ -202,7 +201,7 @@
       <label class="check"><input type="checkbox" id="dcalc" aria-describedby="dcalchint"> <span>Garder les calculs (organes, ganglions, MIP) sur disque</span></label>
       <p id="dcalchint" class="hint">Rouvrir une séance déjà calculée est alors immédiat. Les fichiers sont dérivés des images du patient : écrits dans un
         dossier <code>.netscan_cache</code> à côté du TEP si ce dossier est modifiable, sinon dans le dossier de données de l'appli ; non chiffrés,
-        donc inactifs si une protection des données est posée. Activé par défaut ; à décocher avant d'ouvrir un dossier (aussi sur l'écran d'accueil et dans « Séances »). Se vide avec « Supprimer… » (Cache de calculs).</p>
+        donc inactifs si une protection des données est posée. Activé par défaut ; à décocher avant d'ouvrir un dossier. Se vide avec « Supprimer… » (Cache de calculs).</p>
       <div class="btns"><button id="dcalcrebuild" type="button">Vider et recalculer la séance affichée</button></div>
       <fieldset class="layers">
         <legend>Supprimer des données</legend>
@@ -251,8 +250,7 @@
       <div class="card">
         <h1 id="emptyh">NETScan</h1>
         <p>Choisissez le dossier DICOM de la séance : série TEP, avec le CT s'il est présent.</p>
-        <button id="eopen" type="button" class="primary">Ouvrir un dossier des séances</button>
-        <label class="check"><input type="checkbox" id="ecalc"> <span>Garder les calculs (organes, ganglions, MIP) à côté du dossier DICOM, pour le rouvrir plus vite</span></label>
+        <button id="eopen" type="button" class="primary">Ouvrir un dossier DICOM</button>
         <div id="erecentbox" hidden>
           <h2>Dossiers récents</h2>
           <ul id="erecent"></ul>
@@ -284,7 +282,6 @@
     <div class="tabs" role="tablist" aria-label="Panneau">
       <button type="button" role="tab" id="tab-image" data-tab="image" aria-controls="pane-image" aria-selected="true">Image</button>
       <button type="button" role="tab" id="tab-lesions" data-tab="lesions" aria-controls="pane-lesions" aria-selected="false" tabindex="-1">Fixations<span class="badge" id="badge-lesions" hidden></span></button>
-      <button type="button" role="tab" id="tab-suivies" data-tab="suivies" aria-controls="pane-suivies" aria-selected="false" tabindex="-1">Lésions suivies</button>
       <button type="button" role="tab" id="tab-suivi" data-tab="suivi" aria-controls="pane-suivi" aria-selected="false" tabindex="-1">Suivi<span class="badge" id="badge-suivi" hidden></span></button>
     </div>
     <!-- poignée de hauteur du panneau (écran étroit, panneau sous l'image) : glisser, ou flèches ↑ ↓, Page préc./suiv., Début, Fin ; mémorisée (clé « insph ») -->
@@ -417,14 +414,6 @@
           Tête : au-dessus du bas du cerveau segmenté. Pegfilgrastim : pic dans l'os, une cavité médullaire ou la rate segmentés (CT nécessaire) ; heuristique non validée cliniquement, elle écarte aussi les vraies lésions osseuses et spléniques. « Masquer » ne change que l'affichage.</p>
       </fieldset>
       </details>
-      <!-- ===== Lésions suivies du patient, détectées ou non sur cette séance (renderRefCard) : une seule carte, repliée ici,
-           déplacée ouverte dans l'onglet « Lésions suivies » (selectTab) ===== -->
-      <details class="card subsec" id="card-ref" hidden><summary><h3 id="h-ref">Lésions suivies <span id="refn"></span></h3></summary>
-        <div class="btns"><button type="button" id="refrerun" class="ib" title="Relance l'analyse des lésions suivies sur la séance affichée : recalage, mesures, positions et vignettes sont refaits" aria-label="Relancer l'analyse des lésions suivies">↻ Relancer</button></div>
-        <div class="lnav" data-nav="ref"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Lésion suivie précédente" title="Lésion précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Lésion suivie suivante" title="Lésion suivante (J)">▶</button></div>
-        <div class="tscroll"><table id="reftbl" aria-label="Lésions suivies sur cette séance"></table></div>
-        <p class="hint" id="refhint"></p>
-      </details>
       <p class="note" id="lescount"></p>
       <!-- ===== Filtre de pertinence (lesKeep) : mémorisé dans le navigateur, clé « lesfilter » ===== -->
       <fieldset class="lfilter">
@@ -450,17 +439,19 @@
       <p id="nodemsg" class="hint" role="status"></p>
       <div class="lnav" data-nav="node"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Ganglion candidat précédent" title="Ganglion précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Ganglion candidat suivant" title="Ganglion suivant (J)">▶</button></div>
       <div class="tscroll"><table id="nodetbl" aria-label="Ganglions candidats"></table></div>
-      <p class="note">Petit et grand axe (mm) dans le plan axial (CT de la TEP-CT) ; Conf. : confiance 0–1, heuristique. Fixant : SUVmax ≥ foie ou ≥ 1,5 × le fond autour. « Ajouter au suivi » : lésion ajoutée à la carte, marquée ganglion (RECIST : petit axe) tant que vous ne changez pas le bouton G.</p>
+      <p class="note">Petit et grand axe (mm) dans le plan axial (CT de la TEP-CT) ; Conf. : confiance 0–1, heuristique. Fixant : SUVmax ≥ foie ou ≥ 1,5 × le fond autour. « Ajouter au suivi » : lésion ajoutée à la carte, marquée ganglion (RECIST : petit axe) tant que vous ne changez pas le bouton « Ganglion » (onglet Suivi).</p>
     </details>
     </section>
 
-    <!-- ===== Onglet Lésions suivies : la carte #card-ref y est déplacée à l'ouverture ===== -->
-    <section class="pane" role="tabpanel" id="pane-suivies" aria-labelledby="tab-suivies" tabindex="0" hidden>
-      <p class="hint" id="suivies-none">Aucune lésion suivie : ajoutez des fixations (＋) depuis l'onglet Fixations, sur n'importe quelle séance.</p>
-    </section>
-
-    <!-- ===== Onglet Suivi : carte de référence, avis, courbes, vignettes ===== -->
+    <!-- ===== Onglet Suivi : lésions suivies sur cette séance, carte de référence, avis, courbes, vignettes ===== -->
     <section class="pane" role="tabpanel" id="pane-suivi" aria-labelledby="tab-suivi" tabindex="0" hidden>
+      <!-- ===== Lésions suivies du patient, détectées ou non sur cette séance (renderRefCard) ===== -->
+      <details class="card subsec" id="card-ref" open hidden><summary><h3 id="h-ref">Lésions suivies <span id="refn"></span></h3></summary>
+        <div class="btns"><button type="button" id="refrerun" class="ib" title="Réapplique le suivi sur la séance affichée : recalage, mesures, positions et vignettes sont refaits" aria-label="Réappliquer le suivi sur la séance affichée">↻ Réappliquer le suivi</button></div>
+        <div class="lnav" data-nav="ref"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Lésion suivie précédente" title="Lésion précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Lésion suivie suivante" title="Lésion suivante (J)">▶</button></div>
+        <div class="tscroll"><table id="reftbl" aria-label="Lésions suivies sur cette séance"></table></div>
+        <p class="hint" id="refhint"></p>
+      </details>
     <details class="sec" id="followsec" open>
       <summary>Suivi des lésions</summary>
       <!-- Parcours guidé : état déduit de /refs, /ref, /follow et /avis (renderSteps), aucun état serveur en plus -->
@@ -483,7 +474,7 @@
       <div class="factions">
         <select id="frefs" aria-label="Suivi à appliquer"></select>
         <div class="btns">
-          <button id="fapply1" title="Recale seulement la séance affichée et mesure chaque lésion suivie (au point d'origine si elle y a été découverte, recentrée sinon), sans l'enregistrer">Cette séance seulement</button>
+          <button id="fapply1" title="Recale seulement la séance affichée et mesure chaque lésion suivie (au point d'origine si elle y a été découverte, recentrée sinon), sans l'enregistrer">Appliquer à cette séance seulement</button>
           <button id="fapply" title="Recale chaque séance de la liste, mesure chaque lésion suivie à sa position (détectée ou non) et enregistre les mesures dans la carte du patient (nombres seulement)">Appliquer le suivi</button>
           <button id="frecord" hidden disabled title="Après « Appliquer le suivi » : garde dans la carte du patient les mesures de cette séance, à sa date d'examen (nombres seulement, aucune image). Sans cela elles restent provisoires et sont perdues à la fermeture ; enregistrées, elles forment une colonne du tableau, un point des courbes et comptent dans l'avis de statut.">Enregistrer les mesures de cette date</button>
         </div>
@@ -502,8 +493,9 @@
       <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
       <div id="fnew"></div>
       <div id="fcurves"></div>
-      <p class="hint">Mesure aux positions mémorisées, sans seuil global : SUVmax et SULmax dans 12 mm (voxels de la vessie, des reins, du cœur et du cerveau écartés),
-        SULpeak (1 cm³) et volume à 50 % du max local (au moins foie + 2 écarts-types, sinon « &lt; seuil » ; « non délimitable » si la région fuit). MTV et TLG ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
+      <p class="hint">Mesure aux positions mémorisées, sans seuil global : SUVmax et <abbr title="SUV normalisé sur la masse maigre (lean body mass), voxel le plus intense">SULmax</abbr> dans 12 mm (voxels de la vessie, des reins, du cœur et du cerveau écartés),
+        <abbr title="Moyenne du SUL dans la sphère de 1 cm³ la plus intense : mesure cible de PERCIST">SULpeak</abbr> (1 cm³) et volume à 50 % du max local (au moins foie + 2 écarts-types, sinon « &lt; seuil » ; « non délimitable » si la région fuit).
+        <abbr title="Volume métabolique tumoral (ml) : volume au-dessus du seuil">MTV</abbr> et <abbr title="Glycolyse lésionnelle totale : MTV × SUVmean">TLG</abbr> ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
         (vessie, rein, trajet urétéral) ; la lésion reste mesurée.</p>
       <div class="btns fbtns"><button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button></div>
     </details>

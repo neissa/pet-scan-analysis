@@ -385,9 +385,9 @@ async function openCompare() {
 }
 // Séance A : celle du pool choisie devient la séance affichée (sans relecture si son volume complet est encore en mémoire)
 async function srsShowA(id) {
-  const r = await srsPost("/srs/show", { id });
+  const noA = !shape, r = await srsPost("/srs/show", { id });
   if (r.started === false) srsSay(LOAD_BUSY, true);
-  else if (r.started) return watch();  // build() referme la modale ; -> état final du chargement ("ready"…)
+  else if (r.started) return srsCloseOnA(noA, watch());  // -> état final du chargement ("ready"…)
 }
 async function watchCompare() {
   for (;;) {
@@ -785,7 +785,6 @@ $("gotokeys").onclick = () => { setMenu(false); ux2ShowKeys(); };
 
 // --- Onglets du panneau (WAI-ARIA tablist) : un seul onglet visible, focus mobile (flèches, Début, Fin), choix mémorisé ---
 const TABS = [...document.querySelectorAll("#inspector [role=tab]")];
-let refOpen = false;  // carte « Lésions suivies » dans Fixations : repliée par défaut
 function selectTab(name, focus = false) {
   const t = TABS.find(x => x.dataset.tab === name) || TABS[0];
   for (const x of TABS) {
@@ -796,10 +795,6 @@ function selectTab(name, focus = false) {
   if (focus) t.focus();
   $("panes").scrollTop = 0;
   lsSet("insptab", t.dataset.tab);
-  // une seule carte « Lésions suivies » : ouverte dans son onglet, rendue à Fixations (repliée par défaut, état gardé) quand on y revient
-  const c = $("card-ref"), inTab = c.parentElement.id === "pane-suivies";
-  if (t.dataset.tab === "suivies" && !inTab) { refOpen = c.open; $("pane-suivies").prepend(c); c.open = true; }
-  if (t.dataset.tab === "lesions" && inTab) { $("lescount").before(c); c.open = refOpen; }
   // sections chargées à l'ouverture : on les charge aussi quand leur onglet devient visible
   if (t.dataset.tab === "lesions" && $("nodesec").open && !nodeList.length) loadNodes();
 }

@@ -92,7 +92,8 @@ function navTarget() {
   const tab = document.querySelector("#inspector [role=tab][aria-selected=true]")?.dataset.tab;
   const vis = name => !!$(NAV[name].box).offsetParent;  // onglet affiché et section dépliée
   if (navActive && vis(navActive) && NAV[navActive].seq.length) return navActive;
-  return tab === "suivi" ? "new" : tab === "suivies" ? "ref" : "les";
+  // Suivi : nouvelles fixations s'il y en a, sinon la carte des lésions suivies (en tête de l'onglet)
+  return tab === "suivi" ? (fmap && fres && NAV.new.seq.length ? "new" : "ref") : "les";
 }
 function navStep(d, name = navTarget()) {
   const n = NAV[name];

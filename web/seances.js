@@ -22,10 +22,17 @@ async function srsPoll() {
   srsRender();
   renderSteps();  // l'étape « Séance ultérieure » dépend du nombre de séances prêtes
   // rien d'affiché et une séance prête : le serveur ouvre la 1re (State._series_ready) ; la page suit ce chargement
-  if (!shape && !srsAutoA && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; watch().finally(() => { srsAutoA = false; }); }
+  if (!shape && !srsAutoA && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; srsCloseOnA(true, watch()).finally(() => { srsAutoA = false; }); }
   if (srsSt.running) srsTimer = setTimeout(srsPoll, 700);
   else if (srsWasBusy) srsSay(`${srsSt.sessions.filter(s => s.status === "ready").length} séance(s) prête(s) sur ${srsSt.sessions.length}.`);
   srsWasBusy = srsSt.running;
+}
+// La modale se referme d'elle-même à la seule transition « pas de A → A affichée » lancée pendant qu'elle était ouverte (jamais
+// pendant un choix de sous-dossiers) ; la lecture des autres séances reste visible dans le widget de chargement « series » (srsRender)
+async function srsCloseOnA(noA, done) {
+  const dlg = $("ux2-sessions"), was = noA && dlg.open, st = await done;
+  if (was && st === "ready" && shape && dlg.open && $("srs-multibox").hidden) dlg.close();
+  return st;
 }
 // État d'alignement d'une séance, en une phrase (corrélation, décalage du centre, rotation retenue)
 function srsAlignText(s) {
