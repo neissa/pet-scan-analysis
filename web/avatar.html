@@ -382,7 +382,8 @@ function marks() {
 let last = performance.now();
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (held.size || hold) {
+  if (dg) { dg.update(dt, held, hold, speed); needs = true; }  // mode dragon : rendu continu, les touches pilotent le dragon
+  else if (held.size || hold) {
     const v = [0, 0, 0];
     for (const c of held) MOVE[c].forEach((x, i) => v[i] += x);
     move((v[2] + hold) * speed * dt, v[0] * speed * dt, v[1] * speed * dt);
@@ -391,9 +392,35 @@ function tick(now) {
     needs = false;
     frame.updateMatrixWorld(true);
     U.uCam.value.copy(camera.position).applyMatrix4(frame.matrix.clone().invert());
-    renderer.render(scene, camera); marks();
+    renderer.render(scene, camera); dg?.draw(renderer); marks();
   }
   requestAnimationFrame(tick);
+}
+
+// mode caché (code Konami) : web/dragon.js chargé seulement à l'activation, aucun coût sans lui ; le retaper rétablit tout
+const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "b", "a"];
+let kon = 0, dg = null, dgSaved = null, dgBusy = false;
+addEventListener("keydown", e => {  // en capture : vu aussi quand le focus est sur un curseur ou une liste
+  if (e.repeat) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;  // B et A par le caractère : sur AZERTY, A a le code KeyQ
+  kon = k === KONAMI[kon] ? kon + 1 : k === "ArrowUp" ? (kon === 2 ? 2 : 1) : 0;
+  if (kon === KONAMI.length) { kon = 0; toggleDragon(); }
+}, true);
+async function toggleDragon() {
+  if (!head || dgBusy) return;
+  if (dg) {
+    dg.stop(); dg = null;
+    ({ yaw, pitch, speed } = dgSaved); camera.position.copy(dgSaved.pos); showSpeed();
+    renderer.setPixelRatio(1); U.uStep.value = dgSaved.step; look();
+    return;
+  }
+  dgBusy = true;
+  try {
+    const { Dragon } = await import("/dragon.js");
+    dgSaved = { pos: camera.position.clone(), yaw, pitch, speed, step: U.uStep.value };
+    dg = new Dragon(THREE, { camera, size, host: document.querySelector("main"), cv });
+    renderer.setPixelRatio(0.5); U.uStep.value *= 1.5;  // lancer de rayons allégé tant que le rendu est continu
+  } finally { dgBusy = false; }
 }
 new ResizeObserver(() => {
   const w = cv.clientWidth, h = cv.clientHeight;

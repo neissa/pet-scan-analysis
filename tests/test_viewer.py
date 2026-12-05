@@ -987,6 +987,27 @@ def test_avatar_page_script_and_data(monkeypatch):
         srv.shutdown()
 
 
+def test_avatar_hidden_mode_wiring():
+    """Mode caché de l'avatar : séquence complète en capture, module chargé à la demande et servi, seconde passe de rendu."""
+    import re
+    srv = _server(State())
+    try:
+        st, page = _get(srv, "/avatar")
+        page = page.decode()
+        seq = re.search(r"const KONAMI = \[(.*?)\]", page).group(1)
+        assert [s.strip(' "') for s in seq.split(",")] == ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight",
+                                                           "ArrowLeft", "ArrowRight", "b", "a"]
+        assert "e.key.toLowerCase()" in page and "}, true);" in page  # B et A par le caractère (AZERTY), écoute en capture
+        assert 'import("/dragon.js")' in page and "dg?.draw(renderer)" in page and "dg.stop()" in page
+        assert "dragon" not in page.split("<script")[0].lower()  # aucun indice dans l'interface
+        st, js = _get(srv, "/dragon.js")
+        js = js.decode()
+        assert st == 200 and "export class Dragon" in js and "clearDepth()" in js and 'role", "status"' in js
+        assert "ctrlKey" in js and "ControlLeft" not in js  # Ctrl+W fermerait l'onglet : descente par C seulement
+    finally:
+        srv.shutdown()
+
+
 def test_thumbnails_same_format_whatever_the_session_grid():
     import io
     import numpy as np
