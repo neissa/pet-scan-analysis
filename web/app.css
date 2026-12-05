@@ -48,8 +48,8 @@
   .bar.indet i { width: 35%; animation: slide 1.1s ease-in-out infinite alternate; }
   @media (prefers-reduced-motion: reduce) { .bar.indet i { animation: none; width: 100%; opacity: .5; } .bar i { transition: none; } }
   #toast.err { color: var(--warn); }
-  /* Widget de chargement (busy) : file des opérations en cours, en bas à droite ; une ligne par opération (texte, %, Annuler, barre) */
-  #loadq { position: fixed; right: 16px; bottom: 24px; z-index: 19; display: flex; flex-direction: column; gap: 8px; width: min(90vw, 340px);
+  /* Widget de chargement (busy) : file des opérations en cours, en bas à gauche (sous les images : à droite il cachait « Appliquer le suivi ») ; une ligne par opération */
+  #loadq { position: fixed; left: 16px; bottom: 24px; z-index: 19; display: flex; flex-direction: column; gap: 8px; width: min(90vw, 340px);
            padding: 10px 12px; border-radius: 12px; background: var(--toast); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.5);
            color: var(--label); font-size: .9em; max-height: 50vh; overflow-y: auto; }
   @media (max-width: 700px) { #loadq { bottom: 88px; } }  /* écran étroit : au-dessus du toast, centré en bas */

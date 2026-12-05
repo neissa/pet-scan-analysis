@@ -525,12 +525,19 @@ let hover = null;  // point survolé dans le tableau {z, y, x}
 // Couleurs fixes (images sombres quel que soit le thème) ; vert et orange réservés au suivi, d'où d'autres teintes que .rel-*.
 let lesRows = [];  // lignes affichées du tableau (filtrées, triées)
 const FIX_COL = { haute: "#bf5af2", moyenne: "#64b5ff", faible: "#a5a5aa" };
-const fixColor = l => l.inref ? "#30d158" : l.near ? "#ff9f0a" : FIX_COL[l.pertinence_classe] || FIX_COL.faible;
+const fixColor = l => l.inref || l.trk ?"#30d158" : l.near ? "#ff9f0a" : FIX_COL[l.pertinence_classe] || FIX_COL.faible;
 function fixTargets(v, r) {
   const c = $("cv-" + key(v, r));
   if (!c || $("pane-lesions").hidden) return [];
-  return lesRows.flatMap(l => { const p = markerPos(v, r, zyx(l.peak)); if (!p) return [];
-    const [a, b] = toView(v, p[0], p[1]); return [{ l, x: a * c.width, y: b * c.height }]; });
+  // MIP : tout le volume se projette (des centaines de points sur un vrai TEP) : seulement les lésions suivies et les suggestions
+  const keep = v === "mip" ? lesRows.filter(l => l.inref || l.near) : lesRows;
+  // position des lésions suivies sans point du tableau dessus (non détectées, filtrées) : pour juger une suggestion « = L2 ? »
+  const trk = refPeaks().filter(t => t.peak && !lesRows.some(l => l.reflesion === t.l)).map(t => ({ trk: t.l, approx: t.approx, peak: t.peak }));
+  // la lésion suivie que suggère le point sélectionné ou survolé est projetée (estompée) même hors de la coupe affichée
+  const on = m => m && lesRows.find(l => l.peak[0] === m.z && l.peak[1] === m.y && l.peak[2] === m.x)?.near;
+  const linked = [on(marker), on(hover)];
+  return keep.concat(trk).flatMap(l => { const p = markerPos(v, r, zyx(l.peak), !!l.trk && linked.includes(l.trk)); if (!p) return [];
+    const [a, b] = toView(v, p[0], p[1]); return [{ l, x: a * c.width, y: b * c.height, off: !p[2] }]; });
 }
 // point le plus proche à ≤ 12 px écran de (x, y), pixels du calque
 const fixNear = (v, r, x, y) => fixTargets(v, r).map(t => [Math.hypot(t.x - x, t.y - y), t.l]).filter(([d]) => d <= 12).sort((a, b) => a[0] - b[0])[0]?.[1];
@@ -542,15 +549,19 @@ function fixTipAt(m) {
   const c = m && $("cv-" + key(m.v, m.r)), b = c && c.getBoundingClientRect(), l = b && fixNear(m.v, m.r, m.x - b.left, m.y - b.top);
   fixTip.hidden = !l;
   if (!l) return;
-  fixTip.textContent = [`Point n° ${l.n}`, REL[l.pertinence_classe], `SULpeak ${n2(l.sul_peak)}`, l.organe,
+  fixTip.textContent = l.trk ? `Lésion suivie ${l.trk.name} · ${l.approx ? "position alignée, approchée" : "position mesurée"} · aucun point du tableau à cet endroit` : [`Point n° ${l.n}`, REL[l.pertinence_classe], `SULpeak ${n2(l.sul_peak)}`, l.organe,
     l.inref ? `Lésion suivie ${l.refname}` : l.near ? `Suggestion : c'est peut-être ${l.near.name} (${l.nearmm.toFixed(0)} mm)` : ""].filter(Boolean).join(" · ");
   fixTip.style.left = Math.max(4, Math.min(m.x + 14, innerWidth - fixTip.offsetWidth - 4)) + "px";
   fixTip.style.top = (m.touch ? m.y + 40 : m.y - 36) + "px";  // la loupe est en dessous (souris) ou au-dessus (doigt)
 }
 function drawMarker(v, r, g, P) {
-  for (const t of fixTargets(v, r)) reticle(g, t.x, t.y, 6, 11, fixColor(t.l), 3, 1.5);
+  const T = fixTargets(v, r), dot = t => reticle(g, t.x, t.y, 6, 11, fixColor(t.l), 3, 1.5);
+  T.filter(t => !t.l.trk).forEach(dot);
   drawRing(v, r, g, P, markerPos(v, r), "#ff375f");
   drawRing(v, r, g, P, markerPos(v, r, hover, true), "#ffd60a");
+  // lésions suivies au-dessus du repère : la cible suggérée est souvent à quelques mm du point sélectionné
+  for (const t of T.filter(t => t.l.trk)) { g.globalAlpha = t.off ? .6 : 1; dot(t); }
+  g.globalAlpha = 1;
 }
 function drawRing(v, r, g, P, p, color) {
   if (!p) return;

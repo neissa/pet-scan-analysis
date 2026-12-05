@@ -381,6 +381,7 @@ async function openCompare() {
   if (r.error) return;
   if (r.started === false) return srsSay("Une comparaison est déjà en cours : attendez la fin ou annulez-la.", true);
   zeroOffsets("B");  // nouvelle séance B : son décalage manuel repart de zéro
+  $("ux2-sessions").close();  // la comparaison se voit sous la modale ; sa progression est dans le widget « compare »
   watchCompare();
 }
 // Séance A : celle du pool choisie devient la séance affichée (sans relecture si son volume complet est encore en mémoire)
