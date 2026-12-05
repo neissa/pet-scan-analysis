@@ -57,11 +57,11 @@ def test_threshold_gear_and_exclusions_layout():
 
 
 def test_tabs_and_settings_dialogs():
-    """Onglets Image, Fixations, Lésions suivies, Suivi (dans cet ordre) ; Raccourcis et Données sortis du panneau, en modales
+    """Trois onglets Image, Fixations, Suivi (dans cet ordre) ; Raccourcis et Données sortis du panneau, en modales
     ouvertes par la roue des réglages (et la touche ?), hors du panneau latéral (qui peut être masqué)."""
     tabs = PAGE[PAGE.index('role="tablist" aria-label="Panneau"'):PAGE.index('id="vgrip"')]
-    assert [t for t in ("image", "lesions", "suivies", "suivi") if f'data-tab="{t}"' in tabs] == ["image", "lesions", "suivies", "suivi"]
-    assert tabs.index('data-tab="lesions"') < tabs.index('data-tab="suivies"') < tabs.index('data-tab="suivi"')
+    assert tabs.count('role="tab"') == 3 and 'data-tab="suivies"' not in tabs and 'id="pane-suivies"' not in PAGE
+    assert tabs.index('data-tab="image"') < tabs.index('data-tab="lesions"') < tabs.index('data-tab="suivi"')
     assert ">Fixations<" in tabs and 'data-tab="donnees"' not in tabs and 'data-tab="raccourcis"' not in tabs
     assert 'id="keyhelp"' not in PAGE and 'id="keysbtn"' not in PAGE and "openHelp" not in PAGE
     aside = PAGE[PAGE.index('id="inspector"'):PAGE.index("</aside>")]
@@ -76,11 +76,13 @@ def test_tabs_and_settings_dialogs():
 
 
 def test_fixations_tab_validate_session_and_followed_card():
-    """Zones exclues et carte « Lésions suivies » repliées dans Fixations ; une seule carte, déplacée ouverte dans l'onglet
-    Lésions suivies ; le bouton du bas applique et enregistre le suivi avant de passer à la séance suivante, jamais après un échec."""
-    assert '<details class="card subsec" id="exclset">' in PAGE and '<details class="card subsec" id="card-ref" hidden>' in PAGE
-    assert PAGE.count('id="card-ref"') == 1 and PAGE.count('id="reftbl"') == 1 and 'id="pane-suivies"' in PAGE
-    assert '$("pane-suivies").prepend(c); c.open = true;' in PAGE and '$("lescount").before(c); c.open = refOpen;' in PAGE
+    """Zones exclues repliées dans Fixations ; une seule carte « Lésions suivies », ouverte en tête de l'onglet Suivi ;
+    le bouton du bas applique et enregistre le suivi avant de passer à la séance suivante, jamais après un échec."""
+    assert '<details class="card subsec" id="exclset">' in PAGE
+    assert PAGE.count('id="card-ref"') == 1 and PAGE.count('id="reftbl"') == 1 and "refOpen" not in PAGE
+    suivi = PAGE[PAGE.index('id="pane-suivi"'):]
+    assert suivi.index('<details class="card subsec" id="card-ref" open hidden>') < suivi.index('id="followsec"')
+    assert ">↻ Réappliquer le suivi<" in PAGE and ">Appliquer à cette séance seulement<" in PAGE and "↻ Relancer" not in PAGE
     assert ">Valider la séance et appliquer le suivi<" in PAGE
     nxt = PAGE[PAGE.index("async function goNext"):PAGE.index("async function rerunRef")]
     assert nxt.index("applyFollow(false)) return") < nxt.index('refRecord({ reviewed: true })') < nxt.index("nextSess()")
@@ -89,6 +91,17 @@ def test_fixations_tab_validate_session_and_followed_card():
     assert 'id="fstep4"' in PAGE and 'id="fstep5"' not in PAGE
     img = PAGE[PAGE.index('id="pane-image"'):]
     assert "Molette sur une image" not in img[:img.index("</section>")]
+
+
+def test_single_calc_box_ganglion_button_and_sessions_autoclose():
+    """Une seule case « Garder les calculs » (Données) ; « Ganglion » : bouton direct à état pressé, plus dans le menu ☰ ;
+    la modale Séances se referme à la transition « pas de A -> A affichée » ; la lecture du pool reste dans le widget « series »."""
+    assert 'id="ecalc"' not in PAGE and 'id="scalc"' not in PAGE and 'id="dcalc"' in PAGE and 'CALC_BOXES = ["dcalc"]' in PAGE
+    assert ">Ouvrir un dossier DICOM<" in PAGE
+    assert 'data-op="ganglion" aria-pressed="${!!l.ganglion}"' in PAGE and '["ganglion", "",' not in PAGE
+    assert 'srsCloseOnA(noA, watch())' in PAGE and 'srsCloseOnA(true, watch())' in PAGE
+    close = PAGE[PAGE.index("async function srsCloseOnA"):]
+    assert 'was = noA && dlg.open' in close[:close.index("}")] and 'busy("series"' in PAGE
 
 
 def test_autocenter_zooms_on_current_lesion():

@@ -376,7 +376,7 @@ def test_page_sessions_modal_pool_only_ab_selectors_and_memory():
               "folder", "open", "srs-a", "srs-b", "cload"):
         assert f'id="{i}"' in m, i
     assert '<select id="srs-a"' in m and '<select id="srs-b"' in m and '<input id="folder" type="hidden">' in m   # A et B : pool
-    assert "Comparer deux séances (A/B)" in m and m.index('id="srs-list"') < m.index('id="srs-b"')
+    assert "Comparer deux séances (A · affichée, B · comparée)" in m and m.index('id="srs-list"') < m.index('id="srs-b"')
     for gone in ("srs-addcur", "cfolder", "srs-evodlg", "srs-evobtn", 'id="srs-evo"', "/srs/img", "/compare?folder", "openFolder"):
         assert gone not in PAGE, gone                                            # ajout de la séance affichée, Évolution globale
     assert '"/srs/compare", { id }' in PAGE and 'srsPost("/srs/show", { id })' in PAGE

@@ -63,8 +63,8 @@ $("ddel").onclick = async () => {
   await loadData(); if (shape) loadRefs();
 };
 $("drecent").onchange = async () => { await fetch(`/settings?recent_on=${$("drecent").checked ? 1 : 0}`); loadData(); };
-// Cache de calculs : la même case à trois endroits (accueil, Séances, Données), réglable avant l'ouverture d'un dossier
-const CALC_BOXES = ["ecalc", "scalc", "dcalc"];
+// Cache de calculs : une seule case (Données), réglable avant l'ouverture d'un dossier
+const CALC_BOXES = ["dcalc"];
 function syncCalc(on, forced = false) {
   for (const id of CALC_BOXES) { $(id).checked = on; $(id).disabled = forced; $(id).title = forced ? "Désactivé au lancement (option --no-calc-cache)" : ""; }
 }

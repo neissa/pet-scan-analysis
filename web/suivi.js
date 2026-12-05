@@ -48,9 +48,13 @@ function refPeaks() {
     return { l, v, peak: exact || al[l.id] || null, approx: !exact && !!al[l.id] };  // approx : alignement de la liste, à confirmer
   });
 }
+// infobulles des en-têtes de mesure (aussi dans index.html, texte d'aide du Suivi)
+const TIP_SULPEAK = "SULpeak : moyenne du SUL (SUV normalisé sur la masse maigre) dans la sphère de 1 cm³ la plus intense, mesure cible de PERCIST";
+const TIP_DREF = "Variation du SUVmax en % entre la dernière mesure et la séance de référence";
+const TIP_DPREC = "Variation du SUVmax en % entre la dernière mesure et la précédente";
 function renderRefCard() {
   const rp = refPeaks(), card = $("card-ref");
-  card.hidden = !fmap; $("suivies-none").hidden = !!fmap;
+  card.hidden = !fmap;
   $("refrerun").hidden = !frefsN;
   if (!fmap) return;
   const thr = parseFloat($("thr").value) || 0;
@@ -61,7 +65,7 @@ function renderRefCard() {
     : lesionList.some(x => mmBetween(x.peak, r.peak) <= REF_MM) || (r.v && r.v.suv_max >= thr) ? ["détectée", ""] : ["non détectée au seuil", "nd"];
   // en tête de la liste : non détectées d'abord (c'est ce qu'on ne verrait pas autrement), puis par nom
   const rows = rp.map(r => ({ ...r, s: state(r) })).sort((a, b) => (b.s[1] === "nd") - (a.s[1] === "nd") || a.l.name.localeCompare(b.l.name, "fr", { numeric: true }));
-  $("reftbl").innerHTML = "<tr><th>Lésion</th><th>SUVmax</th><th>SULpeak</th><th>État</th><th><span class=\"vh\">Actions</span></th></tr>" + rows.map(r =>
+  $("reftbl").innerHTML = `<tr><th>Lésion</th><th>SUVmax</th><th title="${TIP_SULPEAK}">SULpeak</th><th>État</th><th><span class="vh">Actions</span></th></tr>` + rows.map(r =>
     `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small>${originTag(originTxt(r.l))}</td>` +
     `<td>${r.v ? n2(r.v.suv_max) : "—"}</td><td>${r.v ? n2(r.v.sul_peak) : "—"}</td><td class="${r.s[1]}">${r.s[0]}</td>` +
     `<td class="ok"><button type="button" class="ib" data-op="evo" title="Évolution à chaque date" aria-label="Évolution de ${esc(r.l.name)}">${ico("line-chart-line")}</button>` +
@@ -78,7 +82,7 @@ function renderRefCard() {
   }
   navSync("ref", rows);
   $("refhint").textContent = fres || rp.some(r => r.peak) ? "Une lésion suivie reste listée même si elle n'est pas détectée sur cette séance : ses mesures viennent du suivi."
-    : "« Valider la séance et appliquer le suivi » (bas de l'onglet Fixations) mesure ces lésions sur cette séance ; « Relancer » refait le suivi.";
+    : "Le bouton du bas de l'onglet Fixations mesure ces lésions sur cette séance ; « Réappliquer le suivi » refait le suivi.";
 }
 // clic sur une lésion suivie : position mesurée, sinon point d'ajout sur cette séance, sinon position alignée par la liste des
 // séances (celle des vignettes, approchée) ; jamais un clic sans effet ni message
@@ -270,20 +274,22 @@ function renderFollow() {
   const pct = (a, b) => a && b && b.suv_max >= 0.5 ? (a.suv_max - b.suv_max) / b.suv_max * 100 : null;
   const dl = v => v == null ? `<td>${L5("—", "", "", "", "")}</td>` : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${L5(`${v > 0 ? "+" : ""}${v.toFixed(0)}`, "", "", "", "")}</td>`;
   const iref = cols.findIndex(c => c.d === fmap.ref_date);  // dates triées : la référence n'est pas forcément la 1re
-  $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th>Δ % réf.</th><th>Δ % préc.</th><th><span class="vh">Menu</span></th></tr>` +
+  $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th title="${TIP_DREF}">Δ % réf.</th><th title="${TIP_DPREC}">Δ % préc.</th><th><span class="vh">Actions</span></th></tr>` +
     fmap.lesions.map((l, i) => {
       const vs = cols.map(c => c.vals[l.id]), k = vs.map((v, j) => v ? j : -1).filter(j => j >= 0), last = vs[k[k.length - 1]];
       const sub = [l.organe, l.ganglion ? (l.ganglion_auto ? "ganglion (auto, à confirmer)" : "ganglion") : "", l.since !== fmap.ref_date ? "depuis " + l.since : ""].filter(Boolean).join(" · ");
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
-        `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, '<span class="lab">SULpeak</span>', '<span class="lab">Volume</span>', '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
+        `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, `<span class="lab" title="${TIP_SULPEAK}">SULpeak</span>`, '<span class="lab">Volume</span>', '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
         vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean), (l.absent || []).includes(cols[j].d))).join("") + dl(k.length > 1 ? pct(last, vs[iref] || vs[k[0]]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
-        `<td class="ok"><button data-op="menu" class="ib" aria-haspopup="menu" title="Actions" aria-label="Actions de ${esc(l.name)}">☰</button></td></tr>`;
+        // Ganglion : bascule directe (même op que l'ancien « G » du menu ; le serveur pose ganglion_manuel)
+        `<td class="ok"><button type="button" data-op="ganglion" aria-pressed="${!!l.ganglion}" aria-label="Ganglion : ${esc(l.name)}" title="${l.ganglion ? "Marquée ganglion (RECIST : petit axe) : cliquer pour retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">Ganglion</button>` +
+        `<button data-op="menu" class="ib" aria-haspopup="menu" title="Actions" aria-label="Actions de ${esc(l.name)}">☰</button></td></tr>`;
     }).join("");
   for (const tr of $("ftbl").querySelectorAll("tr.les")) {
     const l = fmap.lesions[tr.dataset.i];
     tr.onclick = async e => {
       const b = e.target.closest("button"); if (e.target.closest(".wi")) return;
-      if (b) return rowMenu(l, b);
+      if (b) return b.dataset.op === "ganglion" ? editLesion(l, "ganglion") : rowMenu(l, b);
       // clic sur la case d'une date : comme une vignette (séance de cette date affichée, trois coupes sur la lésion)
       const j = e.target.closest("td") ? [...tr.children].indexOf(e.target.closest("td")) - 1 : -1, d = cols[j] && cols[j].d;
       if (!d) return goFollow(l);
@@ -314,10 +320,9 @@ function rowMenu(l, btn) {
   const old = $("rowmenu"); if (old) old.remove();
   const m = document.createElement("div"); m.id = "rowmenu"; m.setAttribute("role", "menu");
   const items = [["evo", "line-chart-line", "Évolution (images alignées)"], ["name", "pencil-line", "Renommer"], ["note", "file-edit-line", "Note libre"],
-                 ["ganglion", "", l.ganglion ? "Retirer « ganglion »" : "Marquer comme ganglion (RECIST)"],
                  ["status", l.status === "exclu" ? "check-line" : "indeterminate-circle-line", l.status === "exclu" ? "Valider" : "Exclure"],
                  ...fmap.lesions.filter(x => x.id !== l.id).map(x => [`merge:${x.id}`, "", `Doublon : fusionner dans ${x.name}`]), ["remove", "delete-bin-line", "Retirer de la carte"]];
-  m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${op}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : `<span aria-hidden="true">${op === "ganglion" ? "G" : "⇄"}</span>`}${esc(t)}</button>`).join("");
+  m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${op}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : '<span aria-hidden="true">⇄</span>'}${esc(t)}</button>`).join("");
   document.body.append(m);
   const r = btn.getBoundingClientRect();
   m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8) + "px"; m.style.left = Math.max(8, r.right - m.offsetWidth) + "px";
@@ -392,14 +397,14 @@ async function goNext() {
   } finally { delete b.dataset.busy; b.disabled = !fmap; }
 }
 
-// Relance à la main l'analyse des lésions suivies sur la séance affichée : la référence est remesurée à leurs positions, une autre séance
+// « Réappliquer le suivi » : relance à la main l'analyse des lésions suivies sur la séance affichée : la référence est remesurée à leurs positions, une autre séance
 // est recalée puis mesurée (positions, valeurs et vignettes refaites) ; rien n'est enregistré dans la carte pour une séance ultérieure
 async function rerunRef() {
   if (!fmap || !fkey) return;
   const b = $("refrerun"); b.disabled = true;
   try {
     await applyFollow(false);
-    toast("Analyse des lésions suivies relancée.");
+    toast("Suivi réappliqué sur la séance affichée.");
   } finally { b.disabled = false; }
 }
 $("refrerun").onclick = rerunRef;
