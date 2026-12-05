@@ -191,6 +191,7 @@ function drawCell(v, r) {
 function updateLoupe() {
   const L = $("loupe"), m = lastMove;
   const img = m && $("img-" + key(m.v, m.r)), c = m && $("cv-" + key(m.v, m.r));
+  fixTipAt(m);
   if (!m || !img || !img.naturalWidth || !c.width) { L.hidden = true; return; }
   const r = img.getBoundingClientRect(), S = 160, Z = 4, w = S / Z, k = img.naturalWidth / r.width;
   const cx = m.x - r.left, cy = m.y - r.top, g = L.getContext("2d");
@@ -234,7 +235,10 @@ async function remeasure() {
 async function onClick(v, r, fx, fy) {
   const [X, Y] = toFull(v, fx, fy), t = tool(), i = curFor(v, r);
   cmpMode = r === "m" && mixMode() === "flip" ? (flipB() ? "b" : "a") : rowCmp(r);  // Alterner A / B : la séance montrée
-  if (t === "nav") return pick(v, X, Y);
+  if (t === "nav") {  // clic sur une cible de fixation : aller à ce point
+    const c = $("cv-" + key(v, r)), l = c && fixNear(v, r, fx * c.width, fy * c.height);
+    return l ? gotoLesion(l) : pick(v, X, Y);
+  }
   if (t === "ruler") {
     if (!pending || pending.v !== v || pending.i !== i) { pending = { v, i, a: [X, Y], cur: [X, Y] }; showRes("Règle : cliquez le 2e point"); return draw(v); }
     const d = mmDist(v, pending.a, [X, Y]);
@@ -356,7 +360,8 @@ function renderLesions() {
   const { key, dir } = lesSort;
   const vals = valMap(), rp = refPeaks();
   lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM);
-    l.near = hit ? null : rp.filter(r => r.peak && mmBetween(r.peak, l.peak) <= NEAR_MM).sort((a, b) => mmBetween(a.peak, l.peak) - mmBetween(b.peak, l.peak))[0]?.l || null; l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
+    const nr = hit ? null : rp.filter(r => r.peak && mmBetween(r.peak, l.peak) <= NEAR_MM).sort((a, b) => mmBetween(a.peak, l.peak) - mmBetween(b.peak, l.peak))[0];
+    l.near = nr?.l || null; l.nearmm = nr ? mmBetween(nr.peak, l.peak) : null; l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
   const vmin = parseFloat($("volmin").value) || 0;
   const shown = lesionList.filter(l => l.mtv_ml >= vmin);
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
@@ -364,7 +369,7 @@ function renderLesions() {
   keptN = kept.length;  // même sélection que « Définir comme référence » (retenus et au-dessus du volume minimum)
   const nextS = nextSess();
   $("tofollow").disabled = !fmap || !!$("tofollow").dataset.busy;  // busy : validation en cours (goNext), pas de double clic
-  $("tofollow").textContent = !fmap ? "Ajoutez des points (＋) pour créer les lésions suivies" : "Valider la séance et appliquer le suivi";
+  $("tofollow").textContent = !fmap ? "Cliquez Suivre sur un point pour créer les lésions suivies" : "Appliquer le suivi";
   $("tofollow").title = !fmap ? "" : `Applique le suivi à cette séance et l'enregistre, puis ${nextS ? `affiche la séance suivante (${nextS.date})` : "ouvre l'onglet Suivi (dernière séance)"}`;
   renderSteps();
   $("percist").innerHTML = (percist.error ? `<p class="warn">${esc(percist.error)}</p>` : "") +
@@ -376,7 +381,7 @@ function renderLesions() {
                     `${f2(percist.pool.seuil)} ${u} = ${f2(percist.pool.seuil_suv)} SUV</b></span>` : "") +
     `<span>Total retenu (${kept.length} point${kept.length > 1 ? "s" : ""} ✓) <b>MTV ${kept.reduce((s, l) => s + l.mtv_ml, 0).toFixed(1)} ml · ` +
     `TLG ${kept.reduce((s, l) => s + l.tlg_sul, 0).toFixed(1)} (${u})</b></span>`;
-  const rows = shown.filter(l => lesKeep(l)).sort((a, b) => {
+  const rows = lesRows = shown.filter(l => lesKeep(l)).sort((a, b) => {
     const x = a[key], y = b[key], nx = x == null || x === "", ny = y == null || y === "";
     if (nx || ny) return nx - ny || a.n - b.n;
     return (typeof x === "string" ? x.localeCompare(y, "fr") : x - y) * dir || a.n - b.n;
@@ -396,11 +401,14 @@ function renderLesions() {
   $("tbl").innerHTML = "<tr>" + cols.map(([k, t]) => sortTh(k, lesSort,
       k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u),
       k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne", k === "organe" ? "loc" : "")).join("") + "</tr>" +
-    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTag(originTxt(l.reflesion))}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">＋</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="C'est la lésion suivie ${esc(l.near.name)}">= ${esc(l.near.name)}</button>` : ""}`}</td>` +
+    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTag(originTxt(l.reflesion))}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">Suivre</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="Suggestion : ce point est peut-être la lésion suivie ${esc(l.near.name)} (à ${l.nearmm.toFixed(0)} mm)">= ${esc(l.near.name)} ?</button>` : ""}`}</td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${l.sul_peak.toFixed(2)}</td>${percist.sul !== false ? `<td>${l.sul_max.toFixed(2)}</td>` : ""}<td>${l.suv_max.toFixed(2)}</td>` +
       `<td>${l.suv_mean.toFixed(2)}</td><td>${l.mtv_ml.toFixed(1)}</td><td>${l.tlg.toFixed(1)}</td>` +
-      (cc ? `<td>${l.suv_b.toFixed(2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("");
+      (cc ? `<td>${l.suv_b.toFixed(2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("") +
+    // état vide : rien au-dessus du seuil, ou tout masqué par le filtre / le volume minimum
+    (rows.length ? "" : `<tr><td class="hint" colspan="${cols.length + 2}">${!lesionList.length ? "Aucun point au-dessus du seuil : baissez le seuil (⚙)"
+      : `${lesionList.length} point${lesionList.length > 1 ? "s" : ""} masqué${lesionList.length > 1 ? "s" : ""} par le filtre de pertinence ou le volume minimum`}</td></tr>`);
   // --- tablette (< 1000 px) : colonnes secondaires masquées (CSS .opt), leurs valeurs dans un détail repliable sous chaque ligne ---
   const head = $("tbl").rows[0];
   head.insertAdjacentHTML("beforeend", '<th class="evoc"><span class="vh">Évolution</span></th><th class="more"><span class="vh">Détail</span></th>');
@@ -430,6 +438,7 @@ function renderLesions() {
   }
   navSync("les", rows);
   renderRefCard();
+  if (zoom.mip) drawAll();  // cibles des fixations sur les coupes (volume déjà construit)
 }
 
 function gotoLesion(l) {
@@ -512,7 +521,34 @@ function drawExcl(v, g, P) {
   g.restore();
 }
 let hover = null;  // point survolé dans le tableau {z, y, x}
+// Cibles des points du tableau Fixations (onglet actif) dans la coupe affichée (±1), en pixels du calque de la vue.
+// Couleurs fixes (images sombres quel que soit le thème) ; vert et orange réservés au suivi, d'où d'autres teintes que .rel-*.
+let lesRows = [];  // lignes affichées du tableau (filtrées, triées)
+const FIX_COL = { haute: "#bf5af2", moyenne: "#64b5ff", faible: "#a5a5aa" };
+const fixColor = l => l.inref ? "#30d158" : l.near ? "#ff9f0a" : FIX_COL[l.pertinence_classe] || FIX_COL.faible;
+function fixTargets(v, r) {
+  const c = $("cv-" + key(v, r));
+  if (!c || $("pane-lesions").hidden) return [];
+  return lesRows.flatMap(l => { const p = markerPos(v, r, zyx(l.peak)); if (!p) return [];
+    const [a, b] = toView(v, p[0], p[1]); return [{ l, x: a * c.width, y: b * c.height }]; });
+}
+// point le plus proche à ≤ 12 px écran de (x, y), pixels du calque
+const fixNear = (v, r, x, y) => fixTargets(v, r).map(t => [Math.hypot(t.x - x, t.y - y), t.l]).filter(([d]) => d <= 12).sort((a, b) => a[0] - b[0])[0]?.[1];
+const fixTip = document.body.appendChild(el("div", null));
+fixTip.id = "fixtip"; fixTip.hidden = true;
+new MutationObserver(() => zoom.mip && drawAll()).observe($("pane-lesions"), { attributeFilter: ["hidden"] });  // cibles selon l'onglet
+// infobulle du point sous le pointeur (souris ou appui long), cachée sinon
+function fixTipAt(m) {
+  const c = m && $("cv-" + key(m.v, m.r)), b = c && c.getBoundingClientRect(), l = b && fixNear(m.v, m.r, m.x - b.left, m.y - b.top);
+  fixTip.hidden = !l;
+  if (!l) return;
+  fixTip.textContent = [`Point n° ${l.n}`, REL[l.pertinence_classe], `SULpeak ${n2(l.sul_peak)}`, l.organe,
+    l.inref ? `Lésion suivie ${l.refname}` : l.near ? `Suggestion : c'est peut-être ${l.near.name} (${l.nearmm.toFixed(0)} mm)` : ""].filter(Boolean).join(" · ");
+  fixTip.style.left = Math.max(4, Math.min(m.x + 14, innerWidth - fixTip.offsetWidth - 4)) + "px";
+  fixTip.style.top = (m.touch ? m.y + 40 : m.y - 36) + "px";  // la loupe est en dessous (souris) ou au-dessus (doigt)
+}
 function drawMarker(v, r, g, P) {
+  for (const t of fixTargets(v, r)) reticle(g, t.x, t.y, 6, 11, fixColor(t.l), 3, 1.5);
   drawRing(v, r, g, P, markerPos(v, r), "#ff375f");
   drawRing(v, r, g, P, markerPos(v, r, hover, true), "#ffd60a");
 }
