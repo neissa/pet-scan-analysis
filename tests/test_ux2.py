@@ -83,7 +83,7 @@ def test_fixations_tab_validate_session_and_followed_card():
     suivi = PAGE[PAGE.index('id="pane-suivi"'):]
     assert suivi.index('<details class="card subsec" id="card-ref" open hidden>') < suivi.index('id="followsec"')
     assert ">↻ Réappliquer le suivi<" in PAGE and ">Appliquer à cette séance seulement<" in PAGE and "↻ Relancer" not in PAGE
-    assert ">Valider la séance et appliquer le suivi<" in PAGE
+    assert ">Cliquez Suivre sur un point pour créer les lésions suivies<" in PAGE
     nxt = PAGE[PAGE.index("async function goNext"):PAGE.index("async function rerunRef")]
     assert nxt.index("applyFollow(false)) return") < nxt.index('refRecord({ reviewed: true })') < nxt.index("nextSess()")
     assert "b.dataset.busy" in nxt and "finally" in nxt

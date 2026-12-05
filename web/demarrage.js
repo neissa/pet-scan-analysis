@@ -9,7 +9,7 @@ const KEYS = [
   ["Fenêtre SUV", [["1 / 2 / 3 / 4", "Préréglage corps entier, foie, cerveau, lésions"], ["< / >", "SUV max − / + 0,5"]]],
   ["Fixations", [["J / K", "Point suivant / précédent dans l'ordre du tableau (aussi ganglions et nouvelles fixations : dernier tableau utilisé)"],
                ["Entrée", "Sur une ligne du tableau : y amener les trois coupes"]]],
-  ["Suivi", [["A", "Ajouter le point de fixation courant aux lésions suivies"], ["S / Maj+S", "Séance suivante / précédente"], ["V", "Valider la séance et appliquer le suivi"], ["O / P / X", "Revue des lésions : OK / replacer ici / absente"]]],
+  ["Suivi", [["A", "Ajouter le point de fixation courant aux lésions suivies"], ["S / Maj+S", "Séance suivante / précédente"], ["V", "Appliquer le suivi à la séance affichée"], ["O / P / X", "Revue des lésions : OK / replacer ici / absente"]]],
   ["Comparaison", [["B", "Alterner A / B sur la ligne du bas (contrôle du recalage)"]]],
   ["Souris", [["Molette", "Coupe suivante / précédente (Maj : ×10)"], ["Ctrl + Molette", "Zoom sous la souris"]]],
   ["Aide", [["?", "Afficher ces raccourcis"]]],

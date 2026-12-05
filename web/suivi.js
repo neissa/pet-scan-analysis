@@ -11,7 +11,7 @@ async function loadRefs() {
   $("fbanner").textContent = r.locked ? "Données verrouillées : déverrouillez-les dans « Données enregistrées » pour voir les références."
     : c ? `Patient reconnu : ${c.n} lésion(s) suivie(s), depuis le ${c.ref_date}.`
     : r.refs.length ? "Aucun suivi reconnu pour ce patient : choisissez-en un dans la liste (même patient) ou ajoutez-lui des lésions."
-    : "Aucune lésion suivie : ajoutez des points (＋) depuis l'onglet Fixations, sur n'importe quelle séance.";
+    : "Aucune lésion suivie : cliquez Suivre sur des points de l'onglet Fixations, sur n'importe quelle séance.";
   fkey = r.current;
   await showMap();
 }
@@ -221,11 +221,11 @@ function renderSteps() {
   const st = [
     flocked ? ["bloq", "données verrouillées (Réglages › Données enregistrées)"]
       : has ? ["fait", `${fmap.lesions.length} lésion${fmap.lesions.length > 1 ? "s" : ""} de référence`]
-      : ["cours", "aucune lésion suivie : ajoutez des points (＋) depuis l'onglet Fixations, sur n'importe quelle séance", "Voir les fixations", () => $("tab-lesions").click()],
+      : ["cours", "aucune lésion suivie : cliquez Suivre sur des points de l'onglet Fixations, sur n'importe quelle séance", "Voir les fixations", () => $("tab-lesions").click()],
     !has ? ["bloq", "aucune lésion suivie"]
       : nReady < 2 ? ["cours", "ajoutez les autres séances du patient à la liste des séances", "Ouvrir les séances…", click("ux2-sessbtn")]
       : reviewed >= nReady ? ["fait", `${nReady} séances validées : suivi appliqué et enregistré`]
-      : ["cours", `${reviewed} séance${reviewed > 1 ? "s" : ""} validée${reviewed > 1 ? "s" : ""} sur ${nReady} : valider la séance affichée y applique le suivi, puis passe à la suivante`, "Valider la séance", () => { $("tab-lesions").click(); goNext(); }, "tofollow"],
+      : ["cours", `${reviewed} séance${reviewed > 1 ? "s" : ""} validée${reviewed > 1 ? "s" : ""} sur ${nReady} : « Appliquer le suivi » sur la séance affichée, puis passage à la suivante`, "Appliquer le suivi", () => { $("tab-lesions").click(); goNext(); }, "tofollow"],
     !has || nReady < 2 ? ["bloq", !has ? "aucune lésion suivie" : "il faut au moins deux séances"]
       : dates >= nReady && complete ? ["fait", "toutes les séances sont recalées, mesurées et enregistrées"]
       : ["cours", "recaler chaque séance, mesurer les lésions suivies (recentrées depuis leur séance d'origine) et enregistrer", "Appliquer le suivi", click("fapply"), "fapply"],
@@ -378,7 +378,7 @@ const dKey = d => String(d).split("/").reverse().join("");
 const revSet = () => new Set((fmap && fmap.seances_revues) || []);
 const poolSorted = () => srsSt.sessions.filter(s => s.status === "ready" && s.can_show && s.date).sort((a, b) => dKey(a.date).localeCompare(dKey(b.date)));
 const nextSess = () => { const L = poolSorted(), i = L.findIndex(s => s.displayed); return i >= 0 ? L[i + 1] : undefined; };
-// bouton du bas du volet Fixations « Valider la séance et appliquer le suivi » : suivi appliqué à la séance affichée et enregistré
+// bouton du bas du volet Fixations « Appliquer le suivi » : suivi appliqué à la séance affichée et enregistré
 // à sa date, séance marquée vue, puis séance suivante (recalée sur la référence pour voir où sont les lésions), ou le Suivi après
 // la dernière ; rien n'enchaîne si le suivi échoue
 async function goNext() {
