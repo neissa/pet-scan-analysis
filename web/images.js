@@ -353,13 +353,27 @@ function originTxt(l) {
   return p ? `tr. ${p[0] + 1} · ${esc(d)}` : "";
 }
 const originTag = t => t ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${t}</small>` : "";  // mention « tr. 41 · date » sous un nom
+// ✓ : chaque lésion suivie à position exacte (pas approx) prend le point le plus proche d'elle, s'il est à ≤ mm ; un point n'est ✓
+// que pour une lésion (le premier dans l'ordre de rp). Une position approchée (alignement de la liste) ne donne jamais ✓.
+// Retourne Map point -> entrée de rp ; un passage par lésion suivie sur les points.
+function matchRefs(points, rp, mm) {
+  const own = new Map();
+  for (const r of rp) {
+    if (!r.peak || r.approx) continue;
+    let best = null, bd = Infinity;
+    for (const l of points) { const d = mmBetween(l.peak, r.peak); if (d < bd) { bd = d; best = l; } }
+    if (best && bd <= mm && !own.has(best)) own.set(best, r);
+  }
+  return own;
+}
 function renderLesions() {
-  const cc = lesionList.length && lesionList[0].suv_b !== undefined;  // séance B chargée : colonnes d'évolution
+  const cc =lesionList.length && lesionList[0].suv_b !== undefined;  // séance B chargée : colonnes d'évolution
   const cols = LES_COLS.filter(([k]) => (cc || (k !== "suv_b" && k !== "delta_pct")) && (percist.sul !== false || k !== "sul_max"));  // repli SUV : SULmax = SUVmax
   if (!cols.some(([k]) => k === lesSort.key)) lesSort = LES_SORT0;  // colonne B disparue : tri par défaut
   const { key, dir } = lesSort;
   const vals = valMap(), rp = refPeaks();
-  lesionList.forEach(l => { const hit = rp.find(r => r.peak && mmBetween(r.peak, l.peak) <= REF_MM);
+  const own = matchRefs(lesionList, rp, REF_MM);  // point ✓ de chaque lésion suivie (au plus un), les autres proches : « = Lx ? »
+  lesionList.forEach(l => { const hit = own.get(l);
     const nr = hit ? null : rp.filter(r => r.peak && mmBetween(r.peak, l.peak) <= NEAR_MM).sort((a, b) => mmBetween(a.peak, l.peak) - mmBetween(b.peak, l.peak))[0];
     l.near = nr?.l || null; l.nearmm = nr ? mmBetween(nr.peak, l.peak) : null; l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
   const vmin = parseFloat($("volmin").value) || 0;
