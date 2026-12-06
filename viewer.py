@@ -842,6 +842,19 @@ def make_handler(state):
                 vm = g["vmax"]
             return self._send(thumb_png(crop, q.get("view", "axial"), vm, q.get("cmap", "hot")), "image/png")
 
+        @route("/pointthumb", vol=True)  # vignette (±THUMB_MM) de la séance affichée centrée sur le voxel c = z,y,x : infobulle « = L2 ? »
+        def _get_pointthumb(self, q, vol):
+            suv, sp, ctv = vol[0], vol[1], vol[2]
+            view, cmap = q.get("view", "axial"), q.get("cmap", "hot")
+            if view not in ("axial", "coronal", "sagittal") or cmap not in CMAPS:
+                return self._json({"error": "vue ou palette inconnue"}, 400)
+            c = tuple(min(max(v, 0), n - 1) for v, n in zip(self._off(q, "c", 100_000), suv.shape))
+            try:
+                vm = min(max(float(q.get("vmax") or 10), 0.5), 100.0)
+            except ValueError:
+                vm = 10.0
+            return self._send(thumb_png(thumb_crop(suv, ctv, sp, c, suv[c]), view, vm, cmap), "image/png")
+
         @route("/ref")
         def _get_ref(self, q, vol):
             m = store.load_map(q["key"])

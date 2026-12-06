@@ -85,6 +85,21 @@ def test_img_jpg_while_scrolling_png_at_rest_and_bounded_cache(monkeypatch):
         srv.shutdown()
 
 
+def test_pointthumb_png_for_three_views_clamped_and_checked():
+    """Infobulle « = L2 ? » : vignette de la séance affichée en un voxel, dans chaque plan ; voxel hors volume ramené au bord."""
+    state = State()
+    state.set(*demo())
+    srv = _server(state)
+    try:
+        for v in ("axial", "coronal", "sagittal"):
+            s, body = _get(srv, f"/pointthumb?c=30,40,40&view={v}&vmax=8")
+            assert s == 200 and body.startswith(PNG)
+        assert _get(srv, "/pointthumb?c=9999,-5,40&view=axial")[0] == 200
+        assert _get(srv, "/pointthumb?c=30,40,40&view=oblique")[0] == 400
+    finally:
+        srv.shutdown()
+
+
 def test_routes_before_and_after_loading_and_host_check():
     state = State()
     srv = _server(state)

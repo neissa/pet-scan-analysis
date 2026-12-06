@@ -367,6 +367,10 @@
 
   #tip, #fixtip { position: fixed; z-index: 11; pointer-events: none; padding: 2px 8px; border-radius: 6px; font-weight: 600; color: #f5f5f7;
          background: rgba(28,28,30,.9); border: 1px solid var(--line); }
+  #sugtip { position: fixed; z-index: 12; pointer-events: none; padding: 8px 10px; border-radius: 10px; color: #f5f5f7; max-width: 340px;
+            background: rgba(28,28,30,.95); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.5); font-size: .85em; }
+  #sugtip .sgr + .sgr { margin-top: 6px; } #sugtip .sgr div { display: flex; gap: 4px; margin-top: 2px; }
+  #sugtip img { width: 100px; height: 100px; object-fit: contain; background: #000; border-radius: 4px; } #sugtip p { margin: 6px 0 0; }
   #loupe { position: fixed; z-index: 10; width: 160px; height: 160px; pointer-events: none;
            border: 2px solid #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.6); }
 

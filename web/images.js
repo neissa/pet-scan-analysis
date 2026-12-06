@@ -449,10 +449,33 @@ function renderLesions() {
       : e.target.closest("td.refc") ? (e.target.closest("button.attach") ? attachRef(l, l.near) : e.target.closest("button") ? addRef(l) : null)
       : e.target.closest("td.ok") ? toggleValid(l) : gotoLesion(l);
     onActivate(tr, e => tr.onclick(e));
+    const at = tr.querySelector("button.attach");  // suggestion « = L2 ? » : vignettes du point et de la lésion, décalage
+    if (at) { at.onmouseenter = at.onfocus = () => sugTipShow(at, l); at.onmouseleave = at.onblur = () => { sugTip.hidden = true; }; }
   }
   navSync("les", rows);
   renderRefCard();
   if (zoom.mip) drawAll();  // cibles des fixations sur les coupes (volume déjà construit)
+}
+
+// Infobulle d'une suggestion « = L2 ? » : coupes axiale, coronale et sagittale (±40 mm, séance affichée) du point et de la position
+// de la lésion suivie sur cette séance (mesurée, ou alignée par la liste des séances), et leur décalage par axe en mm.
+const sugTip = document.body.appendChild(el("div", null));
+sugTip.id = "sugtip"; sugTip.hidden = true;
+function sugTipShow(b, l) {
+  const t = refPeaks().find(r => r.l === l.near);
+  if (!t || !t.peak) return;
+  const d = t.peak.map((p, k) => (p - l.peak[k]) * spacing[k]), sg = v => (v > 0 ? "+" : "") + n1(v);
+  const src = (c, v) => `/pointthumb?c=${c.join(",")}&view=${v}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`;
+  const row = (titre, c) => `<div class="sgr"><b>${esc(titre)}</b><div>` +
+    ["axial", "coronal", "sagittal"].map(v => `<img alt="${v}" src="${src(c, v)}">`).join("") + "</div></div>";
+  sugTip.innerHTML = row(`Point n° ${l.n}`, l.peak) +
+    row(`${l.near.name} : position ${t.approx ? "alignée par la liste des séances (approchée)" : "mesurée sur cette séance"}`, t.peak) +
+    `<p>Décalage ${esc(l.near.name)} − point : ${sg(d[0])} mm cranio-caudal (z) · ${sg(d[1])} mm antéro-postérieur (y) · ` +
+    `${sg(d[2])} mm latéral (x) · <b>${n1(l.nearmm ?? Math.hypot(...d))} mm</b> au total</p>`;
+  sugTip.hidden = false;
+  const r = b.getBoundingClientRect(), w = sugTip.offsetWidth, h = sugTip.offsetHeight;
+  sugTip.style.left = Math.max(4, r.left - w - 8 > 4 ? r.left - w - 8 : Math.min(r.right + 8, innerWidth - w - 4)) + "px";  // à gauche du tableau si possible
+  sugTip.style.top = Math.max(4, Math.min(r.top - h / 2, innerHeight - h - 4)) + "px";
 }
 
 function gotoLesion(l) {
@@ -544,7 +567,7 @@ function fixTargets(v, r) {
   const c = $("cv-" + key(v, r));
   if (!c || $("pane-lesions").hidden) return [];
   // MIP : tout le volume se projette (des centaines de points sur un vrai TEP) : seulement les lésions suivies et les suggestions
-  const keep = v === "mip" ? lesRows.filter(l => l.inref || l.near) : lesRows;
+  const keep = (v === "mip" ? lesRows.filter(l => l.inref || l.near) : lesRows).filter(l => l.ok);  // point décoché : pas de cible
   // position des lésions suivies sans point du tableau dessus (non détectées, filtrées) : pour juger une suggestion « = L2 ? »
   const trk = refPeaks().filter(t => t.peak && !lesRows.some(l => l.reflesion === t.l)).map(t => ({ trk: t.l, approx: t.approx, peak: t.peak }));
   // la lésion suivie que suggère le point sélectionné ou survolé est projetée (estompée) même hors de la coupe affichée
