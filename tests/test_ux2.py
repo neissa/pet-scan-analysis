@@ -36,7 +36,9 @@ def test_modals_keep_ids_and_pdf_contract():
     for k in ("aucune", "cochees", "toutes", "suivies"):
         assert f'["{k}", ' in PAGE, k
     assert "sans_identite: state.sans_identite, ...opts" in PAGE
-    assert '$("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions")' in PAGE
+    assert '$("ux2-sessbtn").onclick = () => ux2Open("ux2-sessions")' in PAGE
+    # accueil : la modale puis directement le sélecteur de dossier natif
+    assert '$("eopen").onclick = () => { ux2Open("ux2-sessions"); if (browseOk || window.PetScanAndroid) $("sfolder").click(); }' in PAGE
     assert "showModal()" in PAGE and 'if ($("ux2-sessions").open) $("ux2-sessions").close()' not in PAGE  # reste ouverte pendant le chargement
 
 

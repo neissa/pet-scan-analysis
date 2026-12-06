@@ -446,7 +446,7 @@ function renderLesions() {
     tr.onmouseleave = tr.onblur = () => { hover = null; drawAll(); };
     tr.onclick = e => e.target.closest("td.rel") ? null : e.target.closest("td.more") ? toggleDet(l)
       : e.target.closest("td.evo") ? (l.reflesion ? evoLesion(l.reflesion) : evoPoint(l.peak, `Point n° ${l.n}`))
-      : e.target.closest("td.refc") ? (e.target.closest("button.attach") ? attachRef(l, l.near) : e.target.closest("button") ? addRef(l) : null)
+      : e.target.closest("td.refc") ? (e.target.closest("button.attach") ? (sugTip.hidden = true, attachRef(l, l.near)) : e.target.closest("button") ? addRef(l) : null)
       : e.target.closest("td.ok") ? toggleValid(l) : gotoLesion(l);
     onActivate(tr, e => tr.onclick(e));
     const at = tr.querySelector("button.attach");  // suggestion « = L2 ? » : vignettes du point et de la lésion, décalage

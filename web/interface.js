@@ -105,7 +105,9 @@ function ux2Open(id) {
   d.showModal();
 }
 // Séances : bouton-icône du haut et « Ouvrir un dossier DICOM » de l'écran d'accueil ; reste ouverte pendant le chargement (barre globale)
-$("ux2-sessbtn").onclick = $("eopen").onclick = () => ux2Open("ux2-sessions");
+$("ux2-sessbtn").onclick = () => ux2Open("ux2-sessions");
+// accueil : la modale (liste à cocher, progression) puis tout de suite le sélecteur de dossier natif s'il existe (PC, Android)
+$("eopen").onclick = () => { ux2Open("ux2-sessions"); if (browseOk || window.PetScanAndroid) $("sfolder").click(); };
 
 async function build(info) {
   document.body.classList.remove("noimg"); $("empty").hidden = true;
