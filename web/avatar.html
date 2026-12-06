@@ -39,6 +39,8 @@
   canvas:active { cursor: grabbing; }
   .mark { position: absolute; transform: translate(-50%, -50%); padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.6); color: #fff;
           font-weight: 600; pointer-events: none; white-space: nowrap; }
+  .mark.ref { transform: translate(4px, -50%); background: #30d158; color: #000; }  /* lésion suivie, à droite de sa sphère */
+  .mark.ref.approx { background: rgba(0,0,0,.6); color: #30d158; border: 1px dashed #30d158; }
   #msg { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); max-width: min(90%, 560px); padding: 8px 14px; border-radius: 10px;
          background: var(--surface); border: 1px solid var(--line); }
   #msg:empty { display: none; }
@@ -251,7 +253,7 @@ const sync = () => {
   }
   U.uPal.value.needsUpdate = true;
   lesG.visible = $("lesv").checked;
-  for (const m of lesG.children) m.material.opacity = alpha("lesv");
+  for (const m of lesG.children) m.material.opacity = Math.min(1, alpha("lesv") * (m.userData.k || 1));  // k : lésions suivies
   needs = true;
 };
 for (const id of ["skin", "bone", "org", "lesv", "volr"]) $(id).onchange = sync;
@@ -341,13 +343,27 @@ for (const [id, d] of [["fwd", 1], ["back", -1]]) {
 }
 
 // --- lésions de la séance affichée (même seuil et mêmes zones exclues que la page principale) ---
-const lesWorld = l => toWorld(new THREE.Vector3((l.peak[2] + 0.5) * full.x, (l.peak[1] + 0.5) * full.y, (l.peak[0] + 0.5) * full.z));
 async function loadLesions() {
   const qs = new URLSearchParams(location.search);
   if (!qs.has("thr")) qs.set("thr", "2.5");
   let r;
   try { r = await fetch("/lesions?" + qs).then(x => x.json()); } catch { r = { error: "Lésions indisponibles : serveur local injoignable." }; }
   lesG.clear(); $("les").replaceChildren();
+  for (const k of refMarks) k.el.remove();
+  refMarks = [];
+  let refs = [];
+  try { refs = parent !== window && parent.refPeaks ? parent.refPeaks().filter(x => x.peak) : []; } catch {}  // carte du patient de la page (même origine)
+  for (const x of refs) {  // lésions suivies : vertes, plus grosses, au-dessus des autres, nommées (estompées si position seulement alignée)
+    const p = new THREE.Vector3((x.peak[2] + 0.5) * full.x, (x.peak[1] + 0.5) * full.y, (x.peak[0] + 0.5) * full.z);
+    const rad = 1.3 * Math.max(4, Math.cbrt(3 * (x.v?.vol_ml || 0) * 1000 / (4 * Math.PI)));
+    const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: 0x30d158, transparent: true, depthTest: false }));
+    m.position.copy(p); m.renderOrder = 2; m.userData.k = x.approx ? 0.8 : 1.8; lesG.add(m);
+    const el = document.createElement("span");
+    el.className = "mark ref" + (x.approx ? " approx" : ""); el.textContent = x.l.name;  // nom saisi : jamais innerHTML
+    if (x.approx) el.title = "Position seulement alignée, à confirmer";
+    document.querySelector("main").append(el); refMarks.push({ el, p, rad });
+    $("les").append(lesRow("#30d158", x.l.name + (x.v?.suv_max != null ? ` · SUVmax ${x.v.suv_max.toFixed(1)}` : "") + (x.approx ? " · position alignée" : ""), x.l.name, p, rad));
+  }
   if (!Array.isArray(r)) { $("lesmsg").textContent = r.error || "Lésions indisponibles."; return; }
   const vmin = parseFloat(qs.get("vmin") ?? "0.1") || 0;
   let vals = {};
@@ -359,22 +375,30 @@ async function loadLesions() {
     const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthTest: false }));
     m.position.set((l.peak[2] + 0.5) * full.x, (l.peak[1] + 0.5) * full.y, (l.peak[0] + 0.5) * full.z);
     m.renderOrder = 1; lesG.add(m);  // après le volume, toujours visibles (repères)
-    const li = document.createElement("li"), dot = document.createElement("i"), txt = document.createElement("span"), go = document.createElement("button");
-    dot.style.background = "#" + col.getHexString();
-    txt.textContent = `${i + 1}. SUVmax ${l.suv_max.toFixed(1)} · ${l.mtv_ml.toFixed(1)} mL` + (l.organe ? ` · ${l.organe}` : "");
-    go.type = "button"; go.textContent = "Aller"; go.setAttribute("aria-label", `Aller à la lésion ${i + 1}`);
-    go.onclick = () => { const p = lesWorld(l); camera.position.set(p.x, p.y, p.z + Math.max(80, 6 * rad)); lookAt(p); };  // devant le patient
-    li.append(dot, txt, go); $("les").append(li);
+    $("les").append(lesRow("#" + col.getHexString(), `${i + 1}. SUVmax ${l.suv_max.toFixed(1)} · ${l.mtv_ml.toFixed(1)} mL` + (l.organe ? ` · ${l.organe}` : ""),
+                           `${i + 1}`, m.position, rad));
   });
   sync();  // opacité des repères
+}
+let refMarks = [];  // étiquettes des lésions suivies : { el, p (mm de la grille) }
+function lesRow(col, text, name, p, rad) {
+  const li = document.createElement("li"), dot = document.createElement("i"), txt = document.createElement("span"), go = document.createElement("button");
+  dot.style.background = col; txt.textContent = text;
+  go.type = "button"; go.textContent = "Aller"; go.setAttribute("aria-label", `Aller à la lésion ${name}`);
+  go.onclick = () => { const w = toWorld(p); camera.position.set(w.x, w.y, w.z + Math.max(80, 6 * rad)); lookAt(w); };  // devant le patient
+  li.append(dot, txt, go);
+  return li;
 }
 
 // --- repères droite / gauche / tête, projetés sur le canevas ---
 function marks() {
   const w = cv.clientWidth, h = cv.clientHeight;
-  for (const [id, p] of [["m-d", [0, size.y / 2, size.z / 2]], ["m-g", [size.x, size.y / 2, size.z / 2]], ["m-t", [size.x / 2, size.y / 2, size.z]]]) {
-    const v = toWorld(new THREE.Vector3(...p)).project(camera), el = $(id);
-    el.hidden = !head || v.z > 1 || Math.abs(v.x) > 1.2 || Math.abs(v.y) > 1.2;
+  for (const [el, p, ref] of [[$("m-d"), [0, size.y / 2, size.z / 2]], [$("m-g"), [size.x, size.y / 2, size.z / 2]], [$("m-t"), [size.x / 2, size.y / 2, size.z]],
+                              ...refMarks.map(r => [r.el, r.p.toArray(), r.rad])]) {
+    const q = toWorld(new THREE.Vector3(...p));
+    if (ref) q.addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), ref);  // étiquette au bord droit de la sphère
+    const v = q.project(camera);
+    el.hidden = !head || v.z > 1 || Math.abs(v.x) > 1.2 || Math.abs(v.y) > 1.2 || (ref && !lesG.visible);
     el.style.left = (v.x + 1) / 2 * w + "px"; el.style.top = (1 - v.y) / 2 * h + "px";
   }
 }
