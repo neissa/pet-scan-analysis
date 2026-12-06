@@ -301,7 +301,7 @@ function renderFollow() {
   $("fnew").replaceChildren(...(fres ? fres.new : []).map(n => {
     const row = el("div", null, "mrow" + (n.exclu ? " nexcl" : "")), rel = el("span", REL[n.pertinence_classe], `rel-${n.pertinence_classe}`), acts = el("span", null, "acts");
     rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
-    row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : n.vol_ml.toFixed(1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), acts);
+    row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : fx(n.vol_ml, 1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), acts);
     for (const [t, i, f] of [["Voir", "eye-line", () => gotoLesion(n)], ["Évolution", "line-chart-line", () => evoPoint(n.peak, "Nouvelle fixation")],
                              ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", async () => {
                               const r = await refUpdate("ignore", { vox: n.peak });
@@ -621,9 +621,10 @@ function renderCurves(a) {
     ? curveSvg("fc2", dates, vis, u2, null, `Lésions suivies, ${what} : ` + vis.map(s => `${s.nom} : ` +
       s.pts.map((p, i) => p ? `${dates[i]} ${fnum(p.v)}` : `${dates[i]} non mesurée`).join(", ")).join(" ; ")) + curveTable(dates, vis, u2)
     : `<p class="hint">${!all.length ? "Aucune lésion suivie." : !vis.length ? "Toutes les lésions sont masquées (légende)." : "Aucune valeur enregistrée pour cette mesure."}</p>`;
-  box.innerHTML = `<div class="curve"><p class="hint"><b>Cible PERCIST</b> (${u1}, une valeur par date). Carré : référence ; losange : nadir repéré ; trait pointillé : valeur de référence.</p>${p1}</div>` +
-    `<div class="curve"><p class="hint"><b>Lésions suivies</b> : survol d'un point = valeur et date ; cliquez une lésion dans la légende pour la masquer. ` +
-    `Pointillé gris : lésion exclue du calcul PERCIST (excrétion, contact d'un organe physiologique). Un trou = non mesurée à cette date.</p>` +
+  box.innerHTML = `<div class="curve"><p class="hint"><b>Cible PERCIST</b> (${u1}, une valeur par date)</p>` +
+    aide("courbe-cible", "Carré : référence ; losange : nadir repéré ; trait pointillé : valeur de référence.", "Lire la courbe") + `${p1}</div>` +
+    `<div class="curve"><p class="hint"><b>Lésions suivies</b></p>` + aide("courbe-lesions", "Survol d'un point = valeur et date ; cliquez une lésion dans la légende pour la masquer. " +
+    `Pointillé gris : lésion exclue du calcul PERCIST (excrétion, contact d'un organe physiologique). Un trou = non mesurée à cette date.`, "Lire la courbe") +
     `<label class="row"><span>Mesure</span><select id="fcmet">${[["sul", "SULpeak (repli SULmax)"], ["suv", "SUVmax"], ["ct", "Diamètre CT (mm)"]]
       .map(([v, t]) => `<option value="${v}"${v === met ? " selected" : ""}>${t}</option>`).join("")}</select></label>` +
     `<div class="lg">${leg}</div>${p2}</div>`;
@@ -649,8 +650,8 @@ async function renderThumbs() {
   const view = $("fthumbco").checked ? "coronal" : "axial", vn = view === "axial" ? "axiale" : "coronale";
   const img = (l, d) => vignette(thumbSrc(l.id, d, view), `${l.name}, ${d} : coupe ${vn} TEP/CT centrée sur la lésion`,
     `Aller à ${l.name} sur la séance du ${d} (trois coupes)`, { l: l.id, d });
-  box.innerHTML = `<p class="hint">Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV de l'image (0 → ${$("vmax").value}, curseur « Fenêtre SUV max »), ` +
-    `croix au centre ; un clic sur une vignette y amène les trois coupes (la séance de cette date est affichée si elle est dans la liste). « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).</p>` +
+  box.innerHTML = aide("vignettes", `Coupe ${vn} au centre de la lésion mesurée à chaque date, fusion TEP sur CT, fenêtre SUV de l'image (0 → ${esc($("vmax").value)}, curseur « Fenêtre SUV max »), ` +
+    `croix au centre ; un clic sur une vignette y amène les trois coupes (la séance de cette date est affichée si elle est dans la liste). « — » : séance pas encore ouverte avec le suivi appliqué, ni dans la liste des séances avec la séance de référence (vignettes gardées en mémoire, jusqu'à la fermeture de l'application).`) +
     `<div><table aria-label="Vignettes : lésions par date"><tr><th>Lésion</th>${t.dates.map(d => `<th>${esc(d)}</th>`).join("")}</tr>` +
     t.lesions.map(l => `<tr><th>${esc(l.name)}` +
       originTag(l.origine && `tr. ${l.origine[1]} · ${esc(l.origine[0])}`) +
@@ -671,8 +672,12 @@ $("fthumbgrid").onclick = e => {
   const ev = e.target.closest("button.evob");
   if (ev) return evoLesion(fmap.lesions.find(l => l.id === ev.dataset.l) || { id: ev.dataset.l, name: ev.dataset.l });
   const b = e.target.closest("button.vignette");
+  if (b && thumbsT && $("thumbdlg").open) $("thumbdlg").close();
   if (b && thumbsT) goDate(b.dataset.d, thumbsT.pos?.[b.dataset.d]?.[b.dataset.l], thumbsT.srs?.[b.dataset.d]);
 };
+// Agrandir : la case coronale et la grille passent dans la grande fenêtre (mêmes gestionnaires), et reviennent à la fermeture
+$("fthumbbig").onclick = () => { $("thumbslot").append($("fthumbcol"), $("fthumbgrid")); ux2Open("thumbdlg"); };
+$("thumbdlg").addEventListener("close", () => { $("fthumbbig").before($("fthumbcol")); $("fthumbbig").parentElement.after($("fthumbgrid")); });
 // Amène les trois coupes au point pos (voxel de la séance de la date d) : sur la séance affichée tout de suite ; sinon la séance
 // de la liste à cette date devient la séance affichée (sans relecture si son volume est en mémoire), puis les coupes y vont.
 async function goDate(d, pos, sid) {

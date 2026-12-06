@@ -154,6 +154,13 @@
   <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
 </dialog>
 
+<!-- Vignettes agrandies : la grille du suivi (#fthumbgrid et sa case coronale) y est déplacée, puis rendue à la fermeture -->
+<dialog id="thumbdlg" class="ux2-dlg" aria-labelledby="thumbh">
+  <h2 id="thumbh">Vignettes</h2>
+  <div id="thumbslot"></div>
+  <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
+</dialog>
+
 <!-- Avatar 3D (avatar.html dans un cadre) : fermer vide le cadre, ce qui arrête le rendu WebGL ; les touches restent dans le cadre -->
 <dialog id="avatardlg" class="ux2-dlg" aria-labelledby="avatarh">
   <h2 id="avatarh">Avatar 3D</h2>
@@ -487,17 +494,18 @@
       </div>
       <details class="subsec" id="fthumbs" open><summary>Vignettes</summary>
         <div class="btns"><button type="button" id="revstart" title="Passer en revue chaque lésion à chaque séance : vérifier, replacer ou déclarer absente">Revue des lésions</button></div>
-        <label class="check"><input type="checkbox" id="fthumbco"> <span>Coupe coronale</span></label>
+        <div class="btns"><label class="check" id="fthumbcol"><input type="checkbox" id="fthumbco"> <span>Coupe coronale</span></label>
+          <button type="button" id="fthumbbig" title="Grille des vignettes dans une grande fenêtre">Agrandir</button></div>
         <div id="fthumbgrid"></div>
       </details>
       <div class="tscroll"><table id="ftbl" aria-label="Lésions suivies, mesures par date"></table></div>
       <div class="lnav" data-nav="new" hidden><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Nouvelle fixation précédente" title="Fixation précédente (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Nouvelle fixation suivante" title="Fixation suivante (J)">▶</button></div>
       <div id="fnew"></div>
       <div id="fcurves"></div>
-      <p class="hint">Mesure aux positions mémorisées, sans seuil global : SUVmax et <abbr title="SUV normalisé sur la masse maigre (lean body mass), voxel le plus intense">SULmax</abbr> dans 12 mm (voxels de la vessie, des reins, du cœur et du cerveau écartés),
+      <details class="aide" data-aide="mesures"><summary><span aria-hidden="true">ⓘ</span> Comment sont faites les mesures</summary><p class="hint">Mesure aux positions mémorisées, sans seuil global : SUVmax et <abbr title="SUV normalisé sur la masse maigre (lean body mass), voxel le plus intense">SULmax</abbr> dans 12 mm (voxels de la vessie, des reins, du cœur et du cerveau écartés),
         <abbr title="Moyenne du SUL dans la sphère de 1 cm³ la plus intense : mesure cible de PERCIST">SULpeak</abbr> (1 cm³) et volume à 50 % du max local (au moins foie + 2 écarts-types, sinon « &lt; seuil » ; « non délimitable » si la région fuit).
         <abbr title="Volume métabolique tumoral (ml) : volume au-dessus du seuil">MTV</abbr> et <abbr title="Glycolyse lésionnelle totale : MTV × SUVmean">TLG</abbr> ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
-        (vessie, rein, trajet urétéral) ; la lésion reste mesurée.</p>
+        (vessie, rein, trajet urétéral) ; la lésion reste mesurée.</p></details>
       <div class="btns fbtns"><button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button></div>
     </details>
     </section>

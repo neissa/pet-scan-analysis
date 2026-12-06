@@ -111,7 +111,7 @@ $("eopen").onclick = () => { ux2Open("ux2-sessions"); if (browseOk || window.Pet
 
 async function build(info) {
   document.body.classList.remove("noimg"); $("empty").hidden = true;
-  $("glob").textContent = "SUVmax global : " + info.suv_max.toFixed(2);
+  $("glob").textContent = "SUVmax global : " + n2(info.suv_max);
   shape = info.shape; spacing = info.spacing;
   rev++;  // autre séance : nouvelles URL d'images (même URL = le navigateur peut resservir l'image de la séance précédente, ex. MIP de face)
   ms.length = 0; pending = null; lastMove = null; marker = null; showRes(); zeroOffsets();
@@ -438,7 +438,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
       $("orgmsg").textContent = ""; setBusy($("orgbox"), false);
       $("orgtbl").innerHTML = "<tr><th style='text-align:left'>Organe</th><th>Volume ml</th><th>SUVmax</th><th>SUVmean</th><th>HU moyen</th></tr>" +
         r.organes.map(o => `<tr><td style="text-align:left"><span style="color:${o.couleur}">■</span> ${o.nom}</td><td>${o.volume_ml.toFixed(0)}</td>` +
-                           `<td>${o.suv_max.toFixed(1)}</td><td>${o.suv_mean.toFixed(1)}</td><td>${o.hu_mean.toFixed(0)}</td></tr>`).join("");
+                           `<td>${fx(o.suv_max, 1)}</td><td>${fx(o.suv_mean, 1)}</td><td>${o.hu_mean.toFixed(0)}</td></tr>`).join("");
       $("organs").hidden = false; box.disabled = false;
       showOrgMethod(r); if (r.job && r.job.running) watchOrgJob(my);
       if (was) { box.checked = true; refresh(); }

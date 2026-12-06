@@ -163,7 +163,7 @@ function drawCell(v, r) {
   };
   const items = [];
   if (pending && pending.v === v && pending.i === i && pending.cur)
-    items.push({ t: "line", a: pending.a, b: pending.cur, color: "#0f0", bars: true, text: mmDist(v, pending.a, pending.cur).toFixed(1) + " mm" });
+    items.push({ t: "line", a: pending.a, b: pending.cur, color: "#0f0", bars: true, text: fx(mmDist(v, pending.a, pending.cur), 1) + " mm" });
   for (const m of ms) if (m.v === v && m.i === i) items.push(...m.items);  // pour le MIP, « i » est l'angle
   for (const it of items) {
     if (it.t === "dots") { g.fillStyle = it.color; for (const p of it.pts) { const [x, y] = P(p); g.fillRect(x - 1, y - 1, 2, 2); } }
@@ -212,11 +212,11 @@ async function fetchAuto(m) {
   if (r.error) { m.items = []; m.text = `${tag} : ${r.error}`; return; }
   m.items = [
     { t: "dots", pts: r.boundary, color: "rgba(255,255,0,.8)" },
-    { t: "line", a: r.axes[0], b: r.axes[1], color: "#0ff", text: "Longueur " + r.length_mm.toFixed(1) + " mm" },
-    { t: "line", a: r.perp[0], b: r.perp[1], color: "#f0f", text: "Largeur " + r.width_mm.toFixed(1) + " mm" }];
-  const stats = ct ? `HU moyen ${r.hu_mean.toFixed(0)}, aire ${(r.area_mm2 / 100).toFixed(2)} cm²`
-                   : `SUVmax ${r.suv_max.toFixed(2)}, SUVmean ${r.suv_mean.toFixed(2)}, aire ${(r.area_mm2 / 100).toFixed(2)} cm²`;
-  m.text = `${tag} : longueur ${r.length_mm.toFixed(1)} mm × largeur ${r.width_mm.toFixed(1)} mm — ${stats}`;
+    { t: "line", a: r.axes[0], b: r.axes[1], color: "#0ff", text: "Longueur " + fx(r.length_mm, 1) + " mm" },
+    { t: "line", a: r.perp[0], b: r.perp[1], color: "#f0f", text: "Largeur " + fx(r.width_mm, 1) + " mm" }];
+  const stats = ct ? `HU moyen ${r.hu_mean.toFixed(0)}, aire ${fx(r.area_mm2 / 100, 2)} cm²`
+                   : `SUVmax ${fx(r.suv_max, 2)}, SUVmean ${fx(r.suv_mean, 2)}, aire ${fx(r.area_mm2 / 100, 2)} cm²`;
+  m.text = `${tag} : longueur ${fx(r.length_mm, 1)} mm × largeur ${fx(r.width_mm, 1)} mm — ${stats}`;
 }
 
 // Temps réel : si un curseur bouge pendant un calcul, on en relance un seul après (pas de file d'attente).
@@ -242,8 +242,8 @@ async function onClick(v, r, fx, fy) {
   if (t === "ruler") {
     if (!pending || pending.v !== v || pending.i !== i) { pending = { v, i, a: [X, Y], cur: [X, Y] }; showRes("Règle : cliquez le 2e point"); return draw(v); }
     const d = mmDist(v, pending.a, [X, Y]);
-    ms.push({ v, i, kind: "ruler", text: `Règle ${v} ${i + 1} : ${d.toFixed(1)} mm`,
-              items: [{ t: "line", a: pending.a, b: [X, Y], color: "#0f0", bars: true, text: d.toFixed(1) + " mm" }] });
+    ms.push({ v, i, kind: "ruler", text: `Règle ${v} ${i + 1} : ${fx(d, 1)} mm`,
+              items: [{ t: "line", a: pending.a, b: [X, Y], color: "#0f0", bars: true, text: fx(d, 1) + " mm" }] });
     pending = null;
     showRes();
     return draw(v);
@@ -379,7 +379,7 @@ function renderLesions() {
   const vmin = parseFloat($("volmin").value) || 0;
   const shown = lesionList.filter(l => l.mtv_ml >= vmin);
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
-  const u = percist.unit || "SUL", ref = percist.ref, kept = shown.filter(l => l.ok), f2 = v => v.toFixed(2);
+  const u = percist.unit || "SUL", ref = percist.ref, kept = shown.filter(l => l.ok), f2 = v => fx(v, 2);
   keptN = kept.length;  // même sélection que « Définir comme référence » (retenus et au-dessus du volume minimum)
   const nextS = nextSess();
   $("tofollow").disabled = !fmap || !!$("tofollow").dataset.busy;  // busy : validation en cours (goNext), pas de double clic
@@ -393,8 +393,8 @@ function renderLesions() {
     (percist.ref_msg ? `<span${ref ? ' class="warn"' : ""}>${esc(percist.ref_msg)}</span>` : "") +
     (percist.pool ? `<span>Pool sanguin (aorte, si foie atteint) <b>${f2(percist.pool.mean)} ± ${f2(percist.pool.sd)} ${u} → seuil (2 × moy. + 2 σ) ` +
                     `${f2(percist.pool.seuil)} ${u} = ${f2(percist.pool.seuil_suv)} SUV</b></span>` : "") +
-    `<span>Total retenu (${kept.length} point${kept.length > 1 ? "s" : ""} ✓) <b>MTV ${kept.reduce((s, l) => s + l.mtv_ml, 0).toFixed(1)} ml · ` +
-    `TLG ${kept.reduce((s, l) => s + l.tlg_sul, 0).toFixed(1)} (${u})</b></span>`;
+    `<span>Total retenu (${kept.length} point${kept.length > 1 ? "s" : ""} ✓) <b>MTV ${fx(kept.reduce((s, l) => s + l.mtv_ml, 0), 1)} ml · ` +
+    `TLG ${fx(kept.reduce((s, l) => s + l.tlg_sul, 0), 1)} (${u})</b></span>`;
   const rows = lesRows = shown.filter(l => lesKeep(l)).sort((a, b) => {
     const x = a[key], y = b[key], nx = x == null || x === "", ny = y == null || y === "";
     if (nx || ny) return nx - ny || a.n - b.n;
@@ -417,9 +417,9 @@ function renderLesions() {
       k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne", k === "organe" ? "loc" : "")).join("") + "</tr>" +
     rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTag(originTxt(l.reflesion))}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">Suivre</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="Suggestion : ce point est peut-être la lésion suivie ${esc(l.near.name)} (à ${l.nearmm.toFixed(0)} mm)">= ${esc(l.near.name)} ?</button>` : ""}`}</td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
-      `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${l.sul_peak.toFixed(2)}</td>${percist.sul !== false ? `<td>${l.sul_max.toFixed(2)}</td>` : ""}<td>${l.suv_max.toFixed(2)}</td>` +
-      `<td>${l.suv_mean.toFixed(2)}</td><td>${l.mtv_ml.toFixed(1)}</td><td>${l.tlg.toFixed(1)}</td>` +
-      (cc ? `<td>${l.suv_b.toFixed(2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("") +
+      `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${fx(l.sul_peak, 2)}</td>${percist.sul !== false ? `<td>${fx(l.sul_max, 2)}</td>` : ""}<td>${fx(l.suv_max, 2)}</td>` +
+      `<td>${fx(l.suv_mean, 2)}</td><td>${fx(l.mtv_ml, 1)}</td><td>${fx(l.tlg, 1)}</td>` +
+      (cc ? `<td>${fx(l.suv_b, 2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("") +
     // état vide : rien au-dessus du seuil, ou tout masqué par le filtre / le volume minimum
     (rows.length ? "" : `<tr><td class="hint" colspan="${cols.length + 2}">${!lesionList.length ? "Aucun point au-dessus du seuil : baissez le seuil (⚙)"
       : `${lesionList.length} point${lesionList.length > 1 ? "s" : ""} masqué${lesionList.length > 1 ? "s" : ""} par le filtre de pertinence ou le volume minimum`}</td></tr>`);

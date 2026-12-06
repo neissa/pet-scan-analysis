@@ -95,6 +95,13 @@ function ux2dPrompt(message, valeur = "", opts) { return ux2dAsk(message, String
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
+// --- aide repliée derrière « ⓘ » : `cle` garde l'état ouvert quand la zone est redessinée (innerHTML) ---
+const aideOuverts = new Set();
+document.addEventListener("toggle", e => { const d = e.target;
+  if (d.matches?.("details.aide[data-aide]")) d.open ? aideOuverts.add(d.dataset.aide) : aideOuverts.delete(d.dataset.aide); }, true);
+const aide = (cle, html, titre = "Aide") => `<details class="aide" data-aide="${esc(cle)}"${aideOuverts.has(cle) ? " open" : ""}>` +
+  `<summary><span aria-hidden="true">ⓘ</span> ${esc(titre)}</summary><p class="hint">${html}</p></details>`;
+
 // --- nombres à la française, dates, requêtes : un seul endroit ---
 const fr = v => String(v).replace(".", ",");
 const fx = (v, d) => fr(v.toFixed(d));

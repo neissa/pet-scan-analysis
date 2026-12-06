@@ -195,6 +195,8 @@
   #res { margin-top: 8px; color: var(--res); white-space: pre-line; font-size: 12px; min-height: 1.4em; font-variant-numeric: tabular-nums; }
   .warn { color: var(--warn); font-size: 12px; margin: 4px 0; }
   .note { color: var(--label-3); font-size: 12px; margin: 16px 0 0; }
+  details.aide { margin: 2px 0; } details.aide > summary { cursor: pointer; list-style: none; display: inline-flex; gap: 4px; align-items: center; min-height: 24px; color: var(--label-2); font-size: 12px; }
+  details.aide > summary::-webkit-details-marker { display: none; } details.aide[open] > summary { font-weight: 600; }
 
   table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
   td, th { padding: 4px; text-align: right; border-bottom: 1px solid var(--line); }
@@ -332,6 +334,7 @@
   .ux2-dlg { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 12px;
              background: var(--surface); color: var(--label); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
   .ux2-dlg::backdrop { background: rgba(0,0,0,.5); }
+  #thumbdlg { width: calc(100vw - 32px); } #thumbdlg #fthumbgrid { --vw: 180px; }
   #avatardlg { width: calc(100vw - 32px); height: calc(100vh - 32px); } #avatardlg[open] { display: flex; flex-direction: column; }
   .ux2-dlg h2 { margin: 0 0 16px; font-size: 17px; }
   .ux2-dlg .tb-lead { flex-wrap: wrap; margin: 0 0 12px; }

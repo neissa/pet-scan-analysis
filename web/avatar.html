@@ -352,6 +352,7 @@ async function loadLesions() {
   for (const k of refMarks) k.el.remove();
   refMarks = [];
   let refs = [];
+  const f1 = v => v.toFixed(1).replace(".", ",");  // nombres à la française, comme la page (module : pas de commun.js)
   try { refs = parent !== window && parent.refPeaks ? parent.refPeaks().filter(x => x.peak) : []; } catch {}  // carte du patient de la page (même origine)
   for (const x of refs) {  // lésions suivies : vertes, plus grosses, au-dessus des autres, nommées (estompées si position seulement alignée)
     const p = new THREE.Vector3((x.peak[2] + 0.5) * full.x, (x.peak[1] + 0.5) * full.y, (x.peak[0] + 0.5) * full.z);
@@ -362,7 +363,7 @@ async function loadLesions() {
     el.className = "mark ref" + (x.approx ? " approx" : ""); el.textContent = x.l.name;  // nom saisi : jamais innerHTML
     if (x.approx) el.title = "Position seulement alignée, à confirmer";
     document.querySelector("main").append(el); refMarks.push({ el, p, rad });
-    $("les").append(lesRow("#30d158", x.l.name + (x.v?.suv_max != null ? ` · SUVmax ${x.v.suv_max.toFixed(1)}` : "") + (x.approx ? " · position alignée" : ""), x.l.name, p, rad));
+    $("les").append(lesRow("#30d158", x.l.name + (x.v?.suv_max != null ? ` · SUVmax ${f1(x.v.suv_max)}` : "") + (x.approx ? " · position alignée" : ""), x.l.name, p, rad));
   }
   if (!Array.isArray(r)) { $("lesmsg").textContent = r.error || "Lésions indisponibles."; return; }
   const vmin = parseFloat(qs.get("vmin") ?? "0.1") || 0;
@@ -375,7 +376,7 @@ async function loadLesions() {
     const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthTest: false }));
     m.position.set((l.peak[2] + 0.5) * full.x, (l.peak[1] + 0.5) * full.y, (l.peak[0] + 0.5) * full.z);
     m.renderOrder = 1; lesG.add(m);  // après le volume, toujours visibles (repères)
-    $("les").append(lesRow("#" + col.getHexString(), `${i + 1}. SUVmax ${l.suv_max.toFixed(1)} · ${l.mtv_ml.toFixed(1)} mL` + (l.organe ? ` · ${l.organe}` : ""),
+    $("les").append(lesRow("#" + col.getHexString(), `${i + 1}. SUVmax ${f1(l.suv_max)} · ${f1(l.mtv_ml)} mL` + (l.organe ? ` · ${l.organe}` : ""),
                            `${i + 1}`, m.position, rad));
   });
   sync();  // opacité des repères
