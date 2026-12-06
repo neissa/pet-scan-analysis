@@ -98,12 +98,12 @@ def test_recompute_replaces_organs_and_cache_and_keeps_them_on_failure(monkeypat
     assert state.recompute_organs("totalseg")           # organes pas encore calculés : refus
     state.organs = (rules, {})
     fp = calc_cache.fingerprint(str(study), None)
-    calc_cache.save_nodes(str(study), fp, [{"vieux": 1}])
+    calc_cache.save_nodes(str(study), fp, [{"vieux": 1}], "totalseg")
     gen = state.gen
     assert state.recompute_organs("totalseg") is None
     _wait(state)
     assert len(state.organs) == 3 and state.gen > gen and not state.job["error"]
-    assert calc_cache.load_nodes(str(study), fp) == []   # les anciens ganglions sont oubliés, puis recalculés
+    assert calc_cache.load_nodes(str(study), fp, "totalseg") == []   # les anciens ganglions sont oubliés, puis recalculés
     back = calc_cache.load_organs(str(study), fp)
     assert len(back) == 3 and back[2][0, 0, 0] == 5      # relu tel quel à la réouverture
 
@@ -118,6 +118,11 @@ def test_recompute_replaces_organs_and_cache_and_keeps_them_on_failure(monkeypat
     state.recompute_organs("regles")
     _wait(state)
     assert len(state.organs) == 2 and len(calc_cache.load_organs(str(study), fp)) == 2
+    assert len(calc_cache.load_organs(str(study), fp, "totalseg")) == 3   # les deux méthodes restent en cache
+    monkeypatch.setattr(totalseg, "segment", boom)                      # retour à TotalSegmentator : repris du cache, sans recalcul
+    assert state.recompute_organs("totalseg") is None
+    _wait(state)
+    assert len(state.organs) == 3 and not state.job["error"] and len(calc_cache.load_organs(str(study), fp)) == 3
 
 
 def test_runner_gets_the_body_only_and_result_goes_back_in_place(monkeypatch, tmp_path):

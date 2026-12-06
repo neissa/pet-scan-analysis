@@ -222,26 +222,54 @@ def drop(folder, kind):
                 pass
 
 
+def method_of(res):
+    """Méthode qui a produit `res` : (labels, infos, detail) vient de TotalSegmentator, (labels, infos) des règles."""
+    return "totalseg" if len(res) > 2 else "regles"
+
+
 def save_organs(folder, fp, res):
-    """res : (labels, infos) des règles, ou (labels, infos, detail) de TotalSegmentator ; le dernier calcul remplace l'autre."""
+    """Les deux méthodes sont gardées côte à côte (`organs_regles`, `organs_totalseg`) ; la dernière calculée est celle qu'on rouvre."""
+    m = method_of(res)
     extra = {"detail": res[2]} if len(res) > 2 else {}
-    save(folder, "organs", fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
+    save(folder, f"organs_{m}", fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
+    if fp:
+        for d in (_inside(folder), _outside(folder)):
+            if _manifest(d).get(f"organs_{m}") == fp:
+                mf = _manifest(d)
+                mf["organs_actif"] = m
+                try:
+                    _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(mf), encoding="utf-8"))
+                except OSError:
+                    pass
+                return
 
 
-def load_organs(folder, fp):
-    z = load(folder, "organs", fp)
+def active_method(folder, fp):
+    """Méthode des derniers organes calculés pour cette empreinte ("regles" à défaut)."""
+    for d in (_inside(folder), _outside(folder)):
+        mf = _manifest(d)
+        if mf.get("organs_actif") in ("regles", "totalseg") and mf.get(f"organs_{mf['organs_actif']}") == fp:
+            return mf["organs_actif"]
+    return "regles"
+
+
+def load_organs(folder, fp, method=None):
+    """Organes de `method` ; sans méthode, les derniers calculés."""
+    z = load(folder, f"organs_{method or active_method(folder, fp)}", fp)
+    if not z and not method:
+        z = load(folder, "organs", fp)  # cache écrit avant la séparation par méthode
     if not z:
-        return z
+        return None
     res = (z["labels"], {int(k): v for k, v in json.loads(str(z["info"])).items()})
     return (*res, z["detail"]) if "detail" in z else res
 
 
-def save_nodes(folder, fp, nodes):
-    save(folder, "nodes", fp, nodes=np.array(json.dumps(nodes)))
+def save_nodes(folder, fp, nodes, method="regles"):
+    save(folder, f"nodes_{method}", fp, nodes=np.array(json.dumps(nodes)))
 
 
-def load_nodes(folder, fp):
-    z = load(folder, "nodes", fp)
+def load_nodes(folder, fp, method="regles"):
+    z = load(folder, f"nodes_{method}", fp)
     return z and json.loads(str(z["nodes"]))
 
 

@@ -40,7 +40,7 @@ def test_roundtrip_next_to_tep_and_invalidated_by_folder_change(env):
     calc_cache.save_organs(env, fp, (lab, {3: {"nom": "Cœur", "volume_ml": 1.5}}))
     calc_cache.save_nodes(env, fp, [{"centre": [1.0, 2.0, 3.0]}])
     calc_cache.save_mips(env, calc_cache.fingerprint(env), {10: np.ones((2, 2), np.float32)})
-    assert (env / calc_cache.NAME / "organs.npz").is_file()  # à côté du TEP, rien dans store.DIR
+    assert (env / calc_cache.NAME / "organs_regles.npz").is_file()  # à côté du TEP, rien dans store.DIR
     labels, info = calc_cache.load_organs(env, fp)
     assert (labels == lab).all() and info == {3: {"nom": "Cœur", "volume_ml": 1.5}}
     assert calc_cache.load_nodes(env, fp) == [{"centre": [1.0, 2.0, 3.0]}]
@@ -58,7 +58,7 @@ def test_read_only_folder_falls_back_to_data_dir_and_clean(env, monkeypatch):
     fp = calc_cache.fingerprint(env)
     calc_cache.save_nodes(env, fp, [1, 2])
     assert calc_cache.load_nodes(env, fp) == [1, 2]
-    assert (store.DIR / "cache").is_dir() and any(f["nom"].endswith("nodes.npz") for f in calc_cache.files([env]))
+    assert (store.DIR / "cache").is_dir() and any(f["nom"].endswith("nodes_regles.npz") for f in calc_cache.files([env]))
     assert calc_cache.clean([env]) == 2 and calc_cache.load_nodes(env, fp) is None  # nodes.npz + manifest.json
 
 
@@ -78,7 +78,7 @@ def test_state_organs_reused_from_disk_then_rebuild(env, monkeypatch):
     s1 = State()
     s1.set(suv, sp, ct, None, str(env))
     s1._organs(s1.vol, "uid")
-    assert calls == [1] and (env / calc_cache.NAME / "organs.npz").is_file()
+    assert calls == [1] and (env / calc_cache.NAME / "organs_regles.npz").is_file()
     s2 = State()
     s2.set(suv, sp, ct, None, str(env))
     s2._organs(s2.vol, "uid")
@@ -86,7 +86,7 @@ def test_state_organs_reused_from_disk_then_rebuild(env, monkeypatch):
     s2.cts = {"uid": "uid"}
     assert s2.rebuild_calc() > 0  # fichiers supprimés ; organes, ganglions et MIP repartent en arrière-plan
     for _ in range(100):
-        if len(calls) == 2 and (env / calc_cache.NAME / "organs.npz").is_file():
+        if len(calls) == 2 and (env / calc_cache.NAME / "organs_regles.npz").is_file():
             break
         time.sleep(0.05)
     assert len(calls) == 2  # recalculés une seule fois de plus

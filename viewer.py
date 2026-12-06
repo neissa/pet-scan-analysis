@@ -399,13 +399,17 @@ class State:
 
     def _recompute(self, job, vol, cache):
         try:
-            if job["method"] == "totalseg":
+            fp = calc_cache.fingerprint(vol[4], job["uid"])
+            # passer à l'autre méthode : si elle a déjà été calculée sur cette séance, on la reprend ; le bouton de la méthode affichée recalcule
+            res = calc_cache.load_organs(vol[4], fp, job["method"]) if job["method"] != calc_cache.method_of(self.organs) else None
+            if res is not None:
+                pass
+            elif job["method"] == "totalseg":
                 res = totalseg.segment(vol[0], vol[2], vol[1])
                 job["device"] = totalseg.last_device
             else:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
-            fp = calc_cache.fingerprint(vol[4], job["uid"])
-            calc_cache.drop(vol[4], "nodes")  # les ganglions dépendent des organes
+            calc_cache.drop(vol[4], f"nodes_{calc_cache.method_of(res)}")  # les ganglions dépendent des organes
             calc_cache.save_organs(vol[4], fp, res)
             cache[job["uid"]] = res
             cur = self.vol
@@ -441,11 +445,12 @@ class State:
                 hit = self._nodecache.get(id(labels))
                 if hit is None or hit[0] is not labels:
                     fp = self.cache_fp[1] if self.cache_fp and self.cache_fp[0] is vol else None
-                    nodes = calc_cache.load_nodes(vol[4], fp)
+                    method = next((calc_cache.method_of(r) for r in self._orgcache.values() if r[0] is labels), "regles")
+                    nodes = calc_cache.load_nodes(vol[4], fp, method)
                     if nodes is None:
                         ref = liver_reference(vol[0], labels, vol[1])
                         nodes = detect_nodes(vol[2], vol[0], vol[1], labels, ref["mean"] if ref else None, body=self._body_of(vol))
-                        calc_cache.save_nodes(vol[4], fp, nodes)
+                        calc_cache.save_nodes(vol[4], fp, nodes, method)
                     hit = (labels, nodes)
                     self._nodecache[id(labels)] = hit
         return hit[1]
