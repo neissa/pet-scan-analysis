@@ -57,6 +57,7 @@ function pick(view, X, Y) {
   refresh();
   if (autoCenter && cmpReady) autoAlign(true);  // B réalignée sur A autour du point cliqué
   if (lesionList.length) renderLesions();  // la colonne Dist. repart du nouveau point
+  else if (nodeList.length) renderNodes();  // (renderLesions le fait sinon)
 }
 
 // Voxel (z, y, x) -> point [X, Y] d'une vue, en fractions de l'image entière (coronal, sagittal, MIP : tête en haut)
@@ -453,6 +454,7 @@ function renderLesions() {
     if (at) { at.onmouseenter = at.onfocus = () => sugTipShow(at, l); at.onmouseleave = at.onblur = () => { sugTip.hidden = true; }; }
   }
   navSync("les", rows);
+  if (nodeList.length) renderNodes();  // ganglions : distance au point marqué et lésion proche suivent
   renderRefCard();
   if (zoom.mip) drawAll();  // cibles des fixations sur les coupes (volume déjà construit)
 }
@@ -492,7 +494,16 @@ function gotoLesion(l) {
 // Ganglions candidats (/nodes, calculés après les organes) : chargés à l'ouverture de la section ; clic = aller au centre ;
 // « Ajouter au suivi » = ajout de lésion existant (le serveur pose le drapeau ganglion, le bouton G du suivi prime).
 let nodeList = [], nodeSort = { key: "confiance", dir: -1 }, nodeTok = 0;
-const NODE_COLS = [["chaine", "Chaîne"], ["petit_axe_mm", "Petit ax."], ["grand_axe_mm", "Grand ax."], ["suv_max", "SUVmax"], ["fixant", "Fixant"], ["confiance", "Conf."]];
+const NODE_COLS = [["chaine", "Chaîne"], ["dist", "Dist. mm"], ["lesmm", "Lésion ≤ 10 mm"], ["petit_axe_mm", "Petit ax."], ["grand_axe_mm", "Grand ax."], ["suv_max", "SUVmax"], ["fixant", "Fixant"], ["confiance", "Conf."]];
+const NODE_LES_MM = 10;  // même rayon que le marquage ganglion d'une lésion suivie (method_recist.mark_node)
+// Lésion la plus proche du ganglion à ≤ 10 mm : lésions suivies (nom) et fixations cochées (« fix. n ») ; sinon null
+function nodeLesion(c) {
+  let best = null;
+  const near = (nom, peak) => { const d = mmBetween(c, peak); if (d <= NODE_LES_MM && (!best || d < best.mm)) best = { nom, mm: d }; };
+  for (const x of refPeaks()) if (x.peak) near(x.l.name, x.peak);
+  for (const l of lesRows) if (l.ok) near(`fix. ${l.n}`, l.peak);
+  return best;
+}
 async function loadNodes() {
   const my = ++nodeTok;
   if (!$("nodesec").open) return;
@@ -513,10 +524,17 @@ async function loadNodes() {
 }
 function renderNodes() {
   const { key, dir } = nodeSort;
+  for (const n of nodeList) {
+    n.dist = distTo({ peak: n.centre });
+    n.axes = n.centre.map((p, k) => Math.abs(p + off.A[k] - cur(SLICES[k])) * spacing[k]);  // écart par axe (z, y, x) au point marqué
+    n.les = nodeLesion(n.centre); n.lesmm = n.les ? n.les.mm : 1e9;  // sans lésion : en fin de tri croissant
+  }
   const rows = [...nodeList].sort((a, b) => (typeof a[key] === "string" ? a[key].localeCompare(b[key], "fr") : a[key] - b[key]) * dir);
   $("nodetbl").innerHTML = !rows.length ? "" : "<tr>" + NODE_COLS.map(([k, t]) => sortTh(k, nodeSort, t, "Trier par cette colonne")).join("") + '<th><span class="vh">Action</span></th></tr>' +
     rows.map((n, i) => `<tr class="les" data-i="${i}" tabindex="0" title="Aller à ce ganglion candidat (${esc(n.volume_ml)} ml, ${esc(n.hu_median)} HU)">` +
-      `<td class="loc">${esc(n.chaine)}</td><td>${n1(n.petit_axe_mm)}</td><td>${n1(n.grand_axe_mm)}</td><td>${n2(n.suv_max)}</td>` +
+      `<td class="loc">${esc(n.chaine)}</td>` +
+      `<td title="Au point marqué : axial (z) ${fx(n.axes[0], 0)} mm, coronal (y) ${fx(n.axes[1], 0)} mm, sagittal (x) ${fx(n.axes[2], 0)} mm">${fx(n.dist, 0)}</td>` +
+      `<td>${n.les ? `${esc(n.les.nom)} · ${fx(n.les.mm, 0)} mm` : "—"}</td><td>${n1(n.petit_axe_mm)}</td><td>${n1(n.grand_axe_mm)}</td><td>${n2(n.suv_max)}</td>` +
       `<td>${n.fixant ? "oui" : "non"}</td><td>${n2(n.confiance)}</td><td><button data-add title="Ajoute ce point à la carte de suivi, marqué ganglion" aria-label="Ajouter au suivi : ganglion ${esc(n.chaine)}, petit axe ${n1(n.petit_axe_mm)} mm">Ajouter au suivi</button></td></tr>`).join("");
   wireSort($("nodetbl"), k => { nodeSort = nextSort(nodeSort, k, k === "chaine"); renderNodes(); });
   for (const tr of $("nodetbl").querySelectorAll("tr.les")) {
