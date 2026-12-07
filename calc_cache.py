@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+import petscan
 import store
 
 ALGO_VERSION = 6  # à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
@@ -50,7 +51,8 @@ def fingerprint(folder, uid=None):
     if not enabled() or not folder or not os.path.isdir(folder):
         return None
     try:
-        return hashlib.sha256(f"{ALGO_VERSION}|{uid}|{_signature(folder)}".encode()).hexdigest()
+        pref = petscan.pet_pref()  # autre reconstruction TEP préférée : autre volume, donc autre empreinte
+        return hashlib.sha256(f"{ALGO_VERSION}|{uid}|{_signature(folder)}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
         return None
 

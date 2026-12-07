@@ -162,11 +162,29 @@ async function build(info) {
   refresh();
   lesions();
   loadPatient();
+  loadPetSeries();
   loadRefs();
   watchOrgans();
   watchMips();
   watchCompare();
 }
+
+// Série TEP : proposée seulement si le dossier a plusieurs reconstructions ; le choix vaut pour toutes les séances
+let curRecon = "";
+async function loadPetSeries() {
+  $("petbox").hidden = true;
+  const r = await getJson("/petseries");
+  if (!r.choices || r.choices.length < 2) return;
+  curRecon = r.current;
+  $("petsel").replaceChildren(...r.choices.map(c => new Option(c.desc, c.recon, false, c.recon === curRecon)));
+  $("petbox").hidden = false;
+}
+$("petsel").onchange = async () => {
+  const r = await getJson("/petseries?recon=" + encodeURIComponent($("petsel").value));
+  if (r.error || r.started === false) { toast(r.error || LOAD_BUSY); $("petsel").value = curRecon; return; }
+  toast("Série TEP changée : la liste des séances est vidée, rajoutez-les ; remesurez les dates déjà enregistrées.", { ok: true });
+  await watch();
+};
 
 // position d'un pointeur en fractions de l'image affichée
 const fracIn = (el, x, y) => { const b = el.getBoundingClientRect(); return [(x - b.left) / b.width, (y - b.top) / b.height]; };

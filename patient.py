@@ -2,7 +2,7 @@
 Affichage local uniquement : jamais écrites sur disque ni journalisées."""
 from pathlib import Path
 
-from petscan import _header, _scan, _seconds, sul_info
+from petscan import _header, _scan, _seconds, pet_series, sul_info
 
 AGE_UNITS = {"Y": "ans", "M": "mois", "W": "sem.", "D": "j"}
 SEX = {"M": "Homme", "F": "Femme", "O": "Autre"}
@@ -48,6 +48,7 @@ def patient_info(headers, acq_min=None):
     put("Heure de l'examen", _time(g(h, "StudyTime")) if g(h, "StudyTime") else "")
     put("Étude", g(h, "StudyDescription"))
     put("Série", g(h, "SeriesDescription"))
+    put("Reconstruction", g(h, "ReconstructionMethod"))
     if rp is not None:
         put("Radiopharmaceutique", g(rp, "Radiopharmaceutical"))
         put("Activité injectée", f"{float(g(rp, 'RadionuclideTotalDose')) / 1e6:.0f} MBq" if g(rp, "RadionuclideTotalDose") else "")
@@ -63,9 +64,9 @@ def patient_info(headers, acq_min=None):
 
 
 def read_patient_info(folder):
-    """Infos de la plus grande série PET du dossier (même règle que `load_suv`) ; {} s'il n'y en a pas."""
+    """Infos de la série PET analysée (même règle que `load_suv` : `pet_series`) ; {} s'il n'y en a pas."""
     series = _scan(folder, "PT")
-    return patient_info([h for _, h in max(series.values(), key=len)]) if series else {}
+    return patient_info([h for _, h in pet_series(series)]) if series else {}
 
 
 def pet_files_of(folder):
@@ -74,7 +75,7 @@ def pet_files_of(folder):
     series = _scan(folder, "PT")
     if not series:
         return {}
-    hs = max(series.values(), key=len)
+    hs = pet_series(series)
     acq = [str(h.get("AcquisitionTime", "") or "").strip() for _, h in hs]
     acq = [a for a in acq if a]
     return {"file": str(Path(hs[0][0]).relative_to(folder)), "acq": min(acq, key=_seconds) if acq else ""}
@@ -94,5 +95,5 @@ def read_patient_sul(folder, pet):
 def read_sul(folder):
     """`petscan.sul_info` d'après poids, taille et sexe des en-têtes de la plus grande série PET (repli SUV poids s'ils manquent)."""
     series = _scan(folder, "PT")
-    h = max(series.values(), key=len)[0][1] if series else {}
+    h = pet_series(series)[0][1] if series else {}
     return sul_info(h.get("PatientWeight"), h.get("PatientSize"), h.get("PatientSex"))

@@ -931,14 +931,15 @@ def test_filtered_header_keeps_every_field_used(tmp_path):
               "SeriesDescription": "s", "AcquisitionTime": "090000", "PatientName": "TEST^Fictif", "PatientID": "X",
               "PatientBirthDate": "20000101", "PatientSex": "F", "PatientAge": "026Y", "PatientWeight": "60", "PatientSize": "1.7",
               "StudyDate": "20260101", "StudyTime": "083000", "StudyDescription": "e", "RadiopharmaceuticalInformationSequence": [rp],
-              "InstitutionName": "i", "ReferringPhysicianName": "DOC^Fictif", "Manufacturer": "f", "ManufacturerModelName": "m"}
+              "InstitutionName": "i", "ReferringPhysicianName": "DOC^Fictif", "Manufacturer": "f", "ManufacturerModelName": "m",
+              "ReconstructionMethod": "r"}
     assert set(values) == set(_HEADER_TAGS)
     for k, v in values.items():
         setattr(d, k, v)
     d.is_little_endian, d.is_implicit_VR = True, False
     d.save_as(path)
     full, slim = pydicom.dcmread(path), _header(path)
-    assert patient_info([slim]) == patient_info([full]) and len(patient_info([slim])) == 18  # tous les libellés présents
+    assert patient_info([slim]) == patient_info([full]) and len(patient_info([slim])) == 19  # tous les libellés présents
     assert all(slim.get(k) == full.get(k) for k in _HEADER_TAGS)
 
 

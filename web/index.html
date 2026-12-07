@@ -301,6 +301,8 @@
     <section class="pane" role="tabpanel" id="pane-image" aria-labelledby="tab-image" tabindex="0">
     <details class="sec" open>
       <summary>Affichage</summary>
+      <label class="row" id="petbox" hidden><span>Série TEP</span>
+        <select id="petsel" title="Reconstruction analysée, retenue pour toutes les séances : des reconstructions différentes ne se comparent pas"></select></label>
       <div id="fz">
         <!-- le mode d'affichage (fusion / TEP / CT) se déduit des couches cochées ; le select reste l'état lu par le reste de la page -->
         <select id="mode" hidden aria-hidden="true"><option value="fusion"></option><option value="pet"></option><option value="ct"></option></select>

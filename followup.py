@@ -186,7 +186,7 @@ def _cond(state, vol, labels):
         ref = labels is not None and state.liver_ref(vol[0], labels, vol[1])
     except Exception:
         ref = None
-    return {"acq": {k: vol[3][k] for k in ("Activité injectée", "Poids", "Incorporation", "Machine") if k in vol[3]},
+    return {"acq": {k: vol[3][k] for k in ("Activité injectée", "Poids", "Incorporation", "Machine", "Reconstruction") if k in vol[3]},
             "unit": state.sul["unit"], "liver": {"mean": ref["mean"], "sd": ref["sd"]} if ref else None}
 
 def _pool_ok(state, m, folder):

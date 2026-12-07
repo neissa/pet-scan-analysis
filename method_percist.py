@@ -46,6 +46,11 @@ def _acq(a, b, d):
             out.append(f"{d} : {k.lower()} illisible, comparabilité non vérifiée")
         elif abs(y - x) > (15 if tol is None else tol * x):  # PERCIST : incorporation à ± 15 min de la référence
             out.append(f"{d} : {k.lower()} {a[k]} → {b[k]} (écart > {'15 min' if tol is None else f'{tol * 100:.0f} %'})")
+    x, y = a.get("Reconstruction"), b.get("Reconstruction")
+    if not x or not y:
+        out.append(f"{d} : reconstruction TEP non enregistrée, comparabilité non vérifiée (rouvrez et réenregistrez la séance)")
+    elif x != y:
+        out.append(f"{d} : reconstruction TEP différente ({x} → {y}) : les SUV ne sont pas comparables")
     if a.get("Machine") != b.get("Machine"):
         out.append(f"{d} : machine différente ({a.get('Machine') or '?'} → {b.get('Machine') or '?'})")
     return out

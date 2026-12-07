@@ -49,7 +49,7 @@ def n_workers():
 _HEADER_TAGS = ("Modality", "SeriesInstanceUID", "ImagePositionPatient", "ConvolutionKernel", "SeriesDescription", "AcquisitionTime",
                 "PatientName", "PatientID", "PatientBirthDate", "PatientSex", "PatientAge", "PatientWeight", "PatientSize",
                 "StudyDate", "StudyTime", "StudyDescription", "RadiopharmaceuticalInformationSequence", "InstitutionName",
-                "ReferringPhysicianName", "Manufacturer", "ManufacturerModelName")
+                "ReferringPhysicianName", "Manufacturer", "ManufacturerModelName", "ReconstructionMethod")
 
 
 def _header(p):
@@ -181,14 +181,37 @@ def _scan(folder, modality, progress=None):
     return out
 
 
+def pet_pref():
+    """Reconstruction TEP préférée (`ReconstructionMethod`), "" sans préférence ; `viewer` y branche le réglage enregistré."""
+    return ""
+
+
+def recon_of(hs):
+    """Reconstruction d'une série [(chemin, en-tête)] ; "" si l'en-tête ne la donne pas."""
+    return str(hs[0][1].get("ReconstructionMethod", "") or "").strip()
+
+
+def pet_candidates(series):
+    """Séries TEP entre lesquelles choisir : celles qui ont le plus de coupes (une même acquisition reconstruite autrement)."""
+    n = max(map(len, series.values()))
+    return [hs for hs in series.values() if len(hs) == n]
+
+
+def pet_series(series):
+    """La série TEP analysée, seule règle de choix : la reconstruction préférée si elle existe, sinon la première candidate.
+    Deux reconstructions d'une même séance donnent des SUVmax très différents (souvent plus de 20 %)."""
+    c, pref = pet_candidates(series), pet_pref()
+    return next((hs for hs in c if pref and recon_of(hs) == pref), c[0])
+
+
 def load_suv(folder, progress=None):
     """Retourne (volume SUV [z,y,x], espacement (z,y,x) en mm, origine (z de chaque coupe, y0, x0) en mm).
     progress(f) : avancement de 0 à 1 (facultatif)."""
-    # Dossier de plusieurs séries : on garde la plus grande série PET (modalité DICOM "PT").
+    # Dossier de plusieurs séries : une des plus grandes séries PET (modalité DICOM "PT"), voir `pet_series`.
     series = _scan(folder, "PT", _scaled(progress, 0, 0.4))
     if not series:
         raise SystemExit("Aucune série TEP (PET) dans ce dossier : choisissez le dossier qui contient la série TEP de l'examen.")
-    paths = max(series.values(), key=len)
+    paths = pet_series(series)
     read = _read_all([p for p, _ in paths], _scaled(progress, 0.4, 0.9))
     slices = sorted(read, key=lambda s: float(s.ImagePositionPatient[2]))
     s0 = slices[0]

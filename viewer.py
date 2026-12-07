@@ -45,6 +45,7 @@ from PIL import Image
 from scipy import ndimage
 
 import calc_cache
+import petscan
 import methods
 import store
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
@@ -68,9 +69,20 @@ from store import recent, remember  # dossiers récents : désactivés par défa
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/dragon.stl")
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/dragon.stl", "/petseries")
+
+
+def _pet_pref():
+    """Réglage `pet_recon` : reconstruction TEP préférée ; "" sans préférence ou dossier de données verrouillé."""
+    try:
+        return str(store.config().get("pet_recon") or "")
+    except store.Locked:
+        return ""
+
+
+petscan.pet_pref = _pet_pref
 # routes GET qui changent l'état : refusées si la requête vient d'un autre site (Sec-Fetch-Site)
-MUTATING_GET = ("/open", "/browse", "/subdirs", "/ctseries", "/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow", "/cancel")
+MUTATING_GET = ("/open", "/browse", "/subdirs", "/ctseries", "/petseries","/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow", "/cancel")
 _STARTED = time.time()
 # build interne : lancé depuis le source (python viewer.py), ni application packagée ni Android ; seul build à offrir « Relancer le serveur »
 DEV = not getattr(sys, "frozen", False) and not (hasattr(sys, "getandroidapilevel") or "ANDROID_DATA" in os.environ)
@@ -927,6 +939,22 @@ def make_handler(state):
         @route("/browse")
         def _get_browse(self, q, vol):
             return self._json({"folder": browse() if BROWSE else None})
+
+        @route("/petseries", vol=True)  # reconstructions TEP du dossier affiché ; ?recon=… en fait la préférence et rouvre
+        def _get_petseries(self, q, vol):
+            folder = vol[4]
+            series = petscan._scan(folder, "PT") if folder and Path(folder).is_dir() else {}
+            choices = [{"recon": petscan.recon_of(hs), "desc": str(hs[0][1].get("SeriesDescription", "") or petscan.recon_of(hs))}
+                       for hs in petscan.pet_candidates(series)] if series else []
+            if "recon" not in q:
+                return self._json({"choices": choices, "current": vol[3].get("Reconstruction", "")})
+            if not q["recon"] or q["recon"] not in [c["recon"] for c in choices]:
+                return self._json({"error": "Reconstruction TEP introuvable dans ce dossier."}, 400)
+            if state.status == "loading":
+                return self._json({"started": False})
+            store.set_config(pet_recon=q["recon"])
+            state.series.reset()  # les séances de la liste ont été lues avec l'ancienne préférence
+            return self._json({"started": state.open(folder)})
 
         @route("/ctseries")
         def _get_ctseries(self, q, vol):
