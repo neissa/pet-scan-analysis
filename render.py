@@ -197,15 +197,19 @@ def mip_frames(sub, angles):
     # tri sur un uint16 (SUV × 100) : tri radix de numpy, ~8 fois plus rapide que sur float32 ; l'ordre de deux valeurs
     # à moins de 0,01 SUV peut s'inverser (écart de pixel ≤ 0,01 SUV)
     o = np.argsort(np.clip(np.rint(v * 100), 0, 65535).astype(np.uint16), kind="stable")
-    z, v = z[o], v[o]
-    y, x = y[o] - (ny - 1) / 2, x[o] - (nx - 1) / 2
+    # int32 / float32 : en pleine résolution (~10 M de voxels × 8 fils), les types 64 bits doublent la mémoire
+    z, v = z[o].astype(np.int32), v[o]
+    y, x = y[o].astype(np.float32) - (ny - 1) / 2, x[o].astype(np.float32) - (nx - 1) / 2
 
     def frame(a):
         r = np.deg2rad(a)
-        xr = np.rint(np.cos(r) * x + np.sin(r) * y + (nx - 1) / 2).astype(np.intp)
-        ok = (xr >= 0) & (xr < nx)
+        cos, sin, mid = np.float32(np.cos(r)), np.float32(np.sin(r)), np.float32((nx - 1) / 2)
         img = np.zeros((nz, nx), np.float32)
-        img[z[ok], xr[ok]] = v[ok]
+        for s in range(0, v.size, 1 << 20):  # par paquets, dans l'ordre : temporaires de quelques Mo par fil, pas de centaines
+            c = slice(s, s + (1 << 20))
+            xr = np.rint(cos * x[c] + sin * y[c] + mid).astype(np.int32)
+            ok = (xr >= 0) & (xr < nx)
+            img[z[c][ok], xr[ok]] = v[c][ok]
         return a, img[::-1]
 
     with ThreadPoolExecutor(8) as ex:  # numpy libère le GIL sur l'essentiel : les angles se calculent en parallèle

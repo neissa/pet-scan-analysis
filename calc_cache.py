@@ -13,7 +13,7 @@ import numpy as np
 
 import store
 
-ALGO_VERSION = 5# à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
+ALGO_VERSION = 6  # à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
 NAME = ".netscan_cache"
 MANIFEST = "manifest.json"
 

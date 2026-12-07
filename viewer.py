@@ -54,7 +54,7 @@ from nodes import detect_nodes, node_at
 from organs import ORGANS, _body, segment_organs
 from patient import pet_files_of, read_patient_info, read_patient_sul, read_sul
 from petscan import (warm_pool, _scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
-                     _seg_dist, HEAD_MM, excluder, measure_at, measure_region, measure_tolerance, sul_info, ureter_paths)
+                     _seg_dist, HEAD_MM, excluder, measure_at, measure_region, measure_tolerance, n_workers, sul_info, ureter_paths)
 import followup
 from followup import NO_REF, _cmap, _view, _vmax, to_mm
 import relevance
@@ -456,9 +456,11 @@ class State:
         return hit[1]
 
     def _mips(self, vol):
-        """MIP de face tourné autour de l'axe vertical, tous les 10° (grille xy réduite ×2 : environ 1 s par image)."""
+        """MIP de face tourné autour de l'axe vertical, tous les 10°, en pleine résolution (quelques secondes pour les 35 angles).
+        Un seul cœur ou Android : grille xy réduite ×2 (4 fois moins de mémoire et de calcul)."""
         try:
-            sub = vol[0][:, ::2, ::2]
+            k = 1 if n_workers() > 1 else 2
+            sub = vol[0][:, ::k, ::k]
             frames = {}
             if self.vol is vol:
                 self.mips = frames  # remplie au fil du calcul : les premiers angles sont déjà utilisables
@@ -709,7 +711,8 @@ def make_handler(state):
                 return None, spacing
             frame = state.mip_frame(int(q["i"]))
             if frame is not None:
-                return frame, (spacing[0], spacing[1] * 2, spacing[2] * 2)  # calculé sur une grille xy réduite ×2
+                k = round(state.vol[0].shape[2] / frame.shape[1])  # 2 si calculé sur une grille réduite (voir `_mips`)
+                return frame, (spacing[0], spacing[1] * k, spacing[2] * k)
             return (None if _angle(int(q["i"])) == 0 else False), spacing
 
         @staticmethod

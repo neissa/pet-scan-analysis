@@ -180,6 +180,7 @@ def test_mip_frames_keep_peak_value():
 
 
 def test_rotating_mip_frames_routes_and_measure():
+    from petscan import n_workers
     suv, spacing, ctv = demo()
     state = State()
     state.set(suv, spacing, ctv)
@@ -187,7 +188,7 @@ def test_rotating_mip_frames_routes_and_measure():
         if state.mips is not None and len(state.mips) == 35:
             break
         time.sleep(0.05)
-    assert len(state.mips) == 35 and state.mip_frame(0) is None and state.mip_frame(94).shape == (60, 40)
+    assert len(state.mips) == 35 and state.mip_frame(0) is None and state.mip_frame(94).shape == (60, 80 if n_workers() > 1 else 40)  # pleine résolution
     srv = _server(state)
     try:
         assert json.loads(_get(srv, "/mips")[1]) == {"ready": 36, "total": 36}
