@@ -194,16 +194,22 @@ def mip_frames(sub, angles):
     nz, ny, nx = sub.shape
     z, y, x = np.nonzero(sub >= MIP_MIN)
     v = sub[z, y, x]
-    o = np.argsort(v, kind="stable")
+    # tri sur un uint16 (SUV × 100) : tri radix de numpy, ~8 fois plus rapide que sur float32 ; l'ordre de deux valeurs
+    # à moins de 0,01 SUV peut s'inverser (écart de pixel ≤ 0,01 SUV)
+    o = np.argsort(np.clip(np.rint(v * 100), 0, 65535).astype(np.uint16), kind="stable")
     z, v = z[o], v[o]
     y, x = y[o] - (ny - 1) / 2, x[o] - (nx - 1) / 2
-    for a in angles:
+
+    def frame(a):
         r = np.deg2rad(a)
         xr = np.rint(np.cos(r) * x + np.sin(r) * y + (nx - 1) / 2).astype(np.intp)
         ok = (xr >= 0) & (xr < nx)
         img = np.zeros((nz, nx), np.float32)
         img[z[ok], xr[ok]] = v[ok]
-        yield a, img[::-1]
+        return a, img[::-1]
+
+    with ThreadPoolExecutor(8) as ex:  # numpy libère le GIL sur l'essentiel : les angles se calculent en parallèle
+        yield from ex.map(frame, angles)
 
 
 def _angle(i):

@@ -44,21 +44,19 @@ def n_workers():
     return max(1, min(n - 1, 8))
 
 
-_CT_TAGS = ("Modality", "SeriesInstanceUID", "ImagePositionPatient", "ConvolutionKernel", "SeriesDescription")
+# seules balises lues dans les en-têtes (sélection de série, `patient.py`, SUL) : lecture ~2 fois plus rapide, surtout parce
+# que les processus de lecture renvoient peu de données. Une balise absente d'ici est vue comme absente du fichier, sans erreur.
+_HEADER_TAGS = ("Modality", "SeriesInstanceUID", "ImagePositionPatient", "ConvolutionKernel", "SeriesDescription", "AcquisitionTime",
+                "PatientName", "PatientID", "PatientBirthDate", "PatientSex", "PatientAge", "PatientWeight", "PatientSize",
+                "StudyDate", "StudyTime", "StudyDescription", "RadiopharmaceuticalInformationSequence", "InstitutionName",
+                "ReferringPhysicianName", "Manufacturer", "ManufacturerModelName")
 
 
 def _header(p):
     try:
-        h = pydicom.dcmread(p, stop_before_pixels=True)  # en-tête seul : pas de pixels
+        return pydicom.dcmread(p, stop_before_pixels=True, specific_tags=list(_HEADER_TAGS))  # en-tête seul : pas de pixels
     except pydicom.errors.InvalidDicomError:
         return None
-    if h.get("Modality") == "PT":  # le patient et le SUV lisent beaucoup de champs du TEP
-        return h
-    slim = pydicom.Dataset()  # les autres (surtout le CT, des milliers de fichiers) : seulement ce que la sélection de série utilise
-    for t in _CT_TAGS:
-        if t in h:
-            slim[t] = h[t]
-    return slim
 
 
 _pool = None
@@ -165,6 +163,14 @@ def _read_all(paths, progress=None):
     return out
 
 
+def _stack(slices, dtype):
+    """Volume (z, y, x) de `dtype` : pixels × pente + intercept de chaque coupe, convertis en parallèle (numpy libère le GIL ;
+    1 fil sur un seul cœur, donc sans risque sur Android)."""
+    one = lambda s: (s.pixel_array * float(s.RescaleSlope) + float(s.RescaleIntercept)).astype(dtype)
+    with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 8))) as ex:
+        return np.stack(list(ex.map(one, slices)))
+
+
 def _scan(folder, modality, progress=None):
     """{SeriesInstanceUID: [(chemin, en-tête)]} des séries d'une modalité DICOM (fichiers avec ou sans extension).
     progress(f) : avancement de 0 à 1 (facultatif, pour l'interface)."""
@@ -196,8 +202,7 @@ def load_suv(folder, progress=None):
     f = suv_factor(float(s0.PatientWeight), float(rp.RadionuclideTotalDose),
                    float(rp.RadionuclideHalfLife), delay)
     # float32 : moitié moins de mémoire et de temps de calcul que float64 (500 Mo -> 250 Mo), précision largement suffisante
-    vol = np.stack([(s.pixel_array * float(s.RescaleSlope) + float(s.RescaleIntercept)).astype(np.float32)
-                    for s in slices])
+    vol = _stack(slices, np.float32)
     z = np.median(np.diff([float(s.ImagePositionPatient[2]) for s in slices]))
     if [round(v) for v in s0.ImageOrientationPatient] != [1, 0, 0, 0, 1, 0]:
         raise SystemExit("Coupes TEP non axiales, non prises en charge : choisissez une série TEP reconstruite en axial.")
@@ -245,8 +250,7 @@ def load_ct(folder, shape, spacing, origin, uid=None, series=None, progress=None
     cts = sorted(read, key=lambda s: float(s.ImagePositionPatient[2]))
     if [round(v) for v in cts[0].ImageOrientationPatient] != [1, 0, 0, 0, 1, 0]:
         raise SystemExit("Coupes CT non axiales, non prises en charge : choisissez une autre série CT (couche « Aucun CT » sinon).")
-    vol = np.stack([(s.pixel_array * float(s.RescaleSlope) + float(s.RescaleIntercept)).astype(np.int16)
-                    for s in cts])
+    vol = _stack(cts, np.int16)
     ct_z = np.array([float(s.ImagePositionPatient[2]) for s in cts])
     dy, dx = (float(v) for v in cts[0].PixelSpacing)
     # indice CT (ligne, colonne) = matrice * indice TEP + décalage

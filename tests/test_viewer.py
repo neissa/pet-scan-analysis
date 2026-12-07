@@ -167,6 +167,18 @@ def test_mip_projection_matches_volume_rotation():
         assert abs(float(img.max()) - float(ref.max())) <= 0.35 * float(ref.max())  # même pic à ±1 pixel près
 
 
+def test_mip_frames_keep_peak_value():
+    import numpy as np
+    from viewer import mip_frames
+    sub = np.zeros((10, 12, 12), np.float32)
+    sub[5, 6, 6] = 7.34
+    sub[5, 6, 7] = 7.341  # presque égal : l'ordre peut s'inverser, l'écart reste ≤ 0,01
+    frames = list(mip_frames(sub, [0, 90, 180]))
+    assert [a for a, _ in frames] == [0, 90, 180]  # ordre conservé
+    for _, img in frames:
+        assert abs(float(img.max()) - 7.341) <= 0.01
+
+
 def test_rotating_mip_frames_routes_and_measure():
     suv, spacing, ctv = demo()
     state = State()
@@ -899,6 +911,34 @@ def test_subdirs_single_session_vs_batch(tmp_path):
     lot = tmp_path / "lot"            # un sous-dossier par examen : un lot de séances
     dcm(lot / "a" / "1", "1.1", "20260101"); dcm(lot / "b" / "1", "1.2", "20260401")
     assert viewer.subdirs(str(lot))["single"] is False
+
+
+def test_filtered_header_keeps_every_field_used(tmp_path):
+    import pydicom
+    from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
+    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+    from patient import patient_info
+    from petscan import _HEADER_TAGS, _header
+
+    m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
+    m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.128"; m.MediaStorageSOPInstanceUID = generate_uid()
+    path = str(tmp_path / "pet")
+    d = FileDataset(path, {}, file_meta=m, preamble=b"\0" * 128)
+    rp = Dataset()
+    rp.Radiopharmaceutical, rp.RadionuclideTotalDose, rp.RadiopharmaceuticalStartTime = "FDG", "200000000", "080000"
+    values = {"Modality": "PT", "SeriesInstanceUID": "1.2", "ImagePositionPatient": [0, 0, 0], "ConvolutionKernel": "STANDARD",
+              "SeriesDescription": "s", "AcquisitionTime": "090000", "PatientName": "TEST^Fictif", "PatientID": "X",
+              "PatientBirthDate": "20000101", "PatientSex": "F", "PatientAge": "026Y", "PatientWeight": "60", "PatientSize": "1.7",
+              "StudyDate": "20260101", "StudyTime": "083000", "StudyDescription": "e", "RadiopharmaceuticalInformationSequence": [rp],
+              "InstitutionName": "i", "ReferringPhysicianName": "DOC^Fictif", "Manufacturer": "f", "ManufacturerModelName": "m"}
+    assert set(values) == set(_HEADER_TAGS)
+    for k, v in values.items():
+        setattr(d, k, v)
+    d.is_little_endian, d.is_implicit_VR = True, False
+    d.save_as(path)
+    full, slim = pydicom.dcmread(path), _header(path)
+    assert patient_info([slim]) == patient_info([full]) and len(patient_info([slim])) == 18  # tous les libellés présents
+    assert all(slim.get(k) == full.get(k) for k in _HEADER_TAGS)
 
 
 def test_session_root_is_parent_holding_pet_and_ct(tmp_path):
