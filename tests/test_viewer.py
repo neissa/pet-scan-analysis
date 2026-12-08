@@ -444,6 +444,8 @@ def test_reference_map_follow_three_dates_excretion_new_fixation_and_deletion():
             assert len(news) == bool(extra) and all(max(abs(a - b - c) for a, b, c in zip(n, extra, d)) <= 2 for n in news), news
             assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}
         assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": [40, 45, 30]})["ok"]   # ajout au point courant
+        assert _post(srv, "/ref/update", {"key": key, "op": "name", "id": "L2", "value": " "})["ok"]   # nom effacé : retour à l'identifiant
+        assert json.loads(_get(srv, f"/ref?key={key}")[1])["lesions"][1]["name"] == "L2"
         assert _post(srv, "/ref/update", {"key": key, "op": "name", "id": "L2", "value": "vessie ?"})["ok"]
         m = json.loads(_get(srv, f"/ref?key={key}")[1])
         assert m["dates_sorted"] == ["01/04/2026", "01/07/2026", "01/09/2026"] and "folder" not in m and m["folder_name"] == "refA"

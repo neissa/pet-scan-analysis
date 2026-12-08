@@ -69,6 +69,7 @@ function renderRefCard() {
     `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small>${originTag(originTxt(r.l))}</td>` +
     `<td>${r.v ? n2(r.v.suv_max) : "—"}</td><td>${r.v ? n2(r.v.sul_peak) : "—"}</td><td class="${r.s[1]}">${r.s[0]}</td>` +
     `<td class="ok"><button type="button" class="ib" data-op="evo" title="Évolution à chaque date" aria-label="Évolution de ${esc(r.l.name)}">${ico("line-chart-line")}</button>` +
+    `<button type="button" class="ib" data-op="name" title="Renommer" aria-label="Renommer ${esc(r.l.name)}">${ico("pencil-line")}</button>` +
     `<button type="button" class="ib" data-op="${lesStatus(r.l) === "exclu" ? "valide" : "exclu"}" title="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"}" aria-label="${lesStatus(r.l) === "exclu" ? "Valider" : "Exclure"} ${esc(r.l.name)}">${ico(lesStatus(r.l) === "exclu" ? "check-line" : "indeterminate-circle-line")}</button></td></tr>`).join("");
   for (const tr of $("reftbl").querySelectorAll("tr.les")) {
     const r = rp.find(x => x.l.id === tr.dataset.id);
@@ -76,6 +77,7 @@ function renderRefCard() {
       const b = e.target.closest("button");
       if (!b) return gotoRef(r);
       if (b.dataset.op === "evo") return evoLesion(r.l);
+      if (b.dataset.op === "name") return editLesion(r.l, "name");
       await refUpdate("status", { id: r.l.id, status: b.dataset.op });
       await showMap();
     };

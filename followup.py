@@ -513,7 +513,7 @@ def _ref_post(state, path, req, vol):
     meas = lambda vox: _with_ct(measure_at(suv, spacing, vox, state.sul["factor"], labels, ure, floor=floor), ctv, spacing)
     org = state.organs
     organ = lambda p: _where(org, spacing, p) if labels is not None and org is not None else None
-    text = lambda v: str(v or "")[:200]
+    text = lambda v: str(v or "").strip()[:200]
     # drapeau ganglion automatique : ganglion candidat déjà calculé à ≤ 10 mm (le choix manuel prime, `mark_node`)
     nd = state.nodes_of(vol, labels, compute=False) if labels is not None else None
     node = lambda les, p: mark_node(les, node_at(nd, p, spacing))
@@ -643,7 +643,7 @@ def _ref_post(state, path, req, vol):
             les["ganglion"], les["ganglion_manuel"] = bool(req["value"]), True  # choix manuel : prime sur la détection
             les.pop("ganglion_auto", None)
         elif req["op"] in ("name", "note"):
-            les[req["op"]] = text(req["value"])
+            les[req["op"]] = text(req["value"]) or (les["id"] if req["op"] == "name" else "")  # jamais sans nom
         else:
             raise ValueError("opération inconnue")
     store.save_map(key, m)
