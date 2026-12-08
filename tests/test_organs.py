@@ -127,6 +127,27 @@ def test_kidney_needs_enhanced_parenchyma():
     assert (lab == 6)[kidney].mean() > 0.8 and not (lab[mass] == 7).any()
 
 
+def test_kidney_found_below_a_larger_hot_structure_of_the_same_side():
+    """Estomac, côlon ou maladie plus gros et fixants au-dessus du rein (vu sur examens réels) : le rein reste trouvé."""
+    suv, ct, _ = liver_phantom(60)
+    kidney, pelvis = ball((8, 45, 50), (7, 6, 5)), ball((8, 45, 50), (5, 3, 2))
+    bowel = ball((22, 45, 50), (6, 8, 8))  # bien plus gros, fixant, non rehaussé
+    ct[kidney], suv[kidney] = 180, 2.5
+    suv[pelvis] = 12
+    ct[bowel], suv[bowel] = 50, 5
+    lab, _ = segment_organs(suv, ct, (4, 4, 4), step=1)
+    assert (lab == 7)[kidney].mean() > 0.8 and not (lab[bowel] == 7).any()
+
+
+def test_second_kidney_found_on_ct_when_it_barely_takes_up_fdg():
+    suv, ct, _ = liver_phantom(60)
+    right, left = ball((10, 45, 20), (7, 6, 5)), ball((10, 45, 50), (7, 6, 5))
+    ct[right], ct[left], suv[right], suv[left] = 180, 180, 2.5, 2.5
+    suv[ball((10, 45, 20), (5, 3, 2))] = 12  # urine dans les cavités du seul rein droit
+    lab, _ = segment_organs(suv, ct, (4, 4, 4), step=1)
+    assert (lab == 6)[right].mean() > 0.8 and (lab == 7)[left].mean() > 0.8
+
+
 def test_free_fluid_found_and_not_on_plain_fat():
     suv, ct = abdo_phantom()
     lab, info = segment_organs(suv, ct, (4, 4, 4), step=1)

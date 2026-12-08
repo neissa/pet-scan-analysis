@@ -125,6 +125,28 @@ def test_recompute_replaces_organs_and_cache_and_keeps_them_on_failure(monkeypat
     assert len(state.organs) == 3 and not state.job["error"] and len(calc_cache.load_organs(str(study), fp)) == 3
 
 
+def test_chosen_method_applies_to_every_session(monkeypatch, tmp_path):
+    import store
+    import viewer
+    suv, sp, ct = viewer.demo()
+    rules, ts = np.zeros(suv.shape, np.uint8), np.full(suv.shape, 4, np.uint8)
+    monkeypatch.setattr(viewer, "detect_nodes", lambda *a, **k: [])
+    monkeypatch.setattr(viewer, "segment_organs", lambda *a, **k: (rules, {}))
+    monkeypatch.setattr(totalseg, "segment", lambda *a: (ts, {}, ts + 1))
+    monkeypatch.setattr(totalseg, "python", lambda: "py")
+    store.set_config(org_method="totalseg")
+    state = viewer.State()
+    for _ in range(2):  # chaque séance ouverte passe à la représentation choisie
+        state.set(suv, sp, ct)
+        state._organs(state.vol, None)
+        _wait(state)
+        assert len(state.organs) == 3
+    store.set_config(org_method="regles")
+    state.follow_pref()
+    _wait(state)
+    assert len(state.organs) == 2
+
+
 def test_runner_gets_the_body_only_and_result_goes_back_in_place(monkeypatch, tmp_path):
     import sys
     monkeypatch.setattr(totalseg, "python", lambda: sys.executable)

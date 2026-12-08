@@ -45,3 +45,5 @@ def test_front_files_in_every_package():
 def test_android_copies_root_python_files():
     gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     assert re.search(r'include\("\*\.py"\)', gradle)
+    assert '"sfolder".equals(field)' in (java := (ROOT / "android/app/src/main/java/fr/petscan/MainActivity.java").read_text(encoding="utf-8"))
+    assert "srsAddFolder" in java  # le sélecteur Android remplit le champ du pool de séances

@@ -36,13 +36,17 @@ function setLesFilter(f) {
   lsSet("lesfilter", JSON.stringify(lesFilter));
   if (lesionList.length) renderLesions();
 }
-for (const r of document.querySelectorAll("input[name=relf]")) { r.checked = r.value === lesFilter.rel; r.onchange = () => setLesFilter({ rel: r.value }); }
-$("hidephysio").checked = lesFilter.physio;
+function syncLesFilter() {  // champs du filtre d'après lesFilter (démarrage, travail rechargé)
+  for (const r of document.querySelectorAll("input[name=relf]")) r.checked = r.value === lesFilter.rel;
+  $("hidephysio").checked = lesFilter.physio;
+  $("exedge").value = lesFilter.edge; $("exhead").checked = lesFilter.head; $("exheadmm").value = lesFilter.headh; $("exbone").checked = lesFilter.bone; $("exspleen").checked = lesFilter.spleen;
+}
+syncLesFilter();
+for (const r of document.querySelectorAll("input[name=relf]")) r.onchange = () => setLesFilter({ rel: r.value });
 $("hidephysio").onchange = () => setLesFilter({ physio: $("hidephysio").checked });
 const exclInputs = () => ({ edge: Math.max(0, parseFloat($("exedge").value) || 0), head: $("exhead").checked,
                            headh: Math.max(0, parseFloat($("exheadmm").value) || 0) });
 // zones exclues : relance la détection (le serveur signale les points exclus) ; le suivi en tient compte au prochain « Appliquer »
-$("exedge").value = lesFilter.edge; $("exhead").checked = lesFilter.head; $("exheadmm").value = lesFilter.headh; $("exbone").checked = lesFilter.bone; $("exspleen").checked = lesFilter.spleen;
 $("exedge").onchange = $("exhead").onchange = $("exheadmm").onchange = $("exbone").onchange = $("exspleen").onchange = () => {
   setLesFilter({ ...exclInputs(), bone: $("exbone").checked, spleen: $("exspleen").checked });
   if (lesionList.length) lesions();

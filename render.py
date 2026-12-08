@@ -153,9 +153,10 @@ def _add_b(lesions, bsuv, spacing, radius_mm=12, rel=(0, 0, 0), native=None):
         lo = [max(0, c - n) for c, n in zip((z, y, x), r)]
         hi = [max(0, c + n + 1) for c, n in zip((z, y, x), r)]  # max(0, …) : une fenêtre entièrement hors volume reste vide
         win = bsuv[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]]
-        sb = float(win.max()) if win.size else 0.0
+        # fenêtre vide ou nulle partout : le point n'est pas couvert par B (hors champ), ce n'est pas une fixation éteinte
+        sb = float(win.max()) if win.size and win.max() > 0 else None
         lesion["suv_b"] = sb
-        lesion["delta_pct"] = (lesion["suv_max"] - sb) / sb * 100 if sb >= 0.5 else None
+        lesion["delta_pct"] = (lesion["suv_max"] - sb) / sb * 100 if sb is not None and sb >= 0.5 else None
     return lesions
 
 

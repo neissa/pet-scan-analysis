@@ -45,7 +45,7 @@ def thumb_crop(suv, ctv, spacing, peak, suv_max, date=None):
 
     return {"axial": (cut(suv, 0, 0), cut(ctv, 0, -1000)), "coronal": (cut(suv, 1, 0), cut(ctv, 1, -1000)),
             "sagittal": (cut(suv, 2, 0), cut(ctv, 2, -1000)),
-            "spacing": tuple(spacing), "suv_max": float(suv_max), "pos": [int(v) for v in peak], "date": date}  # pos : centre, voxel de la séance
+            "spacing": tuple(spacing), "suv_max": None if suv_max is None else float(suv_max), "pos": [int(v) for v in peak], "date": date}  # pos : centre, voxel de la séance
 
 
 def _same_folder(a, b):

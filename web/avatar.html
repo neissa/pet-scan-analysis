@@ -47,6 +47,13 @@
   #msg.err { color: var(--warn); }
   #pad { position: absolute; right: 12px; bottom: 32px; display: flex; flex-direction: column; gap: 8px; }
   #pad button { min-height: 44px; min-width: 96px; user-select: none; -webkit-user-select: none; touch-action: none; }
+  /* écran tactile : joystick gauche = déplacement, droit = caméra (à la place des boutons Avancer / Reculer) */
+  .stick { display: none; position: absolute; bottom: 32px; width: 120px; height: 120px; border-radius: 50%; border: 1px solid var(--line);
+           background: rgba(128,128,128,.25); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .stick i { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px; border-radius: 50%; background: var(--surface-2);
+             border: 1px solid var(--focus); pointer-events: none; }
+  #stick-move { left: 12px; } #stick-look { right: 12px; }
+  @media (pointer: coarse) { .stick { display: block; } #pad { display: none; } }
   footer { position: absolute; left: 8px; bottom: 6px; color: var(--label-2); font-size: 12px; pointer-events: none; }
   @media (max-width: 640px) { body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 40%) 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style>
@@ -60,6 +67,7 @@
       <input type="range" id="org-a" min="5" max="100" value="45" aria-label="Opacité : organes"></div>
     <div class="layer"><label class="check"><input type="checkbox" id="lesv" checked> Lésions</label>
       <input type="range" id="lesv-a" min="5" max="100" value="55" aria-label="Opacité : lésions"></div>
+    <label class="check"><input type="checkbox" id="others"> Autres lésions détectées</label>
     <label class="check"><input type="checkbox" id="volr"> Volume TEP/CT</label>
     <details id="partsbox" hidden><summary>Structures</summary><div id="parts"></div></details>
     <small>Organes et os : segmentation approximative par règles, non validée.</small>
@@ -72,8 +80,8 @@
     <small id="posv"></small>
   </fieldset>
   <div class="row"><button type="button" id="overview">Vue d'ensemble</button></div>
-  <p class="hint">Glisser : regarder. Z Q S D (W A S D en QWERTY) ou flèches : avancer, reculer, de côté. Espace / Maj : monter, descendre.
-    Molette : vitesse (<span id="speed"></span>).</p>
+  <p class="hint">Glisser : regarder. Z Q S D (W A S D en QWERTY) ou flèches : avancer, reculer, de côté. Espace / Ctrl gauche : monter, descendre.
+    Maj maintenue : plus vite. Écran tactile : joystick gauche pour se déplacer, joystick droit pour la caméra.</p>
   <h2 style="font-size:14px;margin:4px 0 0">Lésions</h2>
   <p id="lesmsg" class="hint" role="status"></p>
   <ul id="les"></ul>
@@ -85,6 +93,8 @@
   <span class="mark" id="m-t">Tête</span>
   <div id="msg" role="status" aria-live="polite"></div>
   <div id="pad"><button type="button" id="fwd">Avancer</button><button type="button" id="back">Reculer</button></div>
+  <div class="stick" id="stick-move" role="img" aria-label="Joystick de déplacement"><i></i></div>
+  <div class="stick" id="stick-look" role="img" aria-label="Joystick de caméra"><i></i></div>
   <footer>NETScan · Recherche uniquement · Pas un dispositif médical</footer>
 </main>
 <script type="module">
@@ -103,8 +113,8 @@ const VS = `out vec3 vPos;
 void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 // Lancer de rayons dans les textures 3D, coordonnées objet = mm de la grille (x, y, z) ; la caméra peut être dans le volume
 const FS = `precision highp float; precision highp sampler3D;
-uniform sampler3D uPet, uCt, uBody, uLab; uniform sampler2D uPal;
-uniform vec3 uSize, uCam, uSp; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
+uniform sampler3D uPet, uCt, uBody, uLab; uniform sampler2D uPal, uLut, uSlice;
+uniform vec3 uSize, uCam, uSp, uFull; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
 uniform bool uSkin, uBone, uVol, uHasCt, uHasLab;
 uniform float uSkinA, uBoneA, uPos; uniform int uAxis;
 in vec3 vPos; out vec4 outColor;
@@ -122,12 +132,10 @@ vec3 labNormal(vec3 p, int id) {  // surface d'une structure : direction opposé
     if (labAt(p + vec3(x, y, z) * d) == id) n -= vec3(x, y, z);
   return normalize(n / uSp + 1e-6);
 }
-vec3 heat(float v) { return vec3(min(1.0, 0.4 + 2.0 * v), clamp(2.0 * v - 0.5, 0.0, 1.0), clamp(3.0 * v - 2.0, 0.0, 1.0)); }
-vec3 slice(vec3 p) {  // pixel de la coupe : CT fenêtre -160..240 HU, TEP en couleur par-dessus
-  float v = clamp(texture(uPet, p).r * 255.0 * uSuvStep / uVmax, 0.0, 1.0);
-  if (!uHasCt) return heat(v) * clamp(4.0 * v, 0.0, 1.0);
-  float g = clamp((texture(uCt, p).r * 255.0 * uCtStep + uCtLo + 160.0) / 400.0, 0.0, 1.0);
-  return mix(vec3(g), heat(v), 0.6 * clamp(4.0 * v, 0.0, 1.0));
+vec3 pal(float v) { return texture(uLut, vec2((clamp(v, 0.0, 1.0) * 255.0 + 0.5) / 256.0, 0.5)).rgb; }  // palette de la page
+vec3 slice(vec3 mm) {  // pixel de la coupe : image /img de la page, en pleine résolution (ligne 0 en haut)
+  vec3 m = mm / uFull;
+  return texture(uSlice, uAxis == 2 ? m.xy : uAxis == 1 ? vec2(m.x, 1.0 - m.z) : vec2(m.y, 1.0 - m.z)).rgb;
 }
 void main() {
   vec3 rd = normalize(vPos - uCam), inv = 1.0 / rd;
@@ -135,12 +143,12 @@ void main() {
   float tn = max(max(tn3.x, tn3.y), max(tn3.z, 0.0)), tf = min(min(tf3.x, tf3.y), tf3.z);
   if (tf <= tn) discard;
   vec4 acc = vec4(0.0);
-  bool cut = false; vec3 cutColor = vec3(0.0); int prev = 0;
-  if (uAxis >= 0) {  // le plan de coupe est opaque dans le corps : le rayon s'y arrête
+  int prev = 0;
+  if (uAxis >= 0) {  // dans le corps, la coupe se voit telle quelle : ni voile devant elle, ni rien derrière
     float ts = (uPos - uCam[uAxis]) / rd[uAxis];
     if (ts > tn && ts < tf) {
       vec3 q = (uCam + rd * ts) / uSize;
-      if (uHasCt ? texture(uBody, q).r > 0.5 : texture(uPet, q).r > 0.0) { cut = true; cutColor = slice(q); tf = ts; }
+      if (uHasCt ? texture(uBody, q).r > 0.5 : texture(uPet, q).r > 0.0) { outColor = vec4(slice(uCam + rd * ts), 1.0); return; }
     }
   }
   float t = tn + uStep * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);  // anti-moiré
@@ -168,13 +176,33 @@ void main() {
       if (uVol && hu > -200.0) add(acc, vec3(0.6), 0.01);
     }
     if (uVol) {
-      float v = clamp((texture(uPet, p).r * 255.0 * uSuvStep - 1.5) / (uVmax - 1.5), 0.0, 1.0);
-      if (v > 0.0) add(acc, heat(v), 0.35 * v * v);
+      float s = texture(uPet, p).r * 255.0 * uSuvStep, v = clamp((s - 1.5) / max(uVmax - 1.5, 0.5), 0.0, 1.0);
+      if (v > 0.0) add(acc, pal(s / uVmax), 0.35 * v * v);
     }
     t += uStep;
   }
-  if (cut) add(acc, cutColor, 1.0);
   outColor = acc;
+}`;
+// Une lésion : sa boîte, son cube SUV / SUVmax ; première surface à 50 % du max, ombrée par le gradient
+const LVS = `uniform vec3 uCenter; out vec3 vPos;
+void main() { vPos = position + uCenter; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const LFS = `precision highp float; precision highp sampler3D;
+uniform sampler3D uTex; uniform vec3 uCam, uLo, uDim, uSp, uColor; uniform float uA;
+in vec3 vPos; out vec4 outColor;
+void main() {
+  vec3 rd = normalize(vPos - uCam), inv = 1.0 / rd, t0 = (uLo - uCam) * inv, t1 = (uLo + uDim - uCam) * inv;
+  vec3 tn3 = min(t0, t1), tf3 = max(t0, t1), d = uSp / uDim;
+  float tf = min(min(tf3.x, tf3.y), tf3.z), step = 0.35 * min(uSp.x, min(uSp.y, uSp.z));
+  for (float t = max(max(tn3.x, tn3.y), max(tn3.z, 0.0)); t < tf; t += step) {
+    vec3 p = (uCam + rd * t - uLo) / uDim;
+    if (texture(uTex, p).r < 0.5) continue;
+    vec3 g = vec3(texture(uTex, p + vec3(d.x, 0, 0)).r - texture(uTex, p - vec3(d.x, 0, 0)).r,
+                  texture(uTex, p + vec3(0, d.y, 0)).r - texture(uTex, p - vec3(0, d.y, 0)).r,
+                  texture(uTex, p + vec3(0, 0, d.z)).r - texture(uTex, p - vec3(0, 0, d.z)).r) / uSp;
+    outColor = vec4(uColor * (0.55 + 0.45 * abs(dot(normalize(g + 1e-6), rd))), uA);
+    return;
+  }
+  discard;
 }`;
 
 const cv = $("cv"), gl = cv.getContext("webgl2");
@@ -202,7 +230,15 @@ const U = { uPet: { value: tex3() }, uCt: { value: tex3() }, uBody: { value: tex
             uSp: { value: new THREE.Vector3() }, uStep: { value: 1 }, uCtLo: { value: 0 }, uCtStep: { value: 1 }, uSuvStep: { value: 0.1 },
             uVmax: { value: 10 }, uSkin: { value: true }, uBone: { value: true }, uVol: { value: false },
             uSkinA: { value: 0.18 }, uBoneA: { value: 0.85 }, uAxis: { value: -1 }, uPos: { value: 0 },
-            uHasCt: { value: false }, uHasLab: { value: false } };
+            uHasCt: { value: false }, uHasLab: { value: false }, uFull: { value: new THREE.Vector3(1, 1, 1) },
+            uLut: { value: null }, uSlice: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) } };
+// réglages de l'onglet Image de la page, passés dans l'adresse de l'avatar
+const page = new URLSearchParams(location.search);
+const view = { cmap: page.get("cmap") || "jet", vmax: parseFloat(page.get("vmax")) || 10, mode: page.get("mode") || "fusion",
+               alpha: page.get("alpha") || "0.6", organs: page.get("organs") || "0" };
+U.uVmax.value = view.vmax;
+U.uLut.value = new THREE.TextureLoader().load("/bar?cmap=" + encodeURIComponent(view.cmap), () => { needs = true; });
+const ratio = () => U.uAxis.value >= 0 ? Math.min(devicePixelRatio, 2) : 1;  // coupe affichée : à la densité de l'écran, nette
 const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
   new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VS, fragmentShader: FS, uniforms: U, side: THREE.BackSide, transparent: true, depthWrite: false }));
 frame.add(box);
@@ -224,6 +260,7 @@ function setVolume(h, buf) {
   size.set(nx * sp[2], ny * sp[1], nz * sp[0]);
   full.set(sp[2] / h.k, sp[1] / h.k, sp[0] / h.k);  // espacement de la pleine résolution (positions des lésions)
   U.uSp.value.set(sp[2], sp[1], sp[0]);
+  U.uFull.value.set(h.full[2] * full.x, h.full[1] * full.y, h.full[0] * full.z);
   U.uStep.value = 0.7 * Math.min(...sp);
   U.uCtLo.value = h.ct_lo; U.uCtStep.value = h.ct_step; U.uSuvStep.value = h.suv_step;
   U.uHasCt.value = h.ct; U.uHasLab.value = h.organs === "ready";
@@ -253,7 +290,10 @@ const sync = () => {
   }
   U.uPal.value.needsUpdate = true;
   lesG.visible = $("lesv").checked;
-  for (const m of lesG.children) m.material.opacity = Math.min(1, alpha("lesv") * (m.userData.k || 1));  // k : lésions suivies
+  for (const m of lesG.children) {  // k < 1 : position seulement alignée, estompée
+    const a = alpha("lesv") * m.userData.k;
+    if (m.material.uniforms?.uA) m.material.uniforms.uA.value = a; else m.material.opacity = a;
+  }
   needs = true;
 };
 for (const id of ["skin", "bone", "org", "lesv", "volr"]) $(id).onchange = sync;
@@ -277,20 +317,43 @@ function listParts(h, lab) {
 // plan de coupe : axe objet (0 x sagittal, 1 y coronal, 2 z axial), position en numéro de coupe pleine résolution
 function setAxis() {
   const a = +$("axis").value, p = $("pos");
-  U.uAxis.value = head ? a : -1;
   p.disabled = !head || a < 0;
   if (!p.disabled) {
-    const n = head.shape[2 - a] * head.k;
+    const n = head.full[2 - a];
     if (+p.max !== n - 1) { p.max = n - 1; p.value = Math.floor(n / 2); }
   }
   setPos();
 }
 function setPos() {
-  const a = U.uAxis.value, p = $("pos");
-  if (a >= 0) U.uPos.value = (+p.value + 0.5) * full.getComponent(a);
-  $("posv").textContent = a >= 0 ? `Coupe ${+p.value + 1} sur ${+p.max + 1}` : "";
+  const p = $("pos");
+  $("posv").textContent = p.disabled ? "" : `Coupe ${+p.value + 1} sur ${+p.max + 1}`;
   p.setAttribute("aria-valuetext", $("posv").textContent);
-  needs = true;
+  loadSlice();
+}
+// une seule image en vol, la dernière demande gagne ; le plan et son image changent ensemble
+let sliceBusy = false, sliceAgain = false;
+function showCut(a, pos) {
+  U.uAxis.value = a; U.uPos.value = pos; needs = true;
+  if (!dg && renderer.getPixelRatio() !== ratio()) renderer.setPixelRatio(ratio());
+}
+function loadSlice() {
+  const a = +$("axis").value;
+  if (!head || a < 0) return showCut(-1, 0);
+  if (sliceBusy) { sliceAgain = true; return; }
+  const i = +$("pos").value, img = new Image();
+  const done = () => { sliceBusy = false; if (sliceAgain) { sliceAgain = false; loadSlice(); } };
+  img.onload = () => {
+    if (+$("axis").value === a) {
+      const t = new THREE.Texture(img);
+      t.flipY = false; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+      U.uSlice.value.dispose(); U.uSlice.value = t;
+      showCut(a, (i + 0.5) * full.getComponent(a));
+    }
+    done();
+  };
+  img.onerror = () => { say("Coupe indisponible : rouvrez l'avatar.", true); done(); };
+  sliceBusy = true;
+  img.src = `/img?fmt=png&view=${["sagittal", "coronal", "axial"][a]}&i=${i}&` + new URLSearchParams({ ...view, mode: head.ct ? view.mode : "pet" });
 }
 $("axis").onchange = () => { $("pos").max = 0; setAxis(); };
 $("pos").oninput = setPos;
@@ -301,29 +364,45 @@ const lookAt = p => { const d = p.clone().sub(camera.position).normalize(); yaw 
 function overview() {
   const ext = Math.max(size.x, size.z) * 0.6 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + size.y / 2;
   camera.position.set(0, 0, ext); yaw = pitch = 0; look();
-  speed = Math.max(size.x, size.y, size.z) / 4; showSpeed();
+  speed = Math.max(size.x, size.y, size.z) / 4;  // vitesse normale (mm/s)
 }
 $("overview").onclick = overview;
-const showSpeed = () => { $("speed").textContent = Math.round(speed) + " mm/s"; };
 const toWorld = p => p.clone().applyMatrix4(frame.matrix);
 
+const turn = (right, up) => { yaw -= right; pitch = Math.max(-1.55, Math.min(1.55, pitch + up)); look(); };  // radians
 let drag = null;
 cv.onpointerdown = e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); };
 cv.onpointermove = e => {
   if (!drag) return;
-  yaw -= (e.clientX - drag[0]) * 0.005; pitch = Math.max(-1.55, Math.min(1.55, pitch - (e.clientY - drag[1]) * 0.005));
-  drag = [e.clientX, e.clientY]; look();
+  turn((e.clientX - drag[0]) * 0.005, (drag[1] - e.clientY) * 0.005);
+  drag = [e.clientX, e.clientY];
 };
 cv.onpointerup = cv.onpointercancel = () => { drag = null; };
-cv.addEventListener("wheel", e => { e.preventDefault(); speed = Math.max(5, Math.min(3000, speed * (e.deltaY < 0 ? 1.25 : 0.8))); showSpeed(); }, { passive: false });
+
+function stick(id) {  // joystick tactile ; renvoie [droite, haut], chacun dans -1..1, tenu à jour
+  const el = $(id), knob = el.firstElementChild, v = [0, 0];
+  const set = (x, y) => { v[0] = x; v[1] = y; knob.style.transform = `translate(${x * 36}px, ${-y * 36}px)`; };
+  const at = e => {
+    const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = 1 - (e.clientY - r.top) / r.height * 2;
+    const n = Math.max(1, Math.hypot(x, y)); set(x / n, y / n);
+  };
+  el.onpointerdown = e => { el.setPointerCapture(e.pointerId); at(e); };
+  el.onpointermove = e => { if (el.hasPointerCapture(e.pointerId)) at(e); };
+  el.onlostpointercapture = () => set(0, 0);  // doigt levé ou geste annulé
+  el.oncontextmenu = e => e.preventDefault();
+  return v;
+}
+const joyMove = stick("stick-move"), joyLook = stick("stick-look");
 
 // touches physiques (e.code) : mêmes positions en AZERTY (Z Q S D) et en QWERTY (W A S D)
 const MOVE = { KeyW: [0, 0, 1], ArrowUp: [0, 0, 1], KeyS: [0, 0, -1], ArrowDown: [0, 0, -1], KeyA: [-1, 0, 0], ArrowLeft: [-1, 0, 0],
-               KeyD: [1, 0, 0], ArrowRight: [1, 0, 0], Space: [0, 1, 0], ShiftLeft: [0, -1, 0], ShiftRight: [0, -1, 0] };
+               KeyD: [1, 0, 0], ArrowRight: [1, 0, 0], Space: [0, 1, 0], ControlLeft: [0, -1, 0],
+               ShiftLeft: [0, 0, 0], ShiftRight: [0, 0, 0] };  // Maj : pas de direction, vitesse rapide
 const held = new Set();
 let hold = 0;  // bouton Avancer (1) ou Reculer (-1) maintenu
 addEventListener("keydown", e => {
-  if (!MOVE[e.code] || e.ctrlKey || e.metaKey || e.altKey) return;
+  // Ctrl gauche sert à descendre ; avec le Ctrl droit, le raccourci du navigateur reste
+  if (!MOVE[e.code] || e.metaKey || e.altKey || (e.ctrlKey && e.code !== "ControlLeft" && !held.has("ControlLeft"))) return;
   if (e.code === "Space" && e.target.closest?.("button, input, select, summary")) return;  // Espace garde son rôle sur un contrôle
   if (e.code.startsWith("Arrow") && e.target.closest?.("input[type=range], select")) return;
   e.preventDefault(); held.add(e.code); needs = true;
@@ -342,45 +421,83 @@ for (const [id, d] of [["fwd", 1], ["back", -1]]) {
   b.onclick = e => { if (e.detail === 0) move(d * speed * 0.25, 0, 0); };  // clavier (Entrée, Espace) : un pas d'un quart de seconde
 }
 
-// --- lésions de la séance affichée (même seuil et mêmes zones exclues que la page principale) ---
+// --- lésions de la séance affichée : les suivies, et sur demande les points détectés (seuil et zones exclues de la page) ---
+// Forme, SUVmax et couleur : /avatar/shapes (50 % du max local, pleine résolution) ; non délimitable : petit repère rond.
+const SHAPES_MAX = 200;
+async function fetchShapes(pts) {
+  if (!pts.length) return [];
+  const r = await fetch("/avatar/shapes?" + new URLSearchParams({ p: pts.join(";"), cmap: view.cmap, vmax: view.vmax }));
+  if (!r.ok) throw new Error((await r.json()).error);
+  const buf = await r.arrayBuffer(), n = new DataView(buf).getUint32(0, true);
+  let off = 4 + n;
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))).map(s => {
+    if (s.shape) { const len = s.shape[0] * s.shape[1] * s.shape[2]; s.data = new Uint8Array(buf, off, len); off += len; }
+    return s;
+  });
+}
+function lesMesh(s, p) {  // p : pic (mm de la grille) ; renvoie { mesh, centre, rad }
+  if (!s.data) {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 12), new THREE.MeshBasicMaterial({ color: s.couleur || "#888888", transparent: true, depthTest: false }));
+    mesh.position.copy(p);
+    return { mesh, centre: p, rad: 4 };
+  }
+  const [nz, ny, nx] = s.shape, dim = new THREE.Vector3(nx * full.x, ny * full.y, nz * full.z);
+  const lo = new THREE.Vector3(s.lo[2] * full.x, s.lo[1] * full.y, s.lo[0] * full.z), centre = lo.clone().addScaledVector(dim, 0.5);
+  const color = [1, 3, 5].map(i => parseInt(s.couleur.slice(i, i + 2), 16) / 255);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(dim.x, dim.y, dim.z), new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, vertexShader: LVS, fragmentShader: LFS, side: THREE.BackSide, transparent: true, depthTest: false, depthWrite: false,
+    uniforms: { uTex: { value: tex3(s.data, s.shape) }, uCam: U.uCam, uLo: { value: lo }, uDim: { value: dim }, uSp: { value: full },
+                uColor: { value: new THREE.Vector3(...color) }, uCenter: { value: centre }, uA: { value: 1 } } }));
+  mesh.position.copy(centre);
+  return { mesh, centre, rad: Math.max(dim.x, dim.y, dim.z) / 2 };
+}
+let lesTok = 0;
 async function loadLesions() {
-  const qs = new URLSearchParams(location.search);
-  if (!qs.has("thr")) qs.set("thr", "2.5");
-  let r;
-  try { r = await fetch("/lesions?" + qs).then(x => x.json()); } catch { r = { error: "Lésions indisponibles : serveur local injoignable." }; }
+  const my = ++lesTok, others = $("others").checked;
+  const mm = z => new THREE.Vector3((z[2] + 0.5) * full.x, (z[1] + 0.5) * full.y, (z[0] + 0.5) * full.z);
+  const f1 = v => v.toFixed(1).replace(".", ",");  // nombres à la française, comme la page (module : pas de commun.js)
+  let refs = [], les = [], shapes = [], err = "";
+  try { refs = parent !== window && parent.refPeaks ? parent.refPeaks().filter(x => x.peak && x.l.status !== "exclu") : []; } catch {}  // carte du patient de la page (même origine)
+  try {
+    if (others) {
+      const qs = new URLSearchParams(location.search);
+      if (!qs.has("thr")) qs.set("thr", "2.5");
+      const r = await fetch("/lesions?" + qs).then(x => x.json());
+      if (!Array.isArray(r)) throw new Error(r.error);
+      const vmin = parseFloat(qs.get("vmin") ?? "0.1") || 0;
+      let vals = {};
+      try { vals = JSON.parse(localStorage.getItem(decodeURIComponent(location.hash.slice(1))) || "{}"); } catch {}
+      les = r.filter(l => l.mtv_ml >= vmin && (vals[l.peak.join(",")] ?? l.valide ?? true)
+                          && !refs.some(x => mm(x.peak).distanceTo(mm(l.peak)) <= 10));  // déjà dessinée comme lésion suivie
+    }
+    shapes = await fetchShapes([...refs.map(x => [...x.peak.map(Math.round), 12].join(",")),
+                                ...les.map(l => [...l.peak, 0].join(","))].slice(0, SHAPES_MAX));
+  } catch (e) { err = "Lésions indisponibles : " + (e.message || "serveur local injoignable."); }
+  if (my !== lesTok) return;  // une demande plus récente est en cours
+  for (const m of lesG.children) { m.geometry.dispose(); m.material.uniforms?.uTex.value.dispose(); m.material.dispose(); }
   lesG.clear(); $("les").replaceChildren();
   for (const k of refMarks) k.el.remove();
   refMarks = [];
-  let refs = [];
-  const f1 = v => v.toFixed(1).replace(".", ",");  // nombres à la française, comme la page (module : pas de commun.js)
-  try { refs = parent !== window && parent.refPeaks ? parent.refPeaks().filter(x => x.peak) : []; } catch {}  // carte du patient de la page (même origine)
-  for (const x of refs) {  // lésions suivies : vertes, plus grosses, au-dessus des autres, nommées (estompées si position seulement alignée)
-    const p = new THREE.Vector3((x.peak[2] + 0.5) * full.x, (x.peak[1] + 0.5) * full.y, (x.peak[0] + 0.5) * full.z);
-    const rad = 1.3 * Math.max(4, Math.cbrt(3 * (x.v?.vol_ml || 0) * 1000 / (4 * Math.PI)));
-    const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: 0x30d158, transparent: true, depthTest: false }));
-    m.position.copy(p); m.renderOrder = 2; m.userData.k = x.approx ? 0.8 : 1.8; lesG.add(m);
+  shapes.forEach((s, i) => {
+    const x = refs[i], l = x ? null : les[i - refs.length];
+    const { mesh, centre, rad } = lesMesh(s, mm(x ? x.peak : l.peak));
+    mesh.renderOrder = x ? 2 : 1; mesh.userData.k = x?.approx ? 0.6 : 1; lesG.add(mesh);  // après le volume, toujours visibles
+    const name = x ? x.l.name : `${i - refs.length + 1}`;
+    const text = (x ? name : `${name}.`) + (s.suv_max != null ? ` · SUVmax ${f1(s.suv_max)}` : "") + (l ? ` · ${f1(l.mtv_ml)} mL` : "") +
+                 (l?.organe ? ` · ${l.organe}` : "") + (x?.approx ? " · position alignée" : "") + (s.data ? "" : " · contour non délimitable");
+    $("les").append(lesRow(s.couleur || "#888888", text, name, centre, rad));
+    if (!x) return;
     const el = document.createElement("span");
-    el.className = "mark ref" + (x.approx ? " approx" : ""); el.textContent = x.l.name;  // nom saisi : jamais innerHTML
+    el.className = "mark ref" + (x.approx ? " approx" : ""); el.textContent = name;  // nom saisi : jamais innerHTML
     if (x.approx) el.title = "Position seulement alignée, à confirmer";
-    document.querySelector("main").append(el); refMarks.push({ el, p, rad });
-    $("les").append(lesRow("#30d158", x.l.name + (x.v?.suv_max != null ? ` · SUVmax ${f1(x.v.suv_max)}` : "") + (x.approx ? " · position alignée" : ""), x.l.name, p, rad));
-  }
-  if (!Array.isArray(r)) { $("lesmsg").textContent = r.error || "Lésions indisponibles."; return; }
-  const vmin = parseFloat(qs.get("vmin") ?? "0.1") || 0;
-  let vals = {};
-  try { vals = JSON.parse(localStorage.getItem(decodeURIComponent(location.hash.slice(1))) || "{}"); } catch {}
-  const les = r.filter(l => l.mtv_ml >= vmin && (vals[l.peak.join(",")] ?? l.valide ?? true));
-  $("lesmsg").textContent = les.length ? `${les.length} lésion${les.length > 1 ? "s" : ""} retenue${les.length > 1 ? "s" : ""} dans la page principale` : "Aucune lésion retenue dans la page principale.";
-  les.forEach((l, i) => {
-    const rad = Math.max(4, Math.cbrt(3 * l.mtv_ml * 1000 / (4 * Math.PI))), col = new THREE.Color().setHSL(0.16 * (1 - Math.min(1, l.suv_max / U.uVmax.value)), 1, 0.5);
-    const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthTest: false }));
-    m.position.set((l.peak[2] + 0.5) * full.x, (l.peak[1] + 0.5) * full.y, (l.peak[0] + 0.5) * full.z);
-    m.renderOrder = 1; lesG.add(m);  // après le volume, toujours visibles (repères)
-    $("les").append(lesRow("#" + col.getHexString(), `${i + 1}. SUVmax ${f1(l.suv_max)} · ${f1(l.mtv_ml)} mL` + (l.organe ? ` · ${l.organe}` : ""),
-                           `${i + 1}`, m.position, rad));
+    document.querySelector("main").append(el); refMarks.push({ el, p: centre, rad });
   });
-  sync();  // opacité des repères
+  const n = shapes.length;
+  $("lesmsg").textContent = err || (n ? `${n} lésion${n > 1 ? "s" : ""} : ${Math.min(n, refs.length)} suivie(s)` + (others ? `, ${n - Math.min(n, refs.length)} autre(s)` : "")
+    : others ? "Aucune lésion retenue dans la page principale." : "Aucune lésion suivie sur cette séance : cochez « Autres lésions détectées ».");
+  sync();  // opacité
 }
+$("others").onchange = loadLesions;
 let refMarks = [];  // étiquettes des lésions suivies : { el, p (mm de la grille) }
 function lesRow(col, text, name, p, rad) {
   const li = document.createElement("li"), dot = document.createElement("i"), txt = document.createElement("span"), go = document.createElement("button");
@@ -408,11 +525,12 @@ let last = performance.now();
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (dg) { dg.update(dt, held, hold, speed); needs = true; }  // mode dragon : rendu continu, les touches pilotent le dragon
-  else if (held.size || hold) {
-    const v = [0, 0, 0];
+  else if (held.size || hold || joyMove[0] || joyMove[1]) {
+    const v = [0, 0, 0], step = speed * dt * (held.has("ShiftLeft") || held.has("ShiftRight") ? 3 : 1);
     for (const c of held) MOVE[c].forEach((x, i) => v[i] += x);
-    move((v[2] + hold) * speed * dt, v[0] * speed * dt, v[1] * speed * dt);
+    move((v[2] + hold + joyMove[1]) * step, (v[0] + joyMove[0]) * step, v[1] * step);
   }
+  if (joyLook[0] || joyLook[1]) turn(joyLook[0] * 2 * dt, joyLook[1] * 1.5 * dt);
   if (needs && head) {
     needs = false;
     frame.updateMatrixWorld(true);
@@ -435,14 +553,14 @@ async function toggleDragon() {
   if (!head || dgBusy) return;
   if (dg) {
     dg.stop(); dg = null;
-    ({ yaw, pitch, speed } = dgSaved); camera.position.copy(dgSaved.pos); showSpeed();
-    renderer.setPixelRatio(1); U.uStep.value = dgSaved.step; look();
+    ({ yaw, pitch } = dgSaved); camera.position.copy(dgSaved.pos);
+    renderer.setPixelRatio(ratio()); U.uStep.value = dgSaved.step; look();
     return;
   }
   dgBusy = true;
   try {
     const { Dragon } = await import("/dragon.js");
-    dgSaved = { pos: camera.position.clone(), yaw, pitch, speed, step: U.uStep.value };
+    dgSaved = { pos: camera.position.clone(), yaw, pitch, step: U.uStep.value };
     dg = new Dragon(THREE, { camera, size, host: document.querySelector("main"), cv });
     renderer.setPixelRatio(0.5); U.uStep.value *= 1.5;  // lancer de rayons allégé tant que le rendu est continu
   } finally { dgBusy = false; }

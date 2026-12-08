@@ -190,27 +190,52 @@ def segment_organs(suv, ct, spacing, step=2, body=None):
         # Reins : tissus mous très captants (excrétion du FDG), en arrière, de part et d'autre du rachis.
         kz = np.zeros(c.shape, bool)
         kz[zr(zl0 - mm(280, sz), zl0)] = True
-        kc = kz & body & ~bone & (lab == 0) & (p >= 3.0) & (c > 5) & (c < 300) & (Y > ymid - mm(10, sy)) & (np.abs(X - xmid) > mm(25, sx)) & (np.abs(X - xmid) < mm(130, sx))
+        kg = kz & body & ~bone & (lab == 0) & (Y > ymid - mm(10, sy)) & (np.abs(X - xmid) > mm(25, sx)) & (np.abs(X - xmid) < mm(130, sx))
+        kc = kg & (p >= 3.0) & (c > 5) & (c < 300)
         def kidney_of(side, band=None):
             cand = kc & side if band is None else kc & side & band
-            k = _largest(ndimage.binary_opening(cand)) if cand.any() else cand
-            if k.sum() * vox_ml <= 5:
+            L, n = ndimage.label(ndimage.binary_opening(cand))
+            if not n:
                 return None
+            size = np.bincount(L.ravel())[1:] * vox_ml
             # le TEP ne donne que la zone la plus captante (parfois les seules cavités, dilatées) : on prolonge de proche en
             # proche dans le parenchyme rehaussé (> 100 HU, au-dessus du muscle) ; sans assez de parenchyme rehaussé,
-            # ce n'est pas un rein (masse hyperfixante rétropéritonéale)
-            k = ndimage.binary_dilation(k, iterations=mm(20, sx), mask=k | ((c > 100) & (c < 300) & ~bone & kz & side & (lab == 0)))
-            return k if (k & (c > 150)).sum() * vox_ml > 30 else None
+            # ce n'est pas un rein (masse hyperfixante, estomac, côlon : souvent plus gros) et on essaie la zone suivante
+            grow = (c > 100) & (c < 300) & ~bone & kz & side & (lab == 0)
+            for i in np.argsort(-size)[:5]:
+                if size[i] <= 5:
+                    break
+                k = L == i + 1
+                k = ndimage.binary_dilation(k, iterations=mm(20, sx), mask=k | grow)
+                if (k & (c > 150)).sum() * vox_ml > 30:
+                    return k
+            return None
 
         right, left = kidney_of(X < xmid), kidney_of(X >= xmid)
         zc = lambda m: np.flatnonzero(m.any(axis=(1, 2))).mean()
-        if right is not None and left is not None and abs(zc(right) - zc(left)) > mm(60, sz):
-            # les deux reins sont à peu près à la même hauteur : le candidat le moins captant est refait dans la bande de l'autre
-            big, small = (right, left) if p[right].max() >= p[left].max() else (left, right)
+        apart = right is not None and left is not None and abs(zc(right) - zc(left)) > mm(60, sz)
+        if apart or (right is None) != (left is None):
+            # les deux reins sont à peu près à la même hauteur : le candidat manquant, ou le moins captant s'ils sont trop
+            # écartés, est (re)cherché dans la bande de l'autre (une zone fixante voisine, au-dessus, ne le masque plus)
+            if apart:
+                big, small = (right, left) if p[right].max() >= p[left].max() else (left, right)
+            else:
+                big, small = (right, left) if left is None else (left, right)
             band = np.zeros(c.shape, bool)
             band[zr(zc(big) - mm(60, sz), zc(big) + mm(60, sz))] = True
             redo = kidney_of(X >= xmid if small is left else X < xmid, band)
             right, left = (big, redo) if big is right else (redo, big)
+        if (right is None) != (left is None):
+            # rein manquant qui fixe peu le FDG : le parenchyme rehaussé seul, à la hauteur de l'autre
+            other = right if left is None else left
+            side = X >= xmid if left is None else X < xmid
+            z = zc(other)
+            band = np.zeros(c.shape, bool)
+            band[zr(z - mm(60, sz), z + mm(60, sz))] = True
+            k = _largest(ndimage.binary_opening(kg & side & band & (c > 150) & (c < 300)))
+            if k.sum() * vox_ml > 30:
+                k = ndimage.binary_dilation(k, iterations=2, mask=k | ((c > 100) & (c < 300) & ~bone & kz & side & (lab == 0)))
+                right, left = (other, k) if left is None else (k, other)
         for k, oid in ((right, 6), (left, 7)):
             if k is not None:
                 put(k, oid)

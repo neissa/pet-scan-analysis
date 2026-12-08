@@ -121,6 +121,15 @@
     <button id="open" type="button" hidden>Afficher</button>
   </div>
   </details>
+  <details class="subsec" id="travaux">
+    <summary>Travail enregistré</summary>
+    <div class="btns">
+      <button id="wsave" type="button">Enregistrer sous…</button>
+      <button id="wload" type="button">Ouvrir un travail…</button>
+    </div>
+    <p id="wmsg" class="hint" role="status" aria-live="polite"></p>
+    <p class="hint">Un fichier .netscan : séances, réglages, décalages, mesures et choix ✓. Les dossiers DICOM y sont notés relativement à lui (images non copiées).</p>
+  </details>
   <form method="dialog" class="ux2-actions"><button>Fermer</button></form>
 </dialog>
 
@@ -301,8 +310,11 @@
     <section class="pane" role="tabpanel" id="pane-image" aria-labelledby="tab-image" tabindex="0">
     <details class="sec" open>
       <summary>Affichage</summary>
-      <label class="row" id="petbox" hidden><span>Série TEP</span>
-        <select id="petsel" title="Reconstruction analysée, retenue pour toutes les séances : des reconstructions différentes ne se comparent pas"></select></label>
+      <div id="petbox" hidden>
+        <label class="row"><span>Série TEP</span>
+          <select id="petsel" title="Reconstruction analysée, retenue pour toutes les séances : des reconstructions différentes ne se comparent pas"></select></label>
+        <div id="petaide"></div>
+      </div>
       <div id="fz">
         <!-- le mode d'affichage (fusion / TEP / CT) se déduit des couches cochées ; le select reste l'état lu par le reste de la page -->
         <select id="mode" hidden aria-hidden="true"><option value="fusion"></option><option value="pet"></option><option value="ct"></option></select>
@@ -355,8 +367,9 @@
         <input type="checkbox" id="orgs" disabled> <span>Superposer les organes</span> <span id="orgmsg" role="status" style="color: var(--label-3)"></span></label>
       <div id="organs" hidden>
         <p class="hint" id="orgmethod" role="status"></p>
-        <div class="btns"><button type="button" id="orgrules">Recalculer (règles)</button>
-          <button type="button" id="orgts">Recalculer avec TotalSegmentator</button></div>
+        <div class="btns presets" role="group" aria-label="Représentation des organes, pour toutes les séances"><button type="button" id="orgrules" aria-pressed="false">Règles</button>
+          <button type="button" id="orgts" aria-pressed="false">TotalSegmentator</button></div>
+        <p class="hint">Le choix vaut partout et pour toutes les séances.</p>
         <p class="warn" id="orgerr" role="alert" hidden></p>
         <table id="orgtbl" aria-label="Organes segmentés"></table>
         <p class="warn">Approximatif — recherche, pas un dispositif médical.</p>
@@ -506,7 +519,7 @@
       <div id="fcurves"></div>
       <details class="aide" data-aide="mesures"><summary><span aria-hidden="true">ⓘ</span> Comment sont faites les mesures</summary><p class="hint">Mesure aux positions mémorisées, sans seuil global : SUVmax et <abbr title="SUV normalisé sur la masse maigre (lean body mass), voxel le plus intense">SULmax</abbr> dans 12 mm (voxels de la vessie, des reins, du cœur et du cerveau écartés),
         <abbr title="Moyenne du SUL dans la sphère de 1 cm³ la plus intense : mesure cible de PERCIST">SULpeak</abbr> (1 cm³) et volume à 50 % du max local (au moins foie + 2 écarts-types, sinon « &lt; seuil » ; « non délimitable » si la région fuit).
-        <abbr title="Volume métabolique tumoral (ml) : volume au-dessus du seuil">MTV</abbr> et <abbr title="Glycolyse lésionnelle totale : MTV × SUVmean">TLG</abbr> ne servent à aucun statut. ⚠ excrétion possible : max &gt; 20 ou urine à moins de 20 mm
+        <abbr title="Volume métabolique tumoral (ml) : volume au-dessus du seuil">MTV</abbr> et <abbr title="Glycolyse lésionnelle totale : MTV × SUVmean">TLG</abbr> ne servent à aucun statut. ⚠ excrétion possible : urine à moins de 20 mm, ou max &gt; 20 à moins de 50 mm (partout si reins ou vessie non repérés)
         (vessie, rein, trajet urétéral) ; la lésion reste mesurée.</p></details>
       <div class="btns fbtns"><button id="freport" disabled title="PDF A4 sans identité (dates d'examen seulement) : avis de statut, courbes, tableau de suivi, vignettes, avertissements">Rapport de suivi (PDF)</button></div>
     </details>

@@ -7,3 +7,5 @@ _read = lambda name: (WEB / name).read_text(encoding="utf-8")
 SCRIPTS = re.findall(r'<script src="/([^"]+)"></script>', _read("index.html"))
 PAGE = _read("index.html").replace('<link rel="stylesheet" href="/app.css">\n', f"<style>\n{_read('app.css')}</style>\n")
 PAGE = PAGE.replace("".join(f'<script src="/{n}"></script>\n' for n in SCRIPTS), "<script>\n" + "".join(map(_read, SCRIPTS)) + "</script>\n")
+# un script non remis en ligne ferait passer à vide tous les contrôles « absent de la page »
+assert SCRIPTS and '<script src="/' not in PAGE and "<style>" in PAGE

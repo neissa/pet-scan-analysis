@@ -407,7 +407,7 @@ def _pdf_sections(state, vol, seances, mode, ids, rel, cmap="hot"):
                    [k for k, l in enumerate(les, 1) if max(abs(a - b) for a, b in zip(l["peak"], p)) <= 1]
             sel.append((near[0], les[near[0] - 1]) if near else (None, None))
     cut = sel[:PDF_LESIONS_MAX]
-    png = lambda s, c, p, v, d: thumb_png(thumb_crop(s, c, spacing, p, v, d if d != "—" else None), "axial", max(v, 1.0), cmap)
+    png = lambda s, c, p, v, d: thumb_png(thumb_crop(s, c, spacing, p, v, d if d != "—" else None), "axial", max(v or 0.0, 1.0), cmap)
     flags = lambda l: list(l.get("flags") or []) + ([f"physio ({l['physio']})"] if l.get("physio") else []) + \
         (["excrétion possible"] if l.get("excretion") else [])
     row = lambda k, l: {"n": k, "loc": l.get("organe"), "suv_max": l["suv_max"], "sul_peak": l.get("sul_peak"), "vol_ml": l["mtv_ml"],
@@ -436,7 +436,7 @@ def _pdf_sections(state, vol, seances, mode, ids, rel, cmap="hot"):
                         rows.append(gone(k))
                         continue
                     sb = _add_b([{"peak": l["peak"], "suv_max": l["suv_max"]}], cb["suv"], spacing, rel=rel, native=cb.get("native"))[0]["suv_b"]
-                    rows.append({"n": k, "loc": l.get("organe"), "suv_max": sb, "delta": (sb - l["suv_max"]) / l["suv_max"] * 100 if l["suv_max"] >= 0.5 else None,
+                    rows.append({"n": k, "loc": l.get("organe"), "suv_max": sb, "delta": (sb - l["suv_max"]) / l["suv_max"] * 100 if sb is not None and l["suv_max"] >= 0.5 else None,
                                  "png": png(cb["suv"], cb["ctv"], [p + r for p, r in zip(l["peak"], rel)], sb, d)})
             out.append({"titre": f"Séance B (comparaison) · {d}", "col": f"B {d}", "rows": rows, "total": len(sel), "thumbs": "coupe axiale de B au point de A",
                         "resume": f"SUVmax {_f2(float(cb['suv'].max()))}{statut(d)} ; lésions de A relues dans B : SUVmax à ≤ 12 mm du "

@@ -168,6 +168,67 @@ $("srs-ref").onchange = async () => {  // l'alignement des autres séances repar
   await srsDo("/srs/ref", { id: $("srs-ref").value || null }, "Référence de l'alignement changée : réalignement en cours.");
 };
 $("srs-a").onchange = () => srsRender();  // « Afficher » s'active pour une autre séance que A
+// ===== Travail enregistré dans un fichier : le serveur y met les dossiers, la page ses réglages =====
+const wsay = (t, err) => sayIn("wmsg", t, err);
+const W_FIELDS = ["thrmode", "thr", "volmin", "cmap", "vmax", "alpha", "mixmode", "pct", "tol"];
+const workPage = () => ({ champs: Object.fromEntries(W_FIELDS.map(id => [id, $(id).value])), pet: $("lpet").checked, ct: ctChosen(),
+  split, coupes: SLICES.map(cur), zoom: SLICES.map(v => zoom[v]), off, mesures: ms, val: valMap(), filtre: lesFilter });
+async function workApply(p) {
+  if (p.ct !== curCt) {
+    const b = document.querySelector(`input[name=ctl][value="${CSS.escape(p.ct)}"]`);
+    if (b) { b.checked = true; await $("ctlayers").onchange(); }
+  }
+  $("lpet").checked = p.pet; syncMode();
+  for (const id of W_FIELDS) { $(id).value = p.champs[id]; $(id).sync?.(); }
+  $("alpha2").value = p.champs.alpha; $("alpha2").sync();
+  for (const s of ["A", "B"]) p.off[s].forEach((v, k) => { off[s][k] = v; $(`o${s}${k}`).value = v; $(`o${s}${k}`).sync(); });
+  SLICES.forEach((v, k) => { sliders[v].value = p.coupes[k]; zoom[v] = p.zoom[k]; });
+  syncZoom(zoom.axial.z);
+  ms.splice(0, ms.length, ...p.mesures); showRes();
+  lsSet(valKey(), JSON.stringify(p.val));
+  setLesFilter(p.filtre); syncLesFilter();
+  setSplit(p.split); syncMix(); refresh(); drawAll(); lesions();
+}
+$("wsave").onclick = async () => {
+  if (!shape) return wsay("Rien à enregistrer : affichez d'abord une séance.", true);
+  $("wsave").disabled = true; wsay("Choisissez le fichier dans la fenêtre qui s'ouvre…");
+  const r = await post("/work/save", { page: workPage() }).catch(() => ({ error: OFFLINE }));
+  $("wsave").disabled = false;
+  if (r.error) return wsay(r.error, true);
+  wsay(r.cancelled ? "" : `Travail « ${r.name} » enregistré.`);
+};
+// attend que la séance id de la liste soit lue et qu'aucun chargement de A ne soit en cours
+async function workWait(id) {
+  for (;;) {
+    await srsPoll();
+    const s = srsSt.sessions.find(x => x.id === id);
+    if (!s || s.status === "error" || s.status === "cancelled") throw new Error("Une séance du travail n'a pas pu être lue (voir la liste des séances).");
+    if (s.status === "ready" && !srsAutoA && (await getJson("/status")).status !== "loading") return;
+    await sleep(700);
+  }
+}
+$("wload").onclick = async () => {
+  if (srsSt.sessions.length && !await ux2dConfirm("La liste des séances et les réglages en cours seront remplacés par ceux du travail.",
+                                                  { titre: "Ouvrir un travail", ok: "Choisir le fichier" })) return;
+  $("wload").disabled = true; wsay(""); busy("work", "Ouverture du travail…");
+  try {
+    const r = await post("/work/load", {});
+    if (r.error) throw new Error(r.error);
+    if (r.cancelled) return;
+    await workWait(r.a);
+    if (await srsShowA(r.a) !== "ready") throw new Error("La séance affichée n'a pas pu être chargée.");
+    if (r.b) {
+      await workWait(r.b);
+      const c = await srsPost("/srs/compare", { id: r.b });
+      if (c.error) throw new Error(c.error);
+      await watchCompare();
+    }
+    await workApply(r.page);
+    $("ux2-sessions").close();
+    toast(`Travail « ${r.name} » rechargé.`, { ok: true });
+  } catch (e) { const t = e instanceof TypeError ? OFFLINE : e.message; wsay(t, true); toast(t); }
+  finally { $("wload").disabled = false; busy("work", ""); }
+};
 $("ux2-sessbtn").addEventListener("click", srsPoll);
 $("eopen").addEventListener("click", srsPoll);
 

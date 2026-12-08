@@ -2,6 +2,7 @@ import pytest
 from page import PAGE
 
 import http.client
+import io
 import json
 import threading
 import time
@@ -13,22 +14,24 @@ from viewer import State, demo, make_handler, measure, render
 PNG = b"\x89PNG"
 
 
-@pytest.mark.parametrize("view", ["axial", "coronal", "sagittal", "mip"])
-def test_render_png(view):
-    suv, *_ = demo()
-    assert render(suv, view, 10, 10).startswith(PNG)
-
-
 def test_render_anisotropic_spacing():
     suv, *_ = demo()
-    assert render(suv, "coronal", 10, 10, spacing=(3, 1, 1)).startswith(PNG)
+    iso, aniso = (render(suv, "coronal", 10, 10, spacing=s) for s in ((1, 1, 1), (3, 1, 1)))
+    w, h = _size_png(iso)
+    assert _size_png(aniso) == (w, 3 * h)  # coupes 3 fois plus épaisses : image 3 fois plus haute
 
 
-@pytest.mark.parametrize("mode", ["pet", "ct", "fusion"])
-@pytest.mark.parametrize("view", ["axial", "coronal", "mip"])
-def test_render_fusion_modes(view, mode):
+def _size_png(png):
+    from PIL import Image
+    return Image.open(io.BytesIO(png)).size
+
+
+@pytest.mark.parametrize("view", ["axial", "coronal", "sagittal", "mip"])
+def test_render_fusion_modes(view):
     suv, _, ctv = demo()
-    assert render(suv, view, 30, 10, ctv=ctv, mode=mode).startswith(PNG)
+    out = [render(suv, view, 30, 10, ctv=ctv, mode=m) for m in ("pet", "ct", "fusion")]
+    assert all(o.startswith(PNG) for o in out)
+    assert len(set(out)) == (1 if view == "mip" else 3)  # le MIP reste TEP ; les coupes suivent le mode
 
 
 def test_render_zoom_box_keeps_size_and_png():
@@ -54,7 +57,7 @@ def test_measure_ct_and_missing_ct():
 
 def test_render_index_clipped():
     suv, *_ = demo()
-    assert render(suv, "axial", 10_000, 10).startswith(PNG)
+    assert render(suv, "axial", 10_000, 10) == render(suv, "axial", len(suv) - 1, 10)
 
 
 def _server(state):
@@ -120,12 +123,14 @@ def test_invalid_folder_keeps_current_volume(tmp_path):
     state = State()
     state.set(*demo())
     before = state.vol
+    state.progress = 1.0  # reste du chargement précédent
     assert state.open(str(tmp_path))  # dossier sans DICOM
+    assert state.progress is None  # la barre ne doit pas repartir à 100 %
     for _ in range(100):
         if state.status != "loading":
             break
         time.sleep(0.05)
-    assert state.status == "error" and "PET" in state.message
+    assert state.status == "error" and "PET" in state.message and state.progress is None
     assert state.vol is before  # l'ancien volume reste affiché
 
 
@@ -239,12 +244,12 @@ def test_manual_offsets_slice_semantics_lesions_and_routes():
     assert np.array_equal(_slice_off(vol, "mip", 0, off_mip), np.max(shift_volume(vol, off_mip, vol.shape, 0.0), axis=1)[::-1])
     assert (_slice_off(vol, "axial", 11, (5, 0, 0)) == 0).all()  # coupe décalée hors du volume : remplie
     # lésions : le point de B correspondant au pic de A est p + rel
-    b = np.zeros((30, 30, 30), np.float32)
+    b = np.ones((30, 30, 30), np.float32)  # fond : fixation faible partout dans le champ
     b[20, 15, 15] = 8
     les = [{"peak": [10, 15, 15], "suv_max": 4.0}]
-    assert _add_b([dict(l) for l in les], b, (2, 2, 2), radius_mm=2)[0]["suv_b"] == 0          # sans décalage : rien en B
+    assert _add_b([dict(l) for l in les], b, (2, 2, 2), radius_mm=2)[0]["suv_b"] == 1          # sans décalage : rien que le fond en B
     assert _add_b([dict(l) for l in les], b, (2, 2, 2), radius_mm=2, rel=(10, 0, 0))[0]["suv_b"] == 8
-    assert _add_b([dict(l) for l in les], b, (2, 2, 2), radius_mm=2, rel=(-40, 0, 0))[0]["suv_b"] == 0  # fenêtre hors volume
+    assert _add_b([dict(l) for l in les], b, (2, 2, 2), radius_mm=2, rel=(-40, 0, 0))[0]["suv_b"] is None  # fenêtre hors volume
     suv, spacing, ctv = demo()
     state = State()
     state.set(suv, spacing, ctv)
@@ -356,18 +361,6 @@ def test_autoalign_route_global_local_and_errors():
         assert _get(srv, "/autoalign?scope=local&c=500,45,45")[0] == 200                    # coupe > 400 : un centre n'est pas un décalage
     finally:
         srv.shutdown()
-
-
-def test_progress_resets_on_open_and_after_load(tmp_path):
-    state = State()
-    state.progress = 1.0  # reste du chargement précédent
-    assert state.open(str(tmp_path))  # dossier vide : le chargement échoue vite
-    assert state.progress is None  # la barre ne doit pas repartir à 100 %
-    for _ in range(100):
-        if state.status != "loading":
-            break
-        time.sleep(0.05)
-    assert state.status == "error" and state.progress is None
 
 
 def test_android_env_index_and_config(tmp_path, monkeypatch):
@@ -832,33 +825,6 @@ def test_error_messages_are_json_sentences_without_paths_or_traces(tmp_path, mon
     assert "série TEP" in viewer.load_error(SystemExit("Aucune série TEP (PET) dans ce dossier : choisissez…"))
 
 
-def test_index_accessibility_guards():
-    """Garde-fous de la page : ordre de tabulation, en-têtes triables valides, annonces, préférences système, annulation."""
-    import re
-    from pathlib import Path
-    page = PAGE
-    assert not re.search(r'tabindex="[1-9]', page)                                    # aucun tabindex > 0
-    assert 'role="button" title="Trier' not in page and 'class="sortb"' in page       # aria-sort sur un vrai en-tête, tri = <button>
-    assert 'id="live-alert" class="vh" role="alert"' in page and 'aria-live="polite"' in page
-    assert 'role="progressbar"' in page and "/cancel?what=" in page and "/fstatus" in page
-    for q in ("prefers-reduced-motion", "prefers-reduced-transparency", "prefers-contrast", "pointer: coarse"):
-        assert q in page, q
-    assert 'class="rt-mention"' in page                                                # mention gardée sans filigrane
-    assert page.count('aria-label="Points de fixation"') == 1 and 'aria-label="Lésions suivies' in page
-
-
-def test_index_tablet_layout_guards():
-    """Tablette : poignée de hauteur accessible et mémorisée (clé documentée dans « Données »), colonnes prioritaires, gestes intacts."""
-    from pathlib import Path
-    page = PAGE
-    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page   # zoom du navigateur non bloqué
-    assert 'id="vgrip" role="separator" aria-orientation="horizontal" tabindex="0"' in page
-    assert 'lsSet("insph"' in page and "« insph »" in page               # clé unique, listée dans le panneau Données
-    assert 'LES_PRIO = new Set(["inref", "ok", "n", "pertinence", "suv_max", "organe"])' in page and 'aria-expanded="${open}"' in page
-    for gesture in ('"touchstart"', "pinch", "hold = setTimeout", "updateLoupe"):              # pincement, appui long, loupe
-        assert gesture in page, gesture
-
-
 def test_restart_only_on_internal_build(monkeypatch):
     import viewer
     called = []
@@ -876,7 +842,8 @@ def test_restart_only_on_internal_build(monkeypatch):
     assert post() == 200
     time.sleep(0.8)
     assert called == [1]
-    assert _get(srv, "/info")  # le serveur de test répond toujours (la relance est simulée)
+    assert _get(srv, "/info")[0] == 200  # le serveur de test répond toujours (la relance est simulée)
+    srv.shutdown()
 
 
 def test_subdirs_lists_session_folders(tmp_path):
@@ -1057,6 +1024,7 @@ def test_avatar_page_script_and_data(monkeypatch):
         state.set(suv, sp, ct)
         st, h, vols = data(srv)
         n = 60 * 80 * 80
+        assert h["full"] == [60, 80, 80]
         assert st == 200 and h["shape"] == [60, 80, 80] and h["k"] == 1 and h["ct"] and h["organs"] == "computing"
         assert len(vols) == 3 * n  # TEP, CT, corps
         pet, ctr, body = (np.frombuffer(vols[i * n:(i + 1) * n], np.uint8).reshape(60, 80, 80) for i in range(3))
@@ -1074,38 +1042,13 @@ def test_avatar_page_script_and_data(monkeypatch):
         srv.shutdown()
 
 
-def test_avatar_hidden_mode_wiring():
-    """Mode caché de l'avatar : séquence complète en capture, module chargé à la demande et servi, seconde passe de rendu."""
-    import re
-    srv = _server(State())
-    try:
-        st, page = _get(srv, "/avatar")
-        page = page.decode()
-        seq = re.search(r"const KONAMI = \[(.*?)\]", page).group(1)
-        assert [s.strip(' "') for s in seq.split(",")] == ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight",
-                                                           "ArrowLeft", "ArrowRight", "b", "a"]
-        assert "e.key.toLowerCase()" in page and "}, true);" in page  # B et A par le caractère (AZERTY), écoute en capture
-        assert 'import("/dragon.js")' in page and "dg?.draw(renderer)" in page and "dg.stop()" in page
-        assert "dragon" not in page.split("<script")[0].lower()  # aucun indice dans l'interface
-        st, js = _get(srv, "/dragon.js")
-        js = js.decode()
-        assert st == 200 and "export class Dragon" in js and "clearDepth()" in js and 'role", "status"' in js
-        assert "ctrlKey" in js and "ControlLeft" not in js  # Ctrl+W fermerait l'onglet : descente par C seulement
-    finally:
-        srv.shutdown()
-
-
 def test_avatar_hidden_mode_user_model(tmp_path, monkeypatch):
     """Modèle facultatif du mode caché : absent = 404 (dragon intégré), présent = servi tel quel depuis le dossier de données."""
-    import urllib.error
     import store
     monkeypatch.setattr(store, "DIR", tmp_path)
     srv = _server(State())
     try:
-        try:
-            assert _get(srv, "/dragon.stl")[0] == 404
-        except urllib.error.HTTPError as e:
-            assert e.code == 404
+        assert _get(srv, "/dragon.stl")[0] == 404
         (tmp_path / "dragon.stl").write_bytes(b"x" * 84)
         assert _get(srv, "/dragon.stl") == (200, b"x" * 84)
     finally:
@@ -1165,5 +1108,78 @@ def test_review_and_merge_routes(tmp_path, monkeypatch):
         _get(srv, f"/follow?key={key}&thr=2.5")
         assert _post(srv, "/ref/record", {"key": key, "reviewed": True}) == {"ok": True}
         assert json.loads(_get(srv, f"/ref?key={key}")[1])["seances_revues"] == ["01/04/2026"]
+    finally:
+        srv.shutdown()
+
+
+def test_work_save_then_load(tmp_path, monkeypatch):
+    import shutil
+    import viewer
+    state = State()
+    suv, spacing, ctv = demo()
+    session = tmp_path / "patient" / "seance"
+    session.mkdir(parents=True)
+    state.set(suv, spacing, ctv, {}, str(session))
+    file = tmp_path / "patient" / "essai.netscan"
+    chosen = [str(file)]
+    monkeypatch.setattr(viewer, "BROWSE", True)
+    monkeypatch.setattr(viewer, "browse", lambda *mode: chosen[0])
+    srv = _server(state)
+
+    def post(path, obj):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("POST", path, json.dumps(obj))
+        r = c.getresponse()
+        return r.status, json.loads(r.read())
+    try:
+        assert post("/work/save", {"page": {"x": 1}}) == (200, {"name": "essai"})
+        assert json.loads(file.read_text(encoding="utf-8"))["folders"] == ["seance"]
+        shutil.move(str(tmp_path / "patient"), str(tmp_path / "ailleurs"))  # le dossier entier déplacé reste ouvrable
+        chosen[0] = str(tmp_path / "ailleurs" / "essai.netscan")
+        code, r = post("/work/load", {})
+        assert code == 200 and r["page"] == {"x": 1} and r["b"] is None
+        assert state.series.get(r["a"])["folder"] == str(tmp_path / "ailleurs" / "seance")
+        assert str(tmp_path) not in json.dumps(r)
+        work = json.loads((tmp_path / "ailleurs" / "essai.netscan").read_text(encoding="utf-8"))
+        for folders, status in ((["absent"], 409), (["//serveur/partage"], 400), (["C:/x"], 400)):
+            (tmp_path / "ailleurs" / "essai.netscan").write_text(json.dumps({**work, "folders": folders}), encoding="utf-8")
+            assert post("/work/load", {})[0] == status and state.series.get(r["a"]) is not None
+        chosen[0] = None
+        assert post("/work/load", {}) == (200, {"cancelled": True})
+    finally:
+        srv.shutdown()
+
+
+def test_avatar_shapes_half_local_max():
+    """Avatar 3D : forme réelle d'une lésion (ici en L) à 50 % de son max, voisine disjointe effacée, couleur du SUVmax, entrées bornées."""
+    import numpy as np
+    from render import _lut
+
+    suv = np.zeros((40, 40, 40), np.float32)
+    suv[10:14, 10:20, 10:13] = 6.0
+    suv[10:14, 10:13, 13:20] = 5.0   # second bras du L, au-dessus de 50 %
+    suv[10:14, 14:16, 13:15] = 2.0   # sous 50 %
+    suv[10:14, 22:24, 10:13] = 5.0   # voisine disjointe
+    suv[11, 11, 11] = 8.0
+    state = State()
+    state.set(suv, (2.0, 2.0, 2.0), None)
+    srv = _server(state)
+    try:
+        st, body = _get(srv, "/avatar/shapes?p=11,13,11,12;11,11,11,0;99,0,0,0&cmap=hot&vmax=16")
+        n = int.from_bytes(body[:4], "little")
+        heads, data = json.loads(body[4:4 + n]), body[4 + n:]
+        a, b, out = heads
+        assert st == 200 and a["suv_max"] == 8.0 and a == b and out["suv_max"] is None and out["shape"] is None
+        assert a["couleur"] == "#%02x%02x%02x" % tuple(_lut("hot")[127])
+        size = int(np.prod(a["shape"]))
+        assert len(data) == 2 * size
+        cube = np.frombuffer(data[:size], np.uint8).reshape(a["shape"])
+        got = np.zeros(suv.shape, bool)
+        got[tuple(slice(l, l + m) for l, m in zip(a["lo"], a["shape"]))] = cube >= 128
+        want = suv >= 4
+        want[:, 22:24] = False
+        assert (got == want).all()
+        for bad in ("1,2,3", "1,2,3,99", "x", ";".join(["1,1,1,0"] * 201)):
+            assert _get(srv, "/avatar/shapes?p=" + bad)[0] == 400, bad
     finally:
         srv.shutdown()

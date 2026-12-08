@@ -28,6 +28,7 @@ async function start() {
   if (info.stale !== false && $("stale").hidden) { $("stale").hidden = false; toast($("stale").textContent + " Sinon, certaines fonctions (dont l'évolution) répondent « Adresse inconnue »."); }
   browseOk = !!info.browse;  // sélecteur de dossier natif disponible côté serveur (tkinter)
   $("sfolder").readOnly = browseOk || !!window.PetScanAndroid;
+  $("travaux").hidden = !browseOk;  // enregistrer ou ouvrir un travail passe par la boîte de fichier native
   syncCalc(!!info.calc_cache, !!info.calc_cache_forced_off);
   srsPoll();  // liste des séances (aussi pour l'export PDF)
   if (!info.loaded) { showEmpty(info.recent || []); return watch(); }
@@ -126,7 +127,9 @@ async function build(info) {
     `<p class="hint">Le curseur d'angle (ou la molette sur le MIP, 10° par cran) fait tourner le MIP de A autour de l'axe vertical ; B et le mix restent de face.</p></div>`;
   $("play").onclick = togglePlay;
   $("avatarbtn").onclick = () => {  // mêmes lésions que la page : seuil, volume mini, zones exclues, choix de validation (clé dans le fragment, non envoyée au serveur)
-    $("avatarfr").src = `/avatar?thr=${$("thrmode").value === "percist" && percist.ref ? "percist" : encodeURIComponent($("thr").value)}&vmin=${parseFloat($("volmin").value) || 0}${exclQ()}#${encodeURIComponent(valKey())}`;
+    $("avatarfr").src = `/avatar?thr=${$("thrmode").value === "percist" && percist.ref ? "percist" : encodeURIComponent($("thr").value)}&vmin=${parseFloat($("volmin").value) || 0}${exclQ()}` +
+      // mêmes palette, fenêtre SUV, couches et opacité que les coupes de la page (onglet Image)
+      `&cmap=${$("cmap").value}&vmax=${$("vmax").value}&mode=${$("mode").value}&alpha=${$("alpha").value}&organs=${$("orgs").checked ? 1 : 0}#${encodeURIComponent(valKey())}`;
     $("avatardlg").showModal();
   };
   for (const z of document.querySelectorAll(".zoomr")) z.oninput = () => setZoom(+z.value);
@@ -169,20 +172,32 @@ async function build(info) {
   watchCompare();
 }
 
-// Série TEP : proposée seulement si le dossier a plusieurs reconstructions ; le choix vaut pour toutes les séances
+// Série TEP : sa reconstruction est toujours annoncée ; au choix s'il y en a plusieurs, et ce choix vaut pour toutes les séances
+const PET_AIDE = "Les mêmes données brutes peuvent être reconstruites de plusieurs façons ; l'image et les SUV changent." +
+  "<br><b>OSEM</b> (GE : VPHD, VUE Point HD) : méthode itérative classique, arrêtée après quelques itérations puis lissée ; " +
+  "la plus répandue dans les publications, mais le SUVmax y est sensible au bruit." +
+  "<br><b>VPHDS</b>, VPFX… : OSEM avec correction de la résolution (le S : SharpIR) ou temps de vol (FX) : petits foyers plus nets, SUVmax souvent plus haut." +
+  "<br><b>Q.Clear</b> (BSREM, code QCHD) : itère jusqu'à convergence en pénalisant le bruit ; la force du lissage (β, par exemple 850) " +
+  "change les SUV : plus β est grand, plus l'image est lisse et le SUVmax bas." +
+  "<br><b>DL</b> (HPDL…) : traitement par apprentissage profond ajouté à la reconstruction (Precision DL chez GE)." +
+  "<br><b>À retenir</b> : entre deux reconstructions d'une même séance, le SUVmax peut différer de plus de 20 %. " +
+  "Comparez les dates d'un suivi avec la même reconstruction.";
 let curRecon = "";
 async function loadPetSeries() {
   $("petbox").hidden = true;
   const r = await getJson("/petseries");
-  if (!r.choices || r.choices.length < 2) return;
+  if (!r.choices || !r.choices.length) return;  // démo, dossier déplacé
   curRecon = r.current;
-  $("petsel").replaceChildren(...r.choices.map(c => new Option(c.desc, c.recon, false, c.recon === curRecon)));
+  $("petsel").replaceChildren(...r.choices.map(c => new Option(c.recon && c.recon !== c.desc ? `${c.desc} (${c.recon})` : c.desc, c.recon, false, c.recon === curRecon)));
+  $("petsel").disabled = r.choices.length < 2;
+  $("petaide").innerHTML = aide("pet-recon", PET_AIDE, "Différences entre les reconstructions");
   $("petbox").hidden = false;
 }
 $("petsel").onchange = async () => {
   const r = await getJson("/petseries?recon=" + encodeURIComponent($("petsel").value));
   if (r.error || r.started === false) { toast(r.error || LOAD_BUSY); $("petsel").value = curRecon; return; }
-  toast("Série TEP changée : la liste des séances est vidée, rajoutez-les ; remesurez les dates déjà enregistrées.", { ok: true });
+  toast("Série TEP changée : les séances de la liste sont relues ; remesurez les dates déjà enregistrées.", { ok: true });
+  srsPoll();
   await watch();
 };
 
@@ -468,14 +483,16 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
   }
   if (my === orgToken) busy("organs", "");
 }
-// Méthode qui a produit les organes affichés, et recalcul à la demande (les précédents restent jusqu'au résultat).
+// Représentation affichée (bouton enfoncé) et choix pour toutes les séances (les organes actuels restent jusqu'au résultat).
 function showOrgMethod(r) {
   const job = r.job, busy = !!(job && job.running);
   $("orgmethod").textContent = busy ? (job.method === "totalseg" ?
     "Calcul TotalSegmentator en cours : plusieurs minutes, bien davantage sans carte graphique. Les organes actuels restent affichés." :
-    "Recalcul par les règles en cours…") : `Méthode : ${r.method === "totalseg" ? "TotalSegmentator" : "règles (rapide, approximatif)"}` +
+    "Calcul par les règles en cours…") : `Méthode : ${r.method === "totalseg" ? "TotalSegmentator" : "règles (rapide, approximatif)"}` +
     (r.method === "totalseg" && job && job.device ? job.device === "gpu" ? ", calculé sur la carte graphique" :
-      ", calculé sur le processeur (carte graphique non détectée)" : "");
+      ", calculé sur le processeur (carte graphique non détectée)" : "") +
+    (r.pref === "totalseg" && !r.totalseg ? " ; TotalSegmentator est choisi mais introuvable" : "");
+  if (r.method) { $("orgrules").setAttribute("aria-pressed", r.method === "regles"); $("orgts").setAttribute("aria-pressed", r.method === "totalseg"); }
   $("orgrules").disabled = $("orgts").disabled = busy;
   $("orgerr").textContent = (job && job.error) || ""; $("orgerr").hidden = !$("orgerr").textContent;
 }
@@ -493,9 +510,8 @@ async function watchOrgJob(my) {
 async function computeOrgans(method) {
   const res = await postJson(`/organs/compute?method=${method}`, {}), j = await res.json().catch(() => ({}));
   if (j.guide) return openTsGuide();
-  if (!res.ok) { $("orgerr").textContent = j.error || "Recalcul impossible."; $("orgerr").hidden = false; return; }
-  showOrgMethod({ job: { method, running: true } });
-  watchOrgJob(orgToken);
+  if (!res.ok) { $("orgerr").textContent = j.error || "Changement impossible."; $("orgerr").hidden = false; return; }
+  watchOrgans(true);  // relit /organs : représentation affichée, ou calcul en cours à suivre
 }
 async function openTsGuide() {
   const g = await getJson("/organs/guide");
@@ -516,7 +532,7 @@ $("orgrules").onclick = () => computeOrgans("regles");
 $("orgts").onclick = () => computeOrgans("totalseg");
 $("tscheck").onclick = async () => {
   const g = await getJson("/organs/guide");
-  $("tsmsg").textContent = g.available ? "TotalSegmentator détecté : fermez ce guide et lancez le recalcul." :
+  $("tsmsg").textContent = g.available ? "TotalSegmentator détecté : fermez ce guide et choisissez TotalSegmentator." :
     "Toujours introuvable : vérifiez que chaque commande s'est terminée sans erreur.";
 };
 

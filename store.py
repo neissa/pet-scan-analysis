@@ -1,4 +1,5 @@
 """Seul stockage sur disque de l'appli : un dossier dédié (réglages, dossiers récents, cartes de lésions de référence).
+Seule exception : le travail que l'utilisateur enregistre lui-même, dans le fichier qu'il choisit.
 Patients pseudonymisés : un patient = empreinte SHA-256 (sel aléatoire local) de l'identifiant + date de naissance ;
 jamais de nom, d'identifiant ni de date de naissance en clair. Tout se supprime depuis le panneau « Données ».
 
@@ -200,6 +201,15 @@ def export_map(key, dossier=False):
     if dossier:
         out["dossier"] = re.split(r"[\\/]", str(m.get("folder") or "").rstrip("\\/"))[-1]
     return out
+
+
+def save_work(path, w):
+    """Travail enregistré là où l'utilisateur l'a choisi (boîte native), donc hors du dossier de données et en clair."""
+    _put(Path(path), json.dumps(w, ensure_ascii=False, indent=1).encode("utf-8"), None)
+
+
+def load_work(path):
+    return json.loads(Path(path).read_bytes())
 
 
 def _ref_id(pid):

@@ -56,7 +56,7 @@ def _acq(a, b, d):
     return out
 
 
-def _date(d, e, r0, base, valid, warns):
+def _date(d, e, r0, base, valid, warns, units=()):
     bv, cv = base["values"], e["values"]
     use, excl = [], []
     for l in valid:
@@ -91,7 +91,7 @@ def _date(d, e, r0, base, valid, warns):
         tb, tc = pick([(n, vb) for n, vb, _ in use], key), pick(cur, key)
         warns.append(f"{d} : cible de moins de 1 ml, SULpeak non fiable : SULmax utilisé")
     b, c = tb[1][key], tc[1][key]
-    dabs, dpct = c - b, ((c - b) / b * 100 if b > 0 else 0.0)
+    dabs, dpct = round(c - b, 6), (round((c - b) / b * 100, 6) if b > 0 else 0.0)  # 2,4 - 1,6 doit valoir 0,8
     lb, lv = base.get("liver"), e.get("liver")
     if lb and lv and abs(lv["mean"] - lb["mean"]) > max(0.2 * lb["mean"], 0.3):
         warns.append(f"{d} : référence foie variable ({f2(lb['mean'])} → {f2(lv['mean'])}), comparaison fragile")
@@ -103,9 +103,19 @@ def _date(d, e, r0, base, valid, warns):
         warns.append(f"Cible de référence sous le seuil de mesurabilité PERCIST ({f2(1.5 * lb['mean'] + 2 * lb['sd'])})")
     if any(WIN in v["flags"] for _, vb, vc in use for v in (vb, vc) if v):
         warns.append(f"{d} : volume « limité à la fenêtre » pour au moins une lésion (croissance non évaluée pour elle)")
-    grow = [n for n, vb, vc in use if vc and WIN not in vb["flags"] + vc["flags"] and None not in (vb["vol_ml"], vc["vol_ml"])
-            and vc["vol_ml"] >= 1.75 * vb["vol_ml"] and vc["vol_ml"] - vb["vol_ml"] >= 1.0]
+    big = [(n, vb, vc) for n, vb, vc in use if vc and WIN not in vb["flags"] + vc["flags"] and None not in (vb["vol_ml"], vc["vol_ml"])
+           and vc["vol_ml"] >= 1.75 * vb["vol_ml"] and vc["vol_ml"] - vb["vol_ml"] >= 1.0]
+    # PERCIST : l'extension ne vaut progression que sans baisse du SUL (SULmax sous 1 ml, comme pour la cible)
+    down = [n for n, vb, vc in big for k in ["sul_peak" if vb["vol_ml"] >= 1.0 else "sul_max"] if vc[k] < vb[k]]
+    grow = [n for n, _, _ in big if n not in down]
     liver = lv or lb
+    if len(set(units)) > 1:  # SUL d'un côté, SUV poids de l'autre : ni les valeurs ni le foie ne se comparent
+        warns.append(f"{d} : valeurs non comparables à la référence ({units[0]} puis {units[1]})")
+        st = "PMP" if news else "NE"
+        return {**out, "statut": st, "libelle": LIBELLES[st], "texte": f"Unités différentes ({units[0]} puis {units[1]})"
+                + (" ; nouvelle(s) lésion(s) retenue(s) : " + ", ".join(news) if news else "")}
+    if down:
+        warns.append(f"{d} : volume en hausse avec SUL en baisse ({', '.join(down)}) : pas compté comme progression, à examiner")
     if news or grow or (dpct >= 30 and dabs >= 0.8):
         st = "PMP"
     elif liver and max(v[key] for _, v in cur) <= liver["mean"]:
@@ -121,7 +131,7 @@ def _date(d, e, r0, base, valid, warns):
     if news:
         txt += " ; nouvelle(s) lésion(s) retenue(s) : " + ", ".join(news)
     if grow:
-        txt += " ; croissance nette (volume ≥ +75 % et ≥ +1 ml) : " + ", ".join(grow)
+        txt += " ; croissance nette (volume ≥ +75 % et ≥ +1 ml, sans baisse du SUL) : " + ", ".join(grow)
     return {**out, "statut": st, "libelle": LIBELLES[st], "metrique": unit, "reference": [tb[0], b], "cible": [tc[0], c],
             "variation_pct": dpct, "variation_abs": dabs, "croissance": grow, "texte": txt,
             "_t": {k: max(v[k] for _, v in cur) for k in ("sul_peak", "sul_max")}}
@@ -156,7 +166,7 @@ def compare(ref, dates, ctx):
     for d, e in dates.items():
         if d != r0:
             warns += _acq(base.get("acq"), e.get("acq"), d)
-            x = _date(d, e, r0, base, valid, warns)
+            x = _date(d, e, r0, base, valid, warns, [u.get("unit") or ref.get("unit") for u in (base, e)])
             t = x.pop("_t", None)
             if t and date_key(d) > date_key(r0):  # nadir : depuis la référence incluse
                 _nadir(x, hist, warns)

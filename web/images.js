@@ -420,7 +420,7 @@ function renderLesions() {
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${fx(l.sul_peak, 2)}</td>${percist.sul !== false ? `<td>${fx(l.sul_max, 2)}</td>` : ""}<td>${fx(l.suv_max, 2)}</td>` +
       `<td>${fx(l.suv_mean, 2)}</td><td>${fx(l.mtv_ml, 1)}</td><td>${fx(l.tlg, 1)}</td>` +
-      (cc ? `<td>${fx(l.suv_b, 2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("") +
+      (cc ? `<td>${l.suv_b == null ? "hors champ" : fx(l.suv_b, 2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("") +
     // état vide : rien au-dessus du seuil, ou tout masqué par le filtre / le volume minimum
     (rows.length ? "" : `<tr><td class="hint" colspan="${cols.length + 2}">${!lesionList.length ? "Aucun point au-dessus du seuil : baissez le seuil (⚙)"
       : `${lesionList.length} point${lesionList.length > 1 ? "s" : ""} masqué${lesionList.length > 1 ? "s" : ""} par le filtre de pertinence ou le volume minimum`}</td></tr>`);

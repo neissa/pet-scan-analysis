@@ -34,6 +34,6 @@ jobs:
         if: matrix.apk
         run: pip install "numpy==1.23.*" "scipy==1.8.1" "matplotlib==3.6.*"
       - name: Installation du projet et de pytest
-        run: pip install -e . pytest
+        run: pip install -e ".[chiffrement]" pytest
       - name: Tests
         run: pytest -q

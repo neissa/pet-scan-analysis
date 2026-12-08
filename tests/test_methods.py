@@ -21,8 +21,8 @@ def les(i, since=R, status="valide"):
     return {"id": i, "name": i, "status": status, "since": since}
 
 
-def run(lesions, ref_vals, cur_vals, liver=LIV, acq=ACQ, unit="SUL"):
-    dates = {R: {"values": ref_vals, "acq": ACQ, "liver": LIV, "unit": "SUL"},
+def run(lesions, ref_vals, cur_vals, liver=LIV, acq=ACQ, unit="SUL", ref_unit="SUL"):
+    dates = {R: {"values": ref_vals, "acq": ACQ, "liver": LIV, "unit": ref_unit},
              D: {"values": cur_vals, "acq": acq, "liver": liver, "unit": unit}}
     return compare({"date": R, "lesions": lesions, "unit": "SUL"}, dates, {})
 
@@ -94,9 +94,22 @@ def test_croissance_nette_et_fenetre():
     assert r["statut"] == "MMS" and any("limité à la fenêtre" in w for w in r["avertissements"])
 
 
+@pytest.mark.parametrize("before, after, statut", [
+    (v(10, vol=2.0), v(5, vol=5.0), "RMP"),    # PERCIST : l'extension ne compte que sans baisse du SUL
+    (v(10, vol=2.0), v(9.9, vol=5.0), "MMS"),
+    (v(5, vol=0.5, mx=8), v(4, vol=2.0, mx=9), "PMP"),   # moins de 1 ml à la référence : SULmax, pas SULpeak
+    (v(4, vol=0.5, mx=9), v(5, vol=2.0, mx=8), "MMS"),
+])
+def test_croissance_de_volume_sans_baisse_du_sul(before, after, statut):
+    r = run([les("L1")], {"L1": before}, {"L1": after})
+    d = r["details"][0]
+    assert d["statut"] == statut and d["croissance"] == (["L1"] if statut == "PMP" else [])
+    assert any("SUL en baisse" in w for w in r["avertissements"]) == (statut != "PMP")  # la croissance reste signalée
+
+
 def test_sulmax_de_repli_et_avertissements():
     r = run([les("L1")], {"L1": v(5, vol=0.3, mx=8)}, {"L1": v(4, vol=0.3, mx=4)}, liver=None,
-            acq={**ACQ, "Activité injectée": "400 MBq", "Incorporation": "90 min", "Machine": "Autre"}, unit="SUV")
+            acq={**ACQ, "Activité injectée": "400 MBq", "Incorporation": "90 min", "Machine": "Autre"}, unit="SUV", ref_unit="SUV")
     d, w = r["details"][0], " | ".join(r["avertissements"])
     assert d["metrique"] == "SULmax" and d["reference"][1] == 8 and r["statut"] == "RMP"
     for s in ("SULpeak non fiable", "SUL de repli", "référence foie absente", "activité injectée", "incorporation", "machine"):

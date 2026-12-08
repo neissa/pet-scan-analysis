@@ -3,11 +3,18 @@ import sys
 
 
 def _ask_folder():
-    """Sous-processus de `browse` : boîte native de choix de dossier ; le chemin choisi part sur la sortie standard."""
+    """Sous-processus de `browse` : boîte native (dossier, ou fichier de travail avec --save / --load) ; le chemin choisi part
+    sur la sortie standard."""
     import tkinter as tk
     from tkinter import filedialog
     r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
-    print(filedialog.askdirectory(title="Dossier DICOM"))
+    kw = {"filetypes": [("Travail NETScan", "*.netscan")], "defaultextension": ".netscan"}
+    if "--save" in sys.argv:
+        print(filedialog.asksaveasfilename(title="Enregistrer le travail", **kw))
+    elif "--load" in sys.argv:
+        print(filedialog.askopenfilename(title="Ouvrir un travail", **kw))
+    else:
+        print(filedialog.askdirectory(title="Dossier DICOM"))
 
 
 # Avant les imports lourds (numpy, scipy, matplotlib, pydicom : ≈ 2 s, bien plus pour l'appli packagée sous Windows) : sans
@@ -55,7 +62,7 @@ from nodes import detect_nodes, node_at
 from organs import ORGANS, _body, segment_organs
 from patient import pet_files_of, read_patient_info, read_patient_sul, read_sul
 from petscan import (warm_pool, _scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
-                     _seg_dist, HEAD_MM, excluder, measure_at, measure_region, measure_tolerance, n_workers, sul_info, ureter_paths)
+                     _seg_dist, HEAD_MM, excluder, lesion_shape, measure_at, measure_region, measure_tolerance, n_workers, sul_info, ureter_paths)
 import followup
 from followup import NO_REF, _cmap, _view, _vmax, to_mm
 import relevance
@@ -81,6 +88,15 @@ def _pet_pref():
 
 
 petscan.pet_pref = _pet_pref
+
+
+def _org_pref():
+    """Réglage `org_method` : représentation des organes choisie ("regles" ou "totalseg"), pour toutes les séances ; "" sans choix."""
+    try:
+        m = store.config().get("org_method")
+    except store.Locked:
+        return ""
+    return m if m in ("regles", "totalseg") else ""
 # routes GET qui changent l'état : refusées si la requête vient d'un autre site (Sec-Fetch-Site)
 MUTATING_GET = ("/open", "/browse", "/subdirs", "/ctseries", "/petseries","/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow", "/cancel")
 _STARTED = time.time()
@@ -157,11 +173,33 @@ def avatar_data(state, vol):
         parts += [ct, np.rint(soft * 255).astype(np.uint8)]
         if org:
             parts.append(vol_org[::k, ::k, ::k][:n[0], :n[1], :n[2]].astype(np.uint8))
-    head = json.dumps({"shape": list(n), "spacing": [float(s) * k for s in spacing], "k": k, "suv_step": SUV_STEP,
+    head = json.dumps({"shape": list(n), "full": list(suv.shape), "spacing": [float(s) * k for s in spacing], "k": k, "suv_step": SUV_STEP,
                        "ct_lo": CT_LO, "ct_step": CT_STEP, "ct": ct is not None,
                        "organs": "unavailable" if ct is None else "ready" if org else "computing",
                        "organes": {i: {"nom": nm, "couleur": c} for i, (nm, c) in names.items()}, "os": list(bones)}).encode()
     return len(head).to_bytes(4, "little") + head + b"".join(p.tobytes() for p in parts)
+
+
+def avatar_shapes(state, vol, q):
+    """Formes des lésions de l'avatar 3D. p = « z,y,x,r;… » (voxels pleine résolution, r : rayon du max local en mm), au plus
+    200 ; en-tête JSON comme `avatar_data` (par point : SUVmax, couleur de ce SUVmax dans la palette et la fenêtre de la page,
+    coin et forme du cube de `lesion_shape`, None si non délimitable) puis les cubes uint8. ValueError si p est invalide."""
+    suv, spacing = vol[:2]
+    pts = [[int(c) for c in p.split(",")] for p in q.get("p", "").split(";") if p]
+    if len(pts) > 200 or any(len(p) != 4 or not 0 <= p[3] <= 30 for p in pts):
+        raise ValueError("points invalides")
+    org = state.organs
+    labels = org[0] if org is not None and state.vol is vol and org[0].shape == suv.shape else None
+    lut, vmax = _lut(_cmap(q, "jet")), _vmax(q) or 10.0
+    heads, cubes = [], []
+    for *pos, r in pts:
+        top, lo, cube = lesion_shape(suv, spacing, pos, labels, r)
+        color = None if top is None else "#%02x%02x%02x" % tuple(lut[int(min(max(top / vmax, 0), 1) * 255)])
+        heads.append({"suv_max": top, "couleur": color, "lo": lo, "shape": None if cube is None else list(cube.shape)})
+        if cube is not None:
+            cubes.append(cube.tobytes())
+    head = json.dumps(heads).encode()
+    return len(head).to_bytes(4, "little") + head + b"".join(cubes)
 
 
 CACHE_MB = int(os.environ.get("PETSCAN_CACHE_MB") or 1024)  # cache d'images rendues, en Mo (option --cache-mb)
@@ -204,10 +242,10 @@ def pdf_options(req):
     return list(dict.fromkeys(se)), le["mode"], ids
 
 
-def browse():
-    """Sélecteur de dossier natif (tkinter, dans un sous-processus car il veut le thread principal) ; None si annulé.
+def browse(*mode):
+    """Sélecteur de dossier (ou de fichier : "--save", "--load") natif (tkinter, dans un sous-processus car il veut le thread principal) ; None si annulé.
     Le sous-processus relance ce programme avec --browse (application packagée : sys.executable est l'exécutable lui-même)."""
-    cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else [__file__]) + ["--browse"]
+    cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else [__file__]) + ["--browse", *mode]
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=300).stdout.strip() or None
     except (OSError, subprocess.TimeoutExpired):
@@ -380,7 +418,10 @@ class State:
         fp = calc_cache.fingerprint(vol[4], uid)  # None : cache disque inactif
         self.cache_fp = (vol, fp)
         try:
-            res = calc_cache.load_organs(vol[4], fp)
+            pref = _org_pref()
+            res = calc_cache.load_organs(vol[4], fp, pref or None)
+            if res is None and pref == "totalseg":  # pas encore calculé sur cette séance : les règles en attendant
+                res = calc_cache.load_organs(vol[4], fp, "regles")
             if res is None:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
                 calc_cache.save_organs(vol[4], fp, res)
@@ -389,10 +430,17 @@ class State:
         cache[uid] = res
         if self.vol is vol:  # le volume n'a pas changé pendant le calcul
             self.organs = res
+            self.follow_pref()
         try:
             self.nodes_of(vol, res[0])  # ganglions candidats, gardés avec ces organes (la page n'attend pas)
         except Exception:
             pass
+
+    def follow_pref(self):
+        """Met les organes affichés sur la représentation choisie, en arrière-plan."""
+        pref, org = _org_pref(), self.organs
+        if pref and org is not None and pref != calc_cache.method_of(org) and (pref == "regles" or totalseg.python()):
+            self.recompute_organs(pref)  # refusé si un calcul tourne déjà : repris à sa fin
 
     def recompute_organs(self, method):
         """Remplace les organes affichés en les recalculant par `method` ("regles" ou "totalseg"), en arrière-plan ;
@@ -436,6 +484,9 @@ class State:
             job["error"] = "Recalcul des organes impossible sur cette séance."
         finally:
             job["running"] = False
+            # séance changée pendant le calcul : elle suit à son tour ; pas de nouvel essai après un échec sur la même
+            if not job["error"] or (self.vol[4], self.cts["uid"] if self.cts else None) != (job["folder"], job["uid"]):
+                self.follow_pref()
 
     def _body_of(self, vol):
         """Masque du corps au pas 2 de la séance vol (CT requis), calculé une fois pour les organes et pour les ganglions."""
@@ -542,6 +593,8 @@ class State:
         self.organs = self._orgcache.get(uid)
         if self.organs is None:
             threading.Thread(target=self._organs, args=(self.vol, uid), daemon=True).start()
+        else:
+            self.follow_pref()
 
     def _reload_ct(self, uid):
         vol, cts, cache = self.vol, self.cts, self._ctcache
@@ -800,6 +853,78 @@ def make_handler(state):
         def _get_data_calc(self, q, vol):
             return self._json({"deleted": state.rebuild_calc()})
 
+        def _work_post(self, path):
+            """/work/save {page} : séances (dossiers, référence, A, B) et réglages de la page, dans le fichier choisi par la boîte
+            native, les dossiers étant notés relativement à lui. /work/load {} : refait la liste des séances ; la page affiche
+            ensuite A et B. La page n'envoie ni ne reçoit aucun chemin."""
+            if not store.session_ok(self._token()):
+                return self._locked()
+            se = state.series
+            norm = lambda f: os.path.normcase(os.path.abspath(f))
+            saving = path == "/work/save"
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if not 0 < n <= 2_000_000:
+                    raise ValueError("Travail trop volumineux : retirez des mesures, puis réessayez.")
+                req = json.loads(self.rfile.read(n))
+                vol, cmp = state.vol, state.cmp
+                if saving and (vol is None or not vol[4]):
+                    return self._json({"error": "Rien à enregistrer : affichez d'abord une séance lue depuis un dossier."}, 400)
+                if not saving and state.status == "loading":
+                    return self._json({"error": "Un chargement est déjà en cours : attendez la fin ou annulez-le."}, 409)
+                if not BROWSE:
+                    raise ValueError("Pas de sélecteur de fichier sur cet appareil.")
+                file = browse("--save" if saving else "--load")
+                if not file:
+                    return self._json({"cancelled": True})
+                base = os.path.dirname(os.path.abspath(file))
+                if saving:
+                    folders = [s["folder"] for s in se.items if s["folder"]]
+                    index = {norm(f): i for i, f in enumerate(folders)}
+
+                    def at(f):  # position du dossier dans la liste, ajouté s'il n'y est pas
+                        if norm(f) not in index:
+                            index[norm(f)] = len(folders)
+                            folders.append(f)
+                        return index[norm(f)]
+                    ref = se.get(se.ref_id) if se.ref_id else None
+                    work = {"format": "netscan-travail", "recon": _pet_pref(), "a": at(vol[4]),
+                            "b": at(cmp["folder"]) if cmp and cmp["folder"] else None,
+                            "ref": at(ref["folder"]) if ref and ref["folder"] else None, "page": dict(req["page"])}
+                    try:
+                        work["folders"] = [Path(os.path.relpath(f, base)).as_posix() for f in folders]
+                    except ValueError:  # autre lecteur Windows : pas de chemin relatif possible
+                        raise ValueError("Enregistrez le fichier sur le même disque que les séances : sinon aucun chemin relatif n'est possible.")
+                    store.save_work(file, work)
+                    return self._json({"name": Path(file).stem})
+                w = store.load_work(file)
+                if w["format"] != "netscan-travail":
+                    raise ValueError("Ce fichier n'est pas un travail NETScan.")
+                # fichier venu d'ailleurs : chemins relatifs seulement (un chemin réseau absolu ferait sortir Windows sur le réseau)
+                if any(f.startswith(("/", "\\")) or ":" in f for f in w["folders"]):
+                    raise ValueError("Fichier de travail refusé : il contient un chemin absolu.")
+                folders = [os.path.normpath(os.path.join(base, f)) for f in w["folders"]]
+                missing = sum(not os.path.isdir(f) for f in folders)
+                if missing:  # avant de toucher à la liste en cours
+                    return self._json({"error": f"{missing} dossier(s) DICOM introuvable(s) : gardez le fichier à la même place par rapport aux séances. Rien n'a été changé."}, 409)
+                if w["recon"] != _pet_pref():
+                    store.set_config(pet_recon=w["recon"])  # mêmes SUV qu'à l'enregistrement
+                se.reset()
+                ids = [se.add(f) for f in folders]
+                if w["ref"] is not None:
+                    se.set_ref(ids[w["ref"]])
+                return self._json({"name": Path(file).stem, "a": ids[w["a"]], "b": None if w["b"] is None else ids[w["b"]], "page": w["page"]})
+            except store.Locked:
+                return self._locked()
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return self._json({"error": "Fichier de travail illisible."}, 400)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            except (KeyError, TypeError, IndexError, AttributeError):
+                return self._json({"error": "Fichier de travail ou demande non valide."}, 400)
+            except OSError:
+                return self._json({"error": "Écriture ou lecture du fichier de travail impossible."}, 500)
+
         @route("/data/export")  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
         def _get_data_export(self, q, vol):
             m = store.export_map(q["key"], q.get("dossier") == "1")
@@ -899,6 +1024,10 @@ def make_handler(state):
         def _get_avatar_data(self, q, vol):
             return self._send(avatar_data(state, vol), "application/octet-stream")
 
+        @route("/avatar/shapes", vol=True)
+        def _get_avatar_shapes(self, q, vol):
+            return self._send(avatar_shapes(state, vol, q), "application/octet-stream")
+
         @route("/status")
         def _get_status(self, q, vol):
             return self._json({"status": state.status, "message": state.message, "loaded": vol is not None, "progress": state.progress})
@@ -953,7 +1082,7 @@ def make_handler(state):
             if state.status == "loading":
                 return self._json({"started": False})
             store.set_config(pet_recon=q["recon"])
-            state.series.reset()  # les séances de la liste ont été lues avec l'ancienne préférence
+            state.series.reload()  # les séances de la liste ont été lues avec l'ancienne préférence : relues, pas retirées
             return self._json({"started": state.open(folder)})
 
         @route("/ctseries")
@@ -1119,9 +1248,12 @@ def make_handler(state):
             suv, spacing, ctv, patient, folder = vol
             org = state.organs
             nodes = "unavailable" if ctv is None else "ready" if org and state.nodes_of(vol, org[0], compute=False) is not None else "computing"
-            job = state.job if state.job and state.job["folder"] == folder else None
+            method, pref, job = "totalseg" if org and len(org) > 2 else "regles", _org_pref(), state.job
+            # le calcul d'une autre séance est annoncé si celle-ci l'attend (même représentation à appliquer ensuite)
+            if job and job["folder"] != folder and not (job["running"] and method != pref == job["method"]):
+                job = None
             return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing", "nodes": nodes,
-                               "method": "totalseg" if org and len(org) > 2 else "regles", "totalseg": totalseg.python() is not None,
+                               "method": method, "pref": pref, "totalseg": totalseg.python() is not None,
                                "job": job and {k: job.get(k, "") for k in ("method", "running", "error", "device")},
                                "organes": [dict(id=k, **v) for k, v in (org[1] if org else {}).items()]})
 
@@ -1224,13 +1356,20 @@ def make_handler(state):
             self._json({"ok": True})
             threading.Timer(0.5, _restart).start()
 
-        def _post_organs(self, path):  # recalcul des organes à la demande ; la méthode est le seul paramètre
+        def _post_organs(self, path):  # choix de la représentation des organes (enregistré) ; la méthode est le seul paramètre
+            if not store.session_ok(self._token()):
+                return self._locked()
             method = parse_qs(urlparse(self.path).query).get("method", [""])[0]
             if method not in ("regles", "totalseg"):
                 return self._json({"error": BAD_REQUEST}, 400)
             if method == "totalseg" and totalseg.python() is None:
                 return self._json({"error": "TotalSegmentator n'est pas installé.", "guide": True}, 409)
-            err = state.recompute_organs(method)
+            store.set_config(org_method=method)
+            org, err = state.organs, None
+            if org is None or method != calc_cache.method_of(org):
+                err = state.recompute_organs(method)
+            elif state.job and not state.job["running"]:
+                state.job = None  # déjà affichée : l'erreur d'un essai précédent ne vaut plus
             return self._json({"error": err}, 409) if err else self._json({"ok": True})
 
         def _post_followup(self, path):  # ne demande pas de volume chargé : la carte et l'avis suffisent ; protégé par le verrou comme /avis
@@ -1348,6 +1487,7 @@ def make_handler(state):
             pass
 
     POSTS = {"/organs/compute": H._post_organs, "/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
+             "/work/save": H._work_post, "/work/load": H._work_post,
              **dict.fromkeys(("/ref/define", "/ref/update", "/ref/record"), H._post_vol),
              **dict.fromkeys(("/secu/enable", "/secu/unlock", "/secu/lock", "/secu/disable"), H._secu_post),
              **dict.fromkeys(("/srs/add", "/srs/remove", "/srs/reset", "/srs/ref", "/srs/retry", "/srs/show", "/srs/compare", "/srs/clean"), H._srs_post)}

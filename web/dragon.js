@@ -94,7 +94,7 @@ export class Dragon {
     this.flames = new THREE.Points(geo, new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, uniforms: this.flameU,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     this.flames.frustumCulled = false; this.flames.renderOrder = 1; this.scene.add(this.flames);
-    // commandes propres au mode : C descendre, F flammes, clic gauche maintenu flammes (Ctrl non retenu : Ctrl+W ferme l'onglet)
+    // commandes propres au mode : C descendre (comme Ctrl gauche, lu par la page), F flammes, clic gauche maintenu flammes
     const KEYS = ["KeyC", "KeyF"];
     this.on = [
       [window, "keydown", e => { if (KEYS.includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.keys.add(e.code); } }],
@@ -107,7 +107,7 @@ export class Dragon {
     this.help.setAttribute("role", "status");
     this.help.style.cssText = "position:absolute;left:8px;bottom:28px;max-width:min(70%,520px);padding:6px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:12px";
     host.append(this.help);
-    setTimeout(() => { this.help.textContent = "Mode dragon : Z Q S D ou flèches pour voler, glisser pour orienter, Espace monter, C descendre, Maj accélérer, molette vitesse, clic maintenu ou F pour cracher du feu. Retaper le code pour quitter."; }, 50);
+    setTimeout(() => { this.help.textContent = "Mode dragon : Z Q S D ou flèches pour voler, glisser pour orienter, Espace monter, Ctrl gauche ou C descendre, Maj accélérer, clic maintenu ou F pour cracher du feu. Retaper le code pour quitter."; }, 50);
   }
 
   // remplace le dragon dessiné ici par le modèle de l'utilisateur, s'il existe ; sinon (ou illisible) rien ne change
@@ -156,7 +156,7 @@ export class Dragon {
     const { THREE, camera, dragon: g, L } = this, V = THREE.Vector3, k = c => held.has(c) || this.keys.has(c);
     this.t += dt;
     const f = (k("KeyW") || k("ArrowUp")) - (k("KeyS") || k("ArrowDown")) + hold, r = (k("KeyD") || k("ArrowRight")) - (k("KeyA") || k("ArrowLeft"));
-    const up = k("Space") - k("KeyC"), boost = k("ShiftLeft") || k("ShiftRight") ? 2.5 : 1;
+    const up = k("Space") - (k("KeyC") || k("ControlLeft")), boost = k("ShiftLeft") || k("ShiftRight") ? 2.5 : 1;
     const fw = new V(0, 0, -1).applyQuaternion(camera.quaternion), rt = new V(1, 0, 0).applyQuaternion(camera.quaternion);
     const want = fw.clone().multiplyScalar(f).addScaledVector(rt, r).add(new V(0, up, 0));
     if (want.lengthSq() > 1) want.normalize();

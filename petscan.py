@@ -218,10 +218,17 @@ def load_suv(folder, progress=None):
     if s0.Units != "BQML":
         raise SystemExit(f"Série TEP en unités « {s0.Units} », non prises en charge : exportez-la en Bq/ml (BQML) depuis la console.")
     rp = s0.RadiopharmaceuticalInformationSequence[0]
+    decay = str(s0.get("DecayCorrection", "") or "START").strip().upper()
+    if decay not in ("START", "ADMIN"):
+        raise SystemExit("Série TEP sans correction de la décroissance radioactive : exportez la série corrigée depuis la console.")
     start = min(_seconds(s.AcquisitionTime) for s in slices)  # début du scan
     delay = start - _seconds(rp.RadiopharmaceuticalStartTime)
-    if delay < 0:  # passage de minuit
+    if delay < -43200:  # passage de minuit
         delay += 86400
+    if decay == "ADMIN":  # images déjà ramenées à l'heure d'injection : la dose ne décroît pas une seconde fois
+        delay = 0
+    elif delay < 0:
+        raise SystemExit("Heure d'acquisition antérieure à l'heure d'injection dans les en-têtes : SUV non calculable.")
     f = suv_factor(float(s0.PatientWeight), float(rp.RadionuclideTotalDose),
                    float(rp.RadionuclideHalfLife), delay)
     # float32 : moitié moins de mémoire et de temps de calcul que float64 (500 Mo -> 250 Mo), précision largement suffisante
@@ -580,14 +587,23 @@ def vol_floor(liver, factor=1.0):
     return (liver["mean"] + 2 * liver["sd"]) / factor if liver else VOL_FLOOR_SUV
 
 
+def _urinary_found(labels, spacing, kidney_ml=100):
+    """Les deux reins (≥ kidney_ml chacun) et la vessie sont segmentés, sur tout le volume. Sur examens réels, la segmentation
+    par règles manque parfois un rein : le bassinet (urine à SUV ~100) passerait alors pour une lésion."""
+    n = np.bincount(labels[::2, ::2, ::2].ravel(), minlength=9)  # un voxel sur 8 : assez précis, ~10 fois plus rapide
+    right, left, bladder = (int(n[k]) for k in URINARY)
+    return bool(bladder) and min(right, left) * 8 * float(np.prod(spacing)) / 1000 >= kidney_ml
+
+
 def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm=12, grow_mm=60, pct=50,
-               excr_suv=20, excr_mm=20, floor=VOL_FLOOR_SUV):
+               excr_suv=20, excr_mm=20, hot_mm=50, floor=VOL_FLOOR_SUV):
     """Mesure d'une lésion mémorisée à la position pos (z,y,x), SANS seuil global : SUVmax dans une boule de radius_mm,
     voxels des organes PHYSIO exclus (urine de la vessie, reins, cœur, cerveau) ; volume = voxels connexes >= max(pct % de ce max,
     floor) (fenêtre ±grow_mm) ; vol_ml None si le max ne dépasse pas floor (drapeau BELOW, SULpeak dans la boule de radius_mm) ou si
     la région touche la fenêtre (WINDOW : fuite, non délimitable) ; SULpeak (boule de 1 cm³) dans ce volume ; organes à ≤ 5 mm (« au contact »). Drapeau « excrétion possible »
-    (la lésion reste mesurée) si le max dépasse excr_suv ou si le pic est à moins de excr_mm d'un rein, de la vessie ou
-    d'un trajet urétéral (`ureter_paths`). None si pos est hors du volume."""
+    (la lésion reste mesurée) si le pic est à moins de excr_mm d'un rein, de la vessie ou d'un trajet urétéral
+    (`ureter_paths`), ou si le max dépasse excr_suv à moins de hot_mm d'un rein ou de la vessie, ou n'importe où quand la
+    segmentation n'a pas trouvé les voies urinaires (`_urinary_found`). None si pos est hors du volume."""
     pos = [int(round(p)) for p in pos]
     if not all(0 <= p < n for p, n in zip(pos, suv.shape)):
         return None
@@ -629,16 +645,50 @@ def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm
         if BELOW in out["flags"]:  # pas de contour : contact autour du pic seul
             core = np.zeros_like(region)
             core[pk] = True
-        ring = ndimage.binary_dilation(core, iterations=max(1, round(5 / min(spacing)))) & ~core  # « au contact » : ≤ ~5 mm
+        # « au contact » : ≤ 5 mm en distance réelle (coupes épaisses), et toujours les voxels voisins
+        ring = (ndimage.binary_dilation(core) | (ndimage.distance_transform_edt(~core, sampling=spacing) <= 5)) & ~core
         out["contact"] = [ORGANS[int(k)][0] for k in np.unique(lab[ring]) if int(k) in ORGANS and int(k) not in BONES]
         pmm = np.array(out["peak"], float) * spacing
         uri = np.argwhere(np.isin(lab, URINARY))
-        close = uri.size and float(np.sqrt((((uri - pk) * spacing) ** 2).sum(axis=1).min())) < excr_mm
-        if vmax > excr_suv or close or any(_seg_dist(pmm, a, b) < excr_mm for a, b in ureters):
+        du = float(np.sqrt((((uri - pk) * spacing) ** 2).sum(axis=1).min())) if uri.size else np.inf
+        # une tumeur peut dépasser SUV 20 : l'intensité ne signale que près des voies urinaires (le bassinet et ses cavités
+        # débordent du contour du rein), ou partout si la segmentation ne les a pas trouvées
+        hot = vmax > excr_suv and (du < hot_mm or not _urinary_found(labels, spacing))
+        if du < excr_mm or hot or any(_seg_dist(pmm, a, b) < excr_mm for a, b in ureters):
             out["flags"].append("excrétion possible")
     elif vmax > excr_suv:
         out["flags"].append("excrétion possible")
     return out
+
+
+def lesion_shape(suv, spacing, pos, labels=None, radius_mm=0, grow_mm=60, pct=50):
+    """Forme d'une lésion pour l'avatar 3D : max local (boule de radius_mm autour de pos ; 0 = le voxel pos), puis voxels
+    connexes >= pct % de ce max, sans plancher (PHYSIO exclus et fenêtre ±grow_mm comme `measure_at`).
+    Renvoie (max, coin (z, y, x), cube uint8 : SUV / max × 255, surface à pct %, régions voisines effacées) ;
+    coin et cube None si non délimitable (hors volume, max nul, région qui touche la fenêtre)."""
+    pos = [int(round(p)) for p in pos]
+    if not all(0 <= p < n for p, n in zip(pos, suv.shape)):
+        return None, None, None
+    h = [int(np.ceil(grow_mm / s)) for s in spacing]
+    lo = [max(0, p - k) for p, k in zip(pos, h)]
+    sl = tuple(slice(l, p + k + 1) for l, p, k in zip(lo, pos, h))
+    w = suv[sl].astype(np.float32)  # copie
+    if labels is not None:
+        w[np.isin(labels[sl], PHYSIO)] = 0
+    g = np.ogrid[tuple(slice(0, n) for n in w.shape)]
+    near = sum(((a - p + l) * s) ** 2 for a, p, l, s in zip(g, pos, lo, spacing)) <= radius_mm ** 2
+    pk = np.unravel_index(int(np.argmax(np.where(near, w, -np.inf))), w.shape)
+    vmax = float(w[pk])
+    if vmax <= 0:
+        return vmax, None, None
+    rl, _ = ndimage.label(w >= pct / 100 * vmax)
+    region = rl == rl[pk]
+    if any(np.take(region, [0, -1], axis=a).any() for a in range(3)):
+        return vmax, None, None
+    w[(rl > 0) & ~region] = 0
+    box = tuple(slice(b.start - 1, b.stop + 1) for b in ndimage.find_objects(region.astype(np.uint8))[0])  # 1 voxel de bord
+    cube = np.rint(np.clip(w[box] / vmax, 0, 1) * 255).astype(np.uint8)
+    return vmax, [int(b.start + l) for b, l in zip(box, lo)], cube
 
 
 def measure_tolerance(img, sr, sc, r, c, tol=50):

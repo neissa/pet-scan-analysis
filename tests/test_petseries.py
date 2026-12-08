@@ -48,3 +48,18 @@ def test_percist_warns_on_other_or_unknown_reconstruction():
     assert _acq(a, dict(a), "d") == []
     assert "différente" in _acq(a, {**a, "Reconstruction": "BSREM"}, "d")[0]
     assert "non enregistrée" in _acq(a, {k: v for k, v in a.items() if k != "Reconstruction"}, "d")[0]
+
+
+def test_pool_reload_keeps_sessions_and_reference(tmp_path, monkeypatch):
+    import threading
+
+    from series import Series
+    monkeypatch.setattr(Series, "_kick", lambda self: None)  # pas de lecture : seule la liste est testée
+    se = Series(threading.Event())
+    ids = [se.add(str(tmp_path / n)) for n in ("a", "b")]
+    old = list(se.items)
+    old[0].update(status="ready", full={"suv": 1})
+    se.ref_id = ids[1]
+    se.reload()
+    assert [s["id"] for s in se.items] == ids and se.ref_id == ids[1]
+    assert all(s["status"] == "pending" and not s["full"] for s in se.items) and all(s["removed"] for s in old)

@@ -272,6 +272,18 @@ class Series:
             self.items, self.ref_id = [], None
             self.rev += 1
 
+    def reload(self):
+        """Relit les séances de la liste (autre série TEP préférée), sans les retirer : mêmes identifiants et même référence."""
+        with self._lock:
+            for i, s in enumerate(self.items):
+                if s["folder"]:
+                    s["removed"] = True  # une lecture de l'ancienne version encore en cours s'arrête
+                    self.items[i] = {**{k: s[k] for k in ("id", "order", "folder", "date", "pid")}, "status": "pending",
+                                     "progress": None, "message": "", "align": None, "removed": False, "pre": None, "full": None,
+                                     "loaded": 0, "fp": None}
+            self.rev += 1
+        self._kick()
+
     def set_ref(self, sid):
         """sid None : retour à la plus ancienne. False si la séance est inconnue ou en échec."""
         with self._lock:

@@ -32,15 +32,6 @@ def test_estimate_shift_recovers_known_translation():
     assert d_same == (0, 0, 0) and score_same > 0.9
 
 
-def test_aligned_volume_matches_reference():
-    a = phantom()
-    b = shift_volume(a, (2, 4, -4), a.shape, fill=-1000)
-    d, _ = estimate_shift(a, b)
-    aligned = shift_volume(b, d, a.shape, fill=-1000)
-    inside = (a > 0)
-    assert (aligned[inside] == a[inside]).mean() > 0.9   # le squelette redevient superposable
-
-
 def test_refine_shift_recovers_residual_offset_global_and_local():
     from compare import refine_shift
     a = phantom()

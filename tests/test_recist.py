@@ -56,7 +56,7 @@ def test_ct_mesure_non_fiable_jamais_inventee():
 
 # --- statuts RECIST 1.1 ----------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("before, after, statut", [(40, 27, "RP"), (40, 29, "MS"), (40, 49, "PE"), (40, 47, "MS"), (40, 3, "RC")])
+@pytest.mark.parametrize("before, after, statut", [(40, 27, "RP"), (40, 29, "MS"), (40, 49, "PE"), (40, 47, "MS"), (40, 0, "RC")])
 def test_recist_statuts(before, after, statut):
     r = run([les("L1")], {"L1": v(before)}, {"L1": v(after)})
     assert r["statut"] == statut and r["details"][0]["statut"] == statut, r

@@ -40,6 +40,12 @@ def _organ(l):
     return "Ganglions" if l.get("ganglion") else (l.get("organe") or "organe non déterminé")
 
 
+def _group(l):
+    """Organe pour la règle « 2 cibles par organe » : « dans X » = « près de X », organes pairs (poumons, reins) comptés une fois."""
+    o = _organ(l).removeprefix("dans ").removeprefix("près de ")
+    return next((p for p in ("Poumon", "Rein") if o.startswith(p)), o)
+
+
 def select(ref, dates, lim=10.0):
     """Cibles à la référence (≤ 5, ≤ 2 par organe, plus grandes d'abord). Mesurable : diamètre ≥ lim (10 mm, ou 2 × l'épaisseur
     de coupe si elle dépasse 5 mm) ; ganglion : petit axe ≥ 15 mm (10 à 15 mm : pathologique non cible, < 10 mm : normal).
@@ -68,7 +74,7 @@ def select(ref, dates, lim=10.0):
             cands.append((s, l))
     cib, per = [], {}
     for s, l in sorted(cands, key=lambda t: -t[0]):
-        o = _organ(l)
+        o = _group(l)
         if len(cib) < MAX_CIBLES and per.get(o, 0) < PAR_ORGANE:
             cib.append(l)
             per[o] = per.get(o, 0) + 1
