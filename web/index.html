@@ -178,6 +178,16 @@
 </dialog>
 
 <!-- ===== Raccourcis (touche ?, roue des réglages) : touches, puis usage de la souris ===== -->
+<!-- ===== Caches : état par séance de la liste, recréation et suppression (rebuild.py, routes /cache/*) ===== -->
+<dialog id="cachedlg" class="ux2-dlg" aria-labelledby="cacheh">
+  <h2 id="cacheh">Caches de calculs</h2>
+  <p class="hint">Une ligne par séance de la liste « Séances ». ↻ recrée, ✕ supprime ; une recréation continue fenêtre fermée, et « Annuler » l'arrête après l'étape en cours (TotalSegmentator : plusieurs minutes par séance).</p>
+  <p id="cachemsg" role="status"></p>
+  <div class="cachewrap"><table id="cachetbl" aria-label="Caches par séance"></table></div>
+  <ul id="cacheerr" class="warn" role="alert" hidden></ul>
+  <div class="ux2-actions"><button type="button" id="cacherefresh">Actualiser</button><form method="dialog"><button>Fermer</button></form></div>
+</dialog>
+
 <dialog id="tsdlg" class="ux2-dlg" aria-labelledby="tsh">
   <h2 id="tsh">Installer TotalSegmentator</h2>
   <div id="tsbody">
@@ -218,7 +228,8 @@
       <p id="dcalchint" class="hint">Rouvrir une séance déjà calculée est alors immédiat. Les fichiers sont dérivés des images du patient : écrits dans un
         dossier <code>.netscan_cache</code> à côté du TEP si ce dossier est modifiable, sinon dans le dossier de données de l'appli ; non chiffrés,
         donc inactifs si une protection des données est posée. Activé par défaut ; à décocher avant d'ouvrir un dossier. Se vide avec « Supprimer… » (Cache de calculs).</p>
-      <div class="btns"><button id="dcalcrebuild" type="button">Vider et recalculer la séance affichée</button></div>
+      <div class="btns"><button id="dcalcrebuild" type="button">Vider et recalculer la séance affichée</button>
+        <button id="cacheopen" type="button">Suivi des caches…</button></div>
       <fieldset class="layers">
         <legend>Supprimer des données</legend>
         <label class="row"><span>Quoi</span><select id="dwhat" aria-describedby="dlist"></select></label>

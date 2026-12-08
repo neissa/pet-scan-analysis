@@ -354,6 +354,14 @@ def trace_ureter(p, lab, spacing, kid, xmid, zone):
         if ext >= 40 and m.sum() * sp.prod() / ext < 300:
             tub[sl] |= m
     cost = np.where(tub, 1 / np.clip(pb / max(bg, 1e-3), 1, 10), 1.0)
+    path = min_path(cost, ok, a, b, sp)
+    if path is None or np.linalg.norm(np.diff(path, axis=0) * sp, axis=1).sum() > 2 * np.linalg.norm((b - a) * sp):
+        return None
+    return path + (z0, 0, 0)
+
+
+def min_path(cost, ok, a, b, sp):
+    """Voxels (N, 3) du chemin de coût minimal entre a et b (Dijkstra, 26 voisins, coût par mm) dans `ok` ; None sans chemin."""
     idx = np.full(ok.shape, -1)
     idx[ok] = np.arange(int(ok.sum()))
     rows, cols, w = [], [], []
@@ -377,10 +385,7 @@ def trace_ureter(p, lab, spacing, kid, xmid, zone):
     nodes = [ib]
     while nodes[-1] != ia:
         nodes.append(int(pred[nodes[-1]]))
-    path = np.argwhere(ok)[nodes]
-    if np.linalg.norm(np.diff(path, axis=0) * sp, axis=1).sum() > 2 * np.linalg.norm((b - a) * sp):
-        return None
-    return path + (z0, 0, 0)
+    return np.argwhere(ok)[nodes]
 
 
 def _upsample(lab, shape, step):

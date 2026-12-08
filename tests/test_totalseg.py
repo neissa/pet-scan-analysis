@@ -181,3 +181,30 @@ np.save('seg.npy', np.zeros(np.load('ct.npz')['data'].shape, np.uint8))
     os.utime(old, (0, 0))
     totalseg._run(np.zeros((4, 4, 4), np.int16), (4, 4, 4))
     assert sorted(p.name for p in tmp_path.glob("netscan-ts-*")) == ["netscan-ts-recent"]
+
+
+def _bassin():
+    """Fantôme (4 mm) du côté droit : rein, L3 à S1, psoas, artère iliaque, vessie, identifiants TotalSegmentator."""
+    det = np.zeros((60, 50, 60), np.uint8)
+    det[42:53, 30:39, 12:20] = 2                    # rein droit
+    for v, z in ((29, 36), (28, 30), (27, 24), (26, 18)):
+        det[z:z + 4, 32:39, 28:34] = v              # L3, L4, L5, S1
+    det[22:46, 28:36, 21:27] = 89                   # psoas droit
+    det[12:23, 24:27, 22:25] = 66                   # artère iliaque droite
+    det[3:11, 20:30, 25:36] = 21                    # vessie
+    return det, np.full(det.shape, 40, np.int16)
+
+
+def test_trace_guide_stays_in_front_of_psoas_and_follows_urine():
+    det, ct = _bassin()
+    sp = (4, 4, 4)
+    path = totalseg.trace_guide(np.ones(det.shape, np.float32), ct, det, sp, True)
+    assert not np.isin(det[tuple(path.T)], (89, 66, 28)).any()          # sans urine : ni muscle, ni artère, ni os
+    assert all(y < 28 for z, y, x in path if 28 <= z <= 40)             # devant le psoas
+    suv = np.ones(det.shape, np.float32)
+    suv[26:40, 24:26, 18:20] = 20                                       # urine 2 cm en dehors de la ligne attendue
+    path = totalseg.trace_guide(suv, ct, det, sp, True)
+    assert sum(suv[tuple(v)] > 10 for v in path) >= 10
+    assert totalseg.trace_guide(suv, ct, det, sp, False) is None        # pas de rein gauche
+    det[np.isin(det, (89, 66))] = 0
+    assert totalseg.trace_guide(suv, ct, det, sp, True) is None         # aucun repère : l'appelant garde les règles

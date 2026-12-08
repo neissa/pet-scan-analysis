@@ -14,7 +14,7 @@ import numpy as np
 import petscan
 import store
 
-ALGO_VERSION = 7  # à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
+ALGO_VERSION = 8  # à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
 NAME = ".netscan_cache"
 MANIFEST = "manifest.json"
 
@@ -229,16 +229,40 @@ def method_of(res):
     return "totalseg" if len(res) > 2 else "regles"
 
 
-def save_organs(folder, fp, res):
+def _copy_key(folder, uid):
+    """Empreinte sans les dates des fichiers : un calcul TotalSegmentator fait sur un ordinateur reste lisible après copie du
+    dossier (tablette), où la copie change les dates. Nombre et taille des fichiers, série CT et ALGO_VERSION doivent concorder."""
+    try:
+        pref = petscan.pet_pref()
+        return hashlib.sha256(f"copie|{ALGO_VERSION}|{uid}|{_signature(folder).rsplit('|', 1)[0]}{pref and '|' + pref}".encode()).hexdigest()
+    except OSError:
+        return None
+
+
+def set_active(folder, fp, method):
+    """Note la méthode des organes à rouvrir, si son résultat est à jour."""
+    for d in (_inside(folder), _outside(folder)):
+        mf = _manifest(d)
+        if fp and mf.get(f"organs_{method}") == fp:
+            mf["organs_actif"] = method
+            try:
+                _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(mf), encoding="utf-8"))
+            except OSError:
+                pass
+            return
+
+
+def save_organs(folder, fp, res, uid=None):
     """Les deux méthodes sont gardées côte à côte (`organs_regles`, `organs_totalseg`) ; la dernière calculée est celle qu'on rouvre."""
     m = method_of(res)
     extra = {"detail": res[2]} if len(res) > 2 else {}
     save(folder, f"organs_{m}", fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
-    if fp:
+    set_active(folder, fp, m)
+    if fp and m == "totalseg":
         for d in (_inside(folder), _outside(folder)):
-            if _manifest(d).get(f"organs_{m}") == fp:
-                mf = _manifest(d)
-                mf["organs_actif"] = m
+            mf = _manifest(d)
+            if mf.get("organs_totalseg") == fp:
+                mf["organs_totalseg_copie"] = _copy_key(folder, uid)
                 try:
                     _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(mf), encoding="utf-8"))
                 except OSError:
@@ -255,11 +279,25 @@ def active_method(folder, fp):
     return "regles"
 
 
-def load_organs(folder, fp, method=None):
-    """Organes de `method` ; sans méthode, les derniers calculés."""
+def _load_copied(folder, uid):
+    key = _copy_key(folder, uid)
+    for d in (_inside(folder), _outside(folder)):
+        if key and _manifest(d).get("organs_totalseg_copie") == key:
+            try:
+                with np.load(d / "organs_totalseg.npz", allow_pickle=False) as z:
+                    return {k: z[k] for k in z.files}
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def load_organs(folder, fp, method=None, uid=None):
+    """Organes de `method` ; sans méthode, les derniers calculés. TotalSegmentator : aussi depuis un dossier copié."""
     z = load(folder, f"organs_{method or active_method(folder, fp)}", fp)
     if not z and not method:
         z = load(folder, "organs", fp)  # cache écrit avant la séparation par méthode
+    if not z and fp and method != "regles":
+        z = _load_copied(folder, uid)
     if not z:
         return None
     res = (z["labels"], {int(k): v for k, v in json.loads(str(z["info"])).items()})
@@ -312,6 +350,71 @@ def load_align(folder, key):
 
 
 # --- gestion (panneau « Données ») : les dossiers viennent du serveur (séances ouvertes), jamais de la page ---
+
+GROUPS = {"volume": ("full",), "pool": ("reduced", "align"), "mip": ("mips",), "regles": ("organs_regles", "nodes_regles"),
+          "totalseg": ("organs_totalseg", "nodes_totalseg")}
+
+
+def _files_of(kind):
+    return ("full_suv.npy", "full_ct.npy", "full.json") if kind == "full" else (f"{kind}.npz",)
+
+
+def inventory(folder):
+    """{groupe: {etat, octets}} du cache d'un dossier. etat : "absent", "ok" (à jour), "perime" (dossier ou version changés)
+    ou "present" (non vérifiable : série CT inconnue sans volume complet)."""
+    dirs = [d for d in (_inside(folder), _outside(folder)) if d.is_dir()]
+    marks = [_manifest(d) for d in dirs]
+    uid, known = None, False
+    for d in dirs:
+        try:
+            uid, known = json.loads((d / "full.json").read_text(encoding="utf-8"))["uid"], True
+            break
+        except (OSError, ValueError, KeyError):
+            pass
+    fp, fpo = fingerprint(folder), fingerprint(folder, uid)
+    out = {}
+    for group, kinds in GROUPS.items():
+        size = 0
+        for d in dirs:
+            for name in (n for k in kinds for n in _files_of(k)):
+                try:
+                    size += (d / name).stat().st_size
+                except OSError:
+                    pass
+        main = kinds[0]
+        want = fpo if group in ("regles", "totalseg") else fp
+        etat = "absent"
+        if size:
+            etat = "ok" if want and any(m.get(main) == want for m in marks) else "perime"
+            if etat == "perime" and group == "totalseg" and any(m.get("organs_totalseg_copie") == _copy_key(folder, uid) for m in marks):
+                etat = "ok"
+            if etat == "perime" and group in ("regles", "totalseg") and not known:
+                etat = "present"
+        out[group] = {"etat": etat, "octets": size}
+    return out
+
+
+def delete(folder, group):
+    """Supprime un groupe de `GROUPS` pour ce dossier ; renvoie le nombre de fichiers supprimés."""
+    n = 0
+    for d in (_inside(folder), _outside(folder)):
+        if not d.is_dir():
+            continue
+        m = _manifest(d)
+        for kind in GROUPS[group]:
+            m.pop(kind, None)
+            m.pop(f"{kind}_copie", None)
+            for name in _files_of(kind):
+                try:
+                    (d / name).unlink()
+                    n += 1
+                except OSError:
+                    pass
+        try:
+            _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(m), encoding="utf-8"))
+        except OSError:
+            pass
+    return n
 
 def _dirs(folders):
     out = [d for f in folders if f for d in (_inside(f), _outside(f)) if d.is_dir()]

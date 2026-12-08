@@ -54,6 +54,7 @@ from scipy import ndimage
 import calc_cache
 import petscan
 import methods
+import rebuild
 import store
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid, shift_volume
 from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, _f2, build_followup_pdf, build_pdf
@@ -76,7 +77,7 @@ from store import recent, remember  # dossiers récents : désactivés par défa
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/dragon.stl", "/petseries")
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/dragon.stl", "/petseries")
 
 
 def _pet_pref():
@@ -347,6 +348,7 @@ class State:
         self.vol = None
         self.organs = None  # (labels, infos[, detail TotalSegmentator]) du volume courant, calculés en arrière-plan
         self.job = None     # dernier recalcul demandé : {folder, uid, method, running, error}
+        self.cjob = None    # recréation des caches (rebuild.py) : {running, done, total, step, errors}
         self.mips = None    # {angle: image} du MIP tourné, remplie en arrière-plan
         self.cts = None     # séries CT du dossier : {series, origin, choices, uid}
         self.cmp = None     # séance B recalée sur la grille de A : {suv, ctv, patient, folder, shift, score}
@@ -362,7 +364,7 @@ class State:
         self._refct = (None, None)  # (dossier, CT) de la séance de référence du suivi, relu une fois
         # --- progression et annulation des calculs longs : drapeau coopératif vérifié entre deux étapes (lecture d'un lot de
         # fichiers, lésion suivante) ; jamais pendant l'écriture du résultat, donc l'état reste celui d'avant l'annulation ---
-        self.cancel = {w: threading.Event() for w in ("load", "compare", "follow", "series")}
+        self.cancel = {w: threading.Event() for w in ("load", "compare", "follow", "series", "cache")}
         self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
         self.series = Series(self.cancel["series"], self._series_ready)  # pool de N séances : A et B y sont choisies
         self.gen = 0  # change à chaque volume affiché : clé du cache d'images (un id() d'array peut resservir après libération)
@@ -418,8 +420,13 @@ class State:
         fp = calc_cache.fingerprint(vol[4], uid)  # None : cache disque inactif
         self.cache_fp = (vol, fp)
         try:
-            pref = _org_pref()
-            res = calc_cache.load_organs(vol[4], fp, pref or None)
+            pref, res = _org_pref(), None
+            if not pref and totalseg.python() is None:  # appareil sans TotalSegmentator (Android) : un calcul fait ailleurs est repris
+                res = calc_cache.load_organs(vol[4], fp, "totalseg", uid)
+            if res is None:
+                res = calc_cache.load_organs(vol[4], fp, pref or None, uid)
+            if res is not None and res[0].shape != vol[0].shape:  # cache copié d'une autre grille
+                res = None
             if res is None and pref == "totalseg":  # pas encore calculé sur cette séance : les règles en attendant
                 res = calc_cache.load_organs(vol[4], fp, "regles")
             if res is None:
@@ -461,7 +468,7 @@ class State:
         try:
             fp = calc_cache.fingerprint(vol[4], job["uid"])
             # passer à l'autre méthode : si elle a déjà été calculée sur cette séance, on la reprend ; le bouton de la méthode affichée recalcule
-            res = calc_cache.load_organs(vol[4], fp, job["method"]) if job["method"] != calc_cache.method_of(self.organs) else None
+            res = calc_cache.load_organs(vol[4], fp, job["method"], job["uid"]) if job["method"] != calc_cache.method_of(self.organs) else None
             if res is not None:
                 pass
             elif job["method"] == "totalseg":
@@ -470,7 +477,7 @@ class State:
             else:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
             calc_cache.drop(vol[4], f"nodes_{calc_cache.method_of(res)}")  # les ganglions dépendent des organes
-            calc_cache.save_organs(vol[4], fp, res)
+            calc_cache.save_organs(vol[4], fp, res, job["uid"])
             cache[job["uid"]] = res
             cur = self.vol
             if cache is self._orgcache and cur[0] is vol[0] and (self.cts["uid"] if self.cts else None) == job["uid"]:
@@ -548,8 +555,13 @@ class State:
 
     def rebuild_calc(self):
         """Vide le cache disque des calculs puis relance organes, ganglions et MIP de la séance affichée."""
-        vol = self.vol
         n = calc_cache.clean(self.known_folders())
+        self.reload_calc()
+        return n
+
+    def reload_calc(self):
+        """Relit (ou recalcule) organes, ganglions et MIP de la séance affichée."""
+        vol = self.vol
         if vol is not None:
             uid = self.cts["uid"] if self.cts else None
             self.organs = self.mips = None
@@ -557,7 +569,12 @@ class State:
             threading.Thread(target=self._mips, args=(vol,), daemon=True).start()
             if vol[2] is not None:
                 threading.Thread(target=self._organs, args=(vol, uid), daemon=True).start()
-        return n
+
+    def ts_cached(self):
+        """La séance affichée a-t-elle des organes TotalSegmentator déjà calculés sur disque ?"""
+        vol, uid = self.vol, self.cts["uid"] if self.cts else None
+        fp = vol and calc_cache.fingerprint(vol[4], uid)
+        return bool(fp) and calc_cache.load_organs(vol[4], fp, "totalseg", uid) is not None
 
     def mip_frame(self, i):
         """Image du MIP à l'angle i (arrondi à 10°) ; None pour 0° (pleine résolution) ou si pas encore calculée."""
@@ -1038,10 +1055,36 @@ def make_handler(state):
             if what not in state.cancel:
                 raise ValueError("annulation inconnue")
             running = {"load": state.status == "loading", "compare": state.cmp_status == "loading", "follow": state.ftask is not None,
-                       "series": state.series.busy}[what]
+                       "series": state.series.busy, "cache": bool(state.cjob and state.cjob["running"])}[what]
             if running:
                 state.cancel[what].set()
             return self._json({"cancelling": running})
+
+        @route("/cache/status")  # fenêtre « Caches » : état par séance de la liste (dates seulement) et recréation en cours
+        def _get_cache_status(self, q, vol):
+            if q.get("job"):  # suivi pendant une recréation : sans reparcourir les dossiers
+                return self._json({"job": state.cjob and dict(state.cjob, errors=list(state.cjob["errors"]))})
+            return self._json(rebuild.status(state))
+
+        def _post_cache(self, path):
+            """POST /cache/rebuild ou /cache/delete {groups: [...], ids: [...] ou absent : toutes les séances de la liste}."""
+            if not store.session_ok(self._token()):
+                return self._locked()
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else {}
+                groups = [str(g) for g in req["groups"]]
+                ids = None if req.get("ids") is None else [str(i) for i in req["ids"]]
+                if not set(groups) <= set(calc_cache.GROUPS):
+                    raise ValueError("groupe")
+            except (KeyError, ValueError, TypeError, AttributeError):
+                return self._json({"error": BAD_REQUEST}, 400)
+            if path == "/cache/rebuild":
+                err = rebuild.start(state, ids, groups)
+                return self._json({"error": err}, 409) if err else self._json({"ok": True})
+            if state.cjob and state.cjob["running"]:
+                return self._json({"error": "Une recréation des caches est en cours : attendez sa fin ou annulez-la."}, 409)
+            return self._json({"deleted": sum(calc_cache.delete(s["folder"], g) for s in rebuild.sessions(state, ids) for g in groups)})
 
         @route("/fstatus")  # étape et avancement du suivi en cours (progress None : durée inconnue)
         def _get_fstatus(self, q, vol):
@@ -1362,7 +1405,7 @@ def make_handler(state):
             method = parse_qs(urlparse(self.path).query).get("method", [""])[0]
             if method not in ("regles", "totalseg"):
                 return self._json({"error": BAD_REQUEST}, 400)
-            if method == "totalseg" and totalseg.python() is None:
+            if method == "totalseg" and totalseg.python() is None and not state.ts_cached():
                 return self._json({"error": "TotalSegmentator n'est pas installé.", "guide": True}, 409)
             store.set_config(org_method=method)
             org, err = state.organs, None
@@ -1486,7 +1529,7 @@ def make_handler(state):
         def log_message(self, fmt, *args):  # pas de journal des requêtes (les URL contiennent des chemins de dossiers)
             pass
 
-    POSTS = {"/organs/compute": H._post_organs, "/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
+    POSTS = {"/organs/compute": H._post_organs, "/cache/rebuild": H._post_cache, "/cache/delete": H._post_cache, "/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
              "/work/save": H._work_post, "/work/load": H._work_post,
              **dict.fromkeys(("/ref/define", "/ref/update", "/ref/record"), H._post_vol),
              **dict.fromkeys(("/secu/enable", "/secu/unlock", "/secu/lock", "/secu/disable"), H._secu_post),

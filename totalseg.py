@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage
 
-from organs import BONES, ORGANS, URETER, _body, grow_heart, segment_organs, trace_ureter
+from organs import BONES, ORGANS, URETER, _body, grow_heart, min_path, segment_organs, trace_ureter
 
 TIMEOUT_S = 3600
 _LOCK = threading.Lock()  # un seul calcul à la fois (mémoire de la carte graphique)
@@ -307,6 +307,80 @@ def _run(ct, spacing):
         return out
 
 
+# --- uretères ---
+
+# classes « total » où l'urine ne peut pas être : leur fixation n'attire pas le tracé, et les traverser coûte 6 fois plus
+_PAS_URETERE = (1, 2, 3, 5, 18, 19, 20, 52, 63, 64, 65, 66, 67, 68, *range(80, 90))
+
+
+def _reperes(det, sp, right):
+    """Points (z, y, x) par où passe un uretère : bord interne du rein, devant le psoas (L3 à L5), devant l'artère iliaque
+    (S1), derrière et à côté de la vessie, arrière de son bas. None sans rein, vessie, ni aucun repère intermédiaire."""
+    kid, bl = np.argwhere(det == (2 if right else 3)), np.argwhere(det == 21)
+    if not len(kid) or not len(bl):
+        return None
+    band = kid[np.abs(kid[:, 0] - kid[:, 0].mean()) * sp[0] <= 10]
+    x = band[:, 2]
+    pts = [band[x >= np.percentile(x, 90) if right else x <= np.percentile(x, 10)].mean(0)]  # la droite est aux x faibles
+
+    def devant(i, vertebra):  # juste devant la structure i, à la hauteur du centre de la vertèbre
+        s, v = np.argwhere(det == i), np.argwhere(det == vertebra)
+        if not len(s) or not len(v):
+            return
+        z = int(round(v[:, 0].mean()))
+        s = s[s[:, 0] == z]
+        if len(s):
+            x = np.median(s[:, 2])
+            pts.append(np.array([z, s[np.abs(s[:, 2] - x) * sp[2] <= 6, 1].min(initial=s[:, 1].max()) - 5 / sp[1], x]))
+
+    for vertebra in (29, 28, 27):  # L3, L4, L5
+        devant(89 if right else 88, vertebra)
+    devant(66 if right else 65, 26)  # S1
+    if len(pts) == 1:
+        return None
+    # bas de l'uretère : 6 mm derrière la paroi arrière de la vessie, à 3 cm de son milieu (mesuré sur examens réels)
+    back, mid = np.percentile(bl[:, 1], 99), bl[:, 2].mean()
+    for h in (40, 15):  # mm au-dessus du centre de la vessie
+        z = bl[:, 0].mean() + h / sp[0]
+        if z < pts[-1][0]:
+            pts.append(np.array([z, back + 6 / sp[1], mid + (-29 if right else 29) / sp[2]]))
+    low = bl[bl[:, 0] <= np.percentile(bl[:, 0], 35)]
+    bx = bl[:, 2].mean() + (-18 if right else 18) / sp[2]
+    col = low[np.abs(low[:, 2] - bx) * sp[2] <= 6]
+    col = col if len(col) else low
+    pts.append(np.array([col[:, 0].mean(), col[:, 1].max() + 3 / sp[1], bx]))
+    return np.array(pts)
+
+
+def trace_guide(p, c, det, spacing, right):
+    """Uretère guidé par l'anatomie : chemin de coût minimal à moins de 30 mm de la ligne qui joint les `_reperes`, hors os ;
+    le coût croît avec l'écart à cette ligne et baisse sur une fixation fine (urine). Voxels (N, 3) ou None (repères absents).
+    Toujours une estimation : sans urine visible au TEP, le trajet n'est que celui attendu par l'anatomie.
+    shortcut: repères d'un uretère en place ; rein ectopique, uretère refoulé par une masse ou dérivation urinaire non gérés."""
+    sp = np.asarray(spacing, float)
+    pts = _reperes(det, sp, right)
+    if pts is None:
+        return None
+    shape = np.array(det.shape)
+    lo = np.maximum(0, (pts.min(0) - 40 / sp).astype(int))
+    sl = tuple(map(slice, lo, np.minimum(shape, (pts.max(0) + 40 / sp).astype(int) + 1)))
+    p, c, det = p[sl], c[sl], det[sl]
+    pts = np.clip(pts - lo, 0, np.array(det.shape) - 1)
+    off = np.ones(det.shape, bool)
+    for a, b in zip(pts[:-1], pts[1:]):
+        off[tuple(np.round(np.linspace(a, b, 200)).astype(int).T)] = False
+    dist = ndimage.distance_transform_edt(off, sampling=sp)
+    ok = (dist < 30) & (c > -250) & (c < 300) & ~np.isin(det, (*BONE_IDS, 79))
+    free = ~np.isin(det, _PAS_URETERE)
+    # chapeau haut de forme (~2 cm) : ne garde que les fixations fines, pas les plages larges (moelle, intestin voisin)
+    fine = p - ndimage.grey_opening(p, size=[max(3, 2 * int(round(8 / v)) + 1) for v in sp])
+    cost = (1 + (dist / 10) ** 2) / (1 + 1.5 * np.where(free, np.clip(fine, 0, 6), 0)) * np.where(free, 1, 6)
+    a, b = np.round(pts[[0, -1]]).astype(int)
+    ok[tuple(a)] = ok[tuple(b)] = True
+    path = min_path(cost, ok, a, b, sp)
+    return None if path is None else path + lo
+
+
 # --- résultat au format des organes ---
 
 def segment(suv, ct, spacing):
@@ -354,13 +428,19 @@ def segment(suv, ct, spacing):
     body = _body(c)
     xs = np.flatnonzero(body.any(axis=(0, 1)))
     zone = body & (c > -200) & (c < 300) & ~np.isin(lab, BONES)
-    for (kid, rid), did in zip(URETER.items(), (118, 119)):
-        path = trace_ureter(p, lab, sp, kid, (xs[0] + xs[-1]) / 2, zone) if xs.size else None
+    full = lambda m: m.repeat(2, axis=0).repeat(2, axis=1).repeat(2, axis=2)[tuple(map(slice, ct.shape))]
+    d2 = detail[s].copy()  # avant la pose des uretères : le premier ne gêne pas le second
+    for kid, did in zip(URETER, (118, 119)):
+        path = trace_guide(p, c, d2, sp, kid == 6)
+        if path is None and xs.size:  # repères absents (champ coupé) : chemin des règles
+            path = trace_ureter(p, lab, sp, kid, (xs[0] + xs[-1]) / 2, zone)
         if path is not None:
-            tube = np.zeros(c.shape, bool)
-            tube[tuple(path.T)] = True
-            tube = ndimage.binary_dilation(tube, iterations=max(1, int(6 // sp[2])))
-            put(tube.repeat(2, axis=0).repeat(2, axis=1).repeat(2, axis=2)[tuple(map(slice, ct.shape))], did)
+            line = np.zeros(c.shape, bool)
+            line[tuple(path.T)] = True
+            put(full(ndimage.binary_dilation(line, iterations=max(1, int(6 // sp[2])))), did)
+            # l'axe lui-même reste continu là où il longe une autre structure (psoas, intestin), rein et vessie exceptés
+            axis = full(line) & ~np.isin(detail, (2, 3, 21, *BONE_IDS))
+            detail[axis], labels[axis] = did, _LUT[did]
 
     ids = [int(i) for i in np.unique(detail) if i and int(i) in NAMES]
     vox_ml = sz * sy * sx / 1000

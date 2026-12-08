@@ -80,6 +80,63 @@ $("dcalcrebuild").onclick = async () => {
   await fetch("/data/calc");
   watchOrgans(); watchMips(); loadData();
 };
+// --- Suivi des caches (dialogue #cachedlg) : état par séance, recréer / supprimer par case, colonne, ligne ou tout ---
+const CACHES = { volume: "Volume complet", pool: "Liste des séances", mip: "MIP", regles: "Organes (règles)", totalseg: "TotalSegmentator" };
+const CACHE_ETAT = { ok: "à jour", perime: "périmé", present: "présent", absent: "absent" };
+let cacheData = null, cacheWatching = false;
+async function loadCaches() {
+  $("cachemsg").textContent = "Lecture des caches…";
+  const r = await getJson("/cache/status").catch(() => ({}));
+  if (!r.seances) { $("cachemsg").textContent = r.error || OFFLINE; return; }
+  cacheData = r;
+  $("cachemsg").textContent = (r.seances.length ? `Total : ${mo(r.seances.reduce((a, s) => a + cacheBytes(s), 0))}.` :
+    "Aucune séance dans la liste : ajoutez-en depuis « Séances ».") +
+    (r.actif ? "" : " Cache désactivé : recréation impossible.") + (r.totalseg ? "" : " TotalSegmentator absent de cet appareil : un cache supprimé ne pourra pas y être recréé.");
+  const run = !!r.job?.running;
+  const acts = (id, g, quoi, bytes) => [["rebuild", "↻", "Recréer"], ["delete", "✕", "Supprimer"]].map(([a, sym, verbe]) =>
+    `<button type="button" data-act="${a}" data-id="${id}" data-g="${g}" title="${verbe} : ${esc(quoi)}" aria-label="${verbe} : ${esc(quoi)}"` +
+    `${run || (a === "rebuild" && (!r.actif || (g === "totalseg" && !r.totalseg))) || (a === "delete" && !bytes) ? " disabled" : ""}>${sym}</button>`).join("");
+  const col = g => r.seances.reduce((a, s) => a + s.caches[g].octets, 0), all = r.seances.reduce((a, s) => a + cacheBytes(s), 0);
+  $("cachetbl").innerHTML = !r.seances.length ? "" :
+    `<tr><th>Séance</th>${Object.values(CACHES).map(n => `<th>${n}</th>`).join("")}<th>Toute la séance</th></tr>` +
+    r.seances.map(s => { const d = s.date || "sans date"; return `<tr><th>${esc(d)}</th>` + Object.entries(CACHES).map(([g, n]) => {
+      const c = s.caches[g];
+      return `<td><span>${CACHE_ETAT[c.etat]}${c.octets ? " · " + mo(c.octets) : ""}</span>${acts(s.id, g, `${n}, séance ${d}`, c.octets)}</td>`;
+    }).join("") + `<td><span>${mo(cacheBytes(s))}</span>${acts(s.id, "", `tous les caches, séance ${d}`, cacheBytes(s))}</td></tr>`; }).join("") +
+    `<tr><th>Toutes les séances</th>${Object.entries(CACHES).map(([g, n]) => `<td><span>${mo(col(g))}</span>${acts("", g, `${n}, toutes les séances`, col(g))}</td>`).join("")}` +
+    `<td><span>${mo(all)}</span>${acts("", "", "tous les caches, toutes les séances", all)}</td></tr>`;
+  if (run) watchCacheJob();
+}
+const cacheBytes = s => Object.values(s.caches).reduce((a, c) => a + c.octets, 0);
+async function watchCacheJob() {
+  if (cacheWatching) return;
+  cacheWatching = true;
+  let job;
+  do {
+    job = (await getJson("/cache/status?job=1").catch(() => ({}))).job;
+    if (job?.running) { busy("cachejob", "Caches : " + job.step, job.done / job.total, "cache"); await sleep(1500); }
+  } while (job?.running);
+  cacheWatching = false;
+  busy("cachejob", "");
+  $("cacheerr").replaceChildren(...(job?.errors || []).map(e => el("li", e))); $("cacheerr").hidden = !job?.errors.length;
+  if (job) toast(job.errors.length ? "Caches recréés avec des erreurs : voir le suivi des caches." : "Recréation des caches terminée.", { ok: !job.errors.length });
+  if (shape) { watchOrgans(); watchMips(); }
+  if ($("cachedlg").open) loadCaches();
+}
+$("cacheopen").onclick = () => { ux2Open("cachedlg"); loadCaches(); };
+$("cacherefresh").onclick = loadCaches;
+$("cachetbl").onclick = async e => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const { act, id, g } = b.dataset, del = act === "delete", quoi = b.title.split(" : ")[1];
+  const long = !del && (!g || g === "totalseg") && !id && cacheData.totalseg;
+  if ((del || long) && !await ux2dConfirm(del ? `Supprimer ${quoi} ?` : `Recréer ${quoi} ? TotalSegmentator prend plusieurs minutes par séance.`,
+      { titre: del ? "Supprimer des caches" : "Recréer des caches", ok: del ? "Supprimer" : "Recréer", danger: del })) return;
+  const r = await post(`/cache/${act}`, { groups: g ? [g] : Object.keys(CACHES), ids: id ? [id] : null });
+  if (r.error) toast(r.error);
+  else if (del) toast(`${pl(r.deleted, "fichier")} supprimé${r.deleted > 1 ? "s" : ""}.`, { ok: true });
+  loadCaches();
+};
 $("datasec").ontoggle = () => { if ($("datasec").open) loadData(); };
 // --- Protection des données : chiffrement (store.py). La phrase n'est envoyée qu'en corps POST, puis le champ est vidé. ---
 async function loadSecu() {

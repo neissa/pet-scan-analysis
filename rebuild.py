@@ -1,0 +1,117 @@
+"""Fenêtre « Caches » : recréation des caches disque d'une ou plusieurs séances de la liste, en arrière-plan, une à la fois.
+Les dossiers viennent de la liste des séances du serveur, jamais de la page. Un échec garde le cache précédent."""
+import threading
+
+import calc_cache
+import totalseg
+from nodes import detect_nodes
+from organs import segment_organs
+from patient import pet_files_of
+from petscan import _headers_cache, ct_choices, ct_series, default_ct_uid, liver_reference, load_ct, load_suv, n_workers
+from render import ANGLES, mip_frames
+from series import factor, reduce
+
+NOMS = {"volume": "volume complet", "pool": "liste des séances", "mip": "MIP", "regles": "organes (règles)",
+        "totalseg": "organes TotalSegmentator"}
+
+
+def sessions(state, ids=None):
+    return [s for s in state.series.sorted() if s["folder"] and (ids is None or s["id"] in ids)]
+
+
+def status(state):
+    job = state.cjob
+    return {"actif": calc_cache.enabled(), "totalseg": totalseg.python() is not None,
+            "job": job and dict(job, errors=list(job["errors"])),
+            "seances": [{"id": s["id"], "date": s["date"], "caches": calc_cache.inventory(s["folder"])} for s in sessions(state)]}
+
+
+def start(state, ids, groups):
+    """Lance la recréation ; rend un message si ce n'est pas possible."""
+    if state.cjob and state.cjob["running"]:
+        return "Une recréation des caches est déjà en cours."
+    if not calc_cache.enabled():
+        return "Le cache de calculs est désactivé : cochez « Garder les calculs » dans Données enregistrées."
+    if totalseg.python() is None:
+        groups = [g for g in groups if g != "totalseg"]
+    todo = sessions(state, ids)
+    if not groups or not todo:
+        return "Rien à recréer : aucune séance dans la liste, ou TotalSegmentator absent de cet appareil."
+    groups = [g for g in NOMS if g in groups]  # ordre fixe : le volume d'abord
+    state.cancel["cache"].clear()
+    state.cjob = {"running": True, "done": 0, "total": len(todo) * len(groups), "step": "Préparation…", "errors": []}
+    threading.Thread(target=_run, args=(state, state.cjob, todo, groups), daemon=True).start()
+    return None
+
+
+def _run(state, job, todo, groups):
+    try:
+        for s in todo:
+            if state.cancel["cache"].is_set():
+                break
+            _session(state, job, s, groups)
+            vol = state.vol
+            if vol is not None and vol[4] == s["folder"]:
+                state.reload_calc()  # la séance affichée relit ce qui vient d'être écrit
+    finally:
+        job["running"] = False
+        state.cancel["cache"].clear()
+        _headers_cache.clear()
+
+
+def _session(state, job, s, groups):
+    folder, date = s["folder"], s["date"] or "séance sans date"
+    try:
+        job["step"] = f"{date} : lecture de la séance…"
+        fp = calc_cache.fingerprint(folder)
+        z = None if "volume" in groups else calc_cache.load_full(folder, fp)
+        if z is not None:
+            suv, sp, ct, uid = z["suv"], z["spacing"], z["ct"], z["uid"]
+        else:
+            suv, sp, origin = load_suv(folder)
+            cts = ct_series(folder)
+            uid = default_ct_uid(cts, origin) if cts else None
+            ct = load_ct(folder, suv.shape, sp, origin, uid, cts)
+    except (Exception, SystemExit):  # dossier déplacé ou illisible
+        job["errors"].append(f"{date} : séance illisible.")
+        job["done"] += len(groups)
+        return
+    for g in groups:
+        if state.cancel["cache"].is_set():
+            return
+        job["step"] = f"{date} : {NOMS[g]}…"
+        try:
+            if g == "volume":
+                calc_cache.delete(folder, g)  # `save_full` n'écrase pas un volume à jour
+                calc_cache.save_full(folder, fp, suv, ct, sp, origin, uid, ct_choices(cts, origin) if cts else [], pet_files_of(folder))
+            elif g == "pool":
+                k = factor(suv.shape, ct is not None)
+                q, c = reduce(suv, ct, k)
+                calc_cache.delete(folder, g)
+                calc_cache.save_reduced(folder, fp, q, c, {"spacing": [float(v) for v in sp], "shape": list(suv.shape), "k": k,
+                                                           "suv_max": float(suv.max()), "date": s["date"], "pid": s["pid"]})
+                state.series.retry(s["id"])  # réalignement, qui réécrit son cache
+            elif g == "mip":
+                k = 1 if n_workers() > 1 else 2
+                calc_cache.save_mips(folder, fp, dict(mip_frames(suv[:, ::k, ::k], [a for a in ANGLES if a])))
+            elif ct is None:
+                job["errors"].append(f"{date} : pas de CT, {NOMS[g]} impossibles.")
+            else:
+                _organs(folder, uid, suv, ct, sp, g)
+        except RuntimeError as e:  # motif lisible de TotalSegmentator
+            job["errors"].append(f"{date} : {e}")
+        except Exception:
+            job["errors"].append(f"{date} : {NOMS[g]} impossible.")
+        job["done"] += 1
+
+
+def _organs(folder, uid, suv, ct, sp, method):
+    res = totalseg.segment(suv, ct, sp) if method == "totalseg" else segment_organs(suv, ct, sp)
+    fp = calc_cache.fingerprint(folder, uid)
+    before = calc_cache.active_method(folder, fp)
+    calc_cache.drop(folder, f"nodes_{method}")
+    calc_cache.save_organs(folder, fp, res, uid)
+    ref = liver_reference(suv, res[0], sp)
+    calc_cache.save_nodes(folder, fp, detect_nodes(ct, suv, sp, res[0], ref["mean"] if ref else None), method)
+    if before == "totalseg":  # recréer les règles ne change pas la représentation rouverte
+        calc_cache.set_active(folder, fp, before)

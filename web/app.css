@@ -266,6 +266,9 @@
   .vignette { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
   .vignette img, .evonone { display: block; width: var(--vw, 128px); height: auto; border-radius: 4px; background: #000; }
   #ftbl button.evob { padding: 0 4px; }
+  #cachedlg { width: min(980px, calc(100vw - 32px)); } .cachewrap { overflow-x: auto; }
+  #cachetbl td, #cachetbl th { padding: 6px; text-align: center; vertical-align: top; } #cachetbl td span { display: block; white-space: nowrap; }
+  #cachetbl button { min-width: 32px; margin: 2px; }
   #evodlg { width: min(760px, calc(100vw - 32px)); }
   .evogrid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; } .evogrid figure { margin: 0; width: 150px; text-align: center; }
   .evogrid { --vw: 150px; }
