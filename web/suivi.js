@@ -93,7 +93,7 @@ async function gotoRef(r) {
   if (!p) return toast(`${r.l.name} : position inconnue sur cette séance. Appliquez le suivi (onglet Suivi).`);
   gotoLesion({ peak: p });
 }
-const renderRefs = () => lesionList.length ? renderLesions() : renderRefCard();  // colonne « Réf. » et carte des lésions suivies
+const renderRefs = () => { if (lesionList.length) return renderLesions(); renderRefCard(); if (nodeList.length) renderNodes(); };  // colonne « Réf. » et carte des lésions suivies
 // après une modification de la carte : relue sans perdre le suivi appliqué ; id : lésion dont le serveur a rendu la mesure
 async function reloadMap(id, measure) {
   const kept = fres;

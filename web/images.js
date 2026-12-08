@@ -498,11 +498,12 @@ const NODE_COLS = [["chaine", "Chaîne"], ["dist", "Dist. mm"], ["lesmm", "Lési
 const NODE_LES_MM = 10;  // même rayon que le marquage ganglion d'une lésion suivie (method_recist.mark_node)
 // Lésion la plus proche du ganglion à ≤ 10 mm : lésions suivies (nom) et fixations cochées (« fix. n ») ; sinon null
 function nodeLesion(c) {
-  let best = null;
-  const near = (nom, peak) => { const d = mmBetween(c, peak); if (d <= NODE_LES_MM && (!best || d < best.mm)) best = { nom, mm: d }; };
-  for (const x of refPeaks()) if (x.peak) near(x.l.name, x.peak);
+  let best = null, suivi = null;  // suivi : lésion suivie la plus proche (le ganglion est déjà dans le suivi)
+  const near = (nom, peak, ref) => { const d = mmBetween(c, peak); if (d > NODE_LES_MM) return;
+    if (!best || d < best.mm) best = { nom, mm: d }; if (ref && (!suivi || d < suivi.mm)) suivi = { nom, mm: d }; };
+  for (const x of refPeaks()) if (x.peak) near(x.l.name, x.peak, true);
   for (const l of lesRows) if (l.ok) near(`fix. ${l.n}`, l.peak);
-  return best;
+  return best && { ...best, suivi: suivi?.nom };
 }
 async function loadNodes() {
   const my = ++nodeTok;
@@ -535,7 +536,7 @@ function renderNodes() {
       `<td class="loc">${esc(n.chaine)}</td>` +
       `<td title="Au point marqué : axial (z) ${fx(n.axes[0], 0)} mm, coronal (y) ${fx(n.axes[1], 0)} mm, sagittal (x) ${fx(n.axes[2], 0)} mm">${fx(n.dist, 0)}</td>` +
       `<td>${n.les ? `${esc(n.les.nom)} · ${fx(n.les.mm, 0)} mm` : "—"}</td><td>${n1(n.petit_axe_mm)}</td><td>${n1(n.grand_axe_mm)}</td><td>${n2(n.suv_max)}</td>` +
-      `<td>${n.fixant ? "oui" : "non"}</td><td>${n2(n.confiance)}</td><td><button data-add title="Ajoute ce point à la carte de suivi, marqué ganglion" aria-label="Ajouter au suivi : ganglion ${esc(n.chaine)}, petit axe ${n1(n.petit_axe_mm)} mm">Ajouter au suivi</button></td></tr>`).join("");
+      `<td>${n.fixant ? "oui" : "non"}</td><td>${n2(n.confiance)}</td><td>${n.les?.suivi ? `<button disabled title="Déjà dans le suivi : ${esc(n.les.suivi)} à moins de 10 mm">Suivi : ${esc(n.les.suivi)}</button>` : `<button data-add title="Ajoute ce point à la carte de suivi, marqué ganglion" aria-label="Ajouter au suivi : ganglion ${esc(n.chaine)}, petit axe ${n1(n.petit_axe_mm)} mm">Ajouter au suivi</button>`}</td></tr>`).join("");
   wireSort($("nodetbl"), k => { nodeSort = nextSort(nodeSort, k, k === "chaine"); renderNodes(); });
   for (const tr of $("nodetbl").querySelectorAll("tr.les")) {
     const vox = rows[tr.dataset.i].centre.map(Math.round);
