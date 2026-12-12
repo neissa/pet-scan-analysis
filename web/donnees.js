@@ -4,7 +4,7 @@ const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // choix ✓ p
 let dataSt = { d: null, refs: [] };  // dernier inventaire : description de chaque choix du menu de suppression
 async function loadData() {
   const s = await loadSecu();
-  for (const id of ["ddel", "drecent", "dwhat", "xkey", "xdir", "xgo", "dcalc", "dcalcrebuild"]) $(id).disabled = !s.ouvert;
+  for (const id of ["ddel", "dwhat", "xkey", "xdir", "xgo", "dcalc", "dcalcrebuild"]) $(id).disabled = !s.ouvert;
   if (s.ouvert && s.verrou) { $("dcalc").disabled = true; $("dcalc").checked = false; }  // protection posée : cache non chiffré, donc inactif
   if (!s.ouvert) {
     $("dinv").innerHTML = "<li>Données verrouillées : saisissez la phrase secrète ci-dessous pour les voir.</li>";
@@ -18,26 +18,23 @@ async function loadData() {
   $("dinv").innerHTML = [
     `<b>Cartes de suivi</b> : ${pl(d.patients, "patient")} pseudonymisé${d.patients > 1 ? "s" : ""}, ${pl(d.lesions, "lésion")}, ${pl(d.dates, "date")}`,
     `<b>Fichiers de l'appli</b> : ${pl(d.fichiers.length, "fichier")}, ${ko(d.octets)}`,
-    `<b>Dossiers récents</b> : ${d.recents} (mémorisation ${d.recent_on ? "activée" : "désactivée"})`,
     `<b>Cache de calculs</b> : ${pl(d.calc.fichiers, "fichier")}, ${ko(d.calc.octets)} (${d.calc.on ? "activé" : "désactivé"})`,
     `<b>Navigateur</b> : ${pl(favs, "liste")} de choix ✓, ${pl(prefs, "préférence")} d'affichage (thème, largeur et hauteur du panneau, panneau masqué, onglet actif, filtre des lésions)`]
     .map(t => `<li>${t}</li>`).join("");
-  $("drecent").checked = d.recent_on;
   if (!s.verrou) $("dcalc").checked = d.calc.on;
   const keep = $("dwhat").value;
   $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Carte de suivi · patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
-    `<option value="recent">Dossiers récents</option><option value="calc">Cache de calculs (organes, ganglions, MIP)</option><option value="fav">Choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
+    `<option value="calc">Cache de calculs (organes, ganglions, MIP)</option><option value="fav">Choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
   if ([...$("dwhat").options].some(o => o.value === keep)) $("dwhat").value = keep;
   dataPreview();
 }
 // Choix du menu : même présentation pour chacun, « ce que c'est », puis « sera supprimé » (fichiers de l'appli, entrées du navigateur)
 function dataDesc(what, key) {
-  const { d, refs } = dataSt, r = refs.find(x => x.key === key);
+  const { refs } = dataSt, r = refs.find(x => x.key === key);
   return what === "patient" ? (r ? `Carte de suivi du patient ${key.slice(0, 8)} : ${r.n} lésion(s), ${r.dates.length} date(s), référence du ${r.ref_date}.` : "Carte de suivi.")
-    : what === "recent" ? `Liste des dossiers ouverts récemment : ${d ? d.recents : 0} dossier(s) (mémorisation ${d && d.recent_on ? "activée" : "désactivée"}).`
     : what === "calc" ? "Calculs gardés sur disque (organes, ganglions, MIP) des séances ouvertes dans cette session et du dossier de données de l'appli ; ils seront recalculés à la prochaine ouverture."
     : what === "fav" ? "Choix ✓ des points de fixation, gardés par le navigateur pour chaque dossier."
-    : "Toutes les cartes de suivi, réglages et dossiers récents de l'appli, et tout ce que garde le navigateur (choix ✓, préférences d'affichage).";
+    : "Toutes les cartes de suivi, réglages de l'appli, et tout ce que garde le navigateur (choix ✓, préférences d'affichage).";
 }
 async function dataPreview() {
   const [what, key] = $("dwhat").value.split(":");
@@ -62,7 +59,6 @@ $("ddel").onclick = async () => {
   applyTheme(); if (lesionList.length) renderLesions();
   await loadData(); if (shape) loadRefs();
 };
-$("drecent").onchange = async () => { await fetch(`/settings?recent_on=${$("drecent").checked ? 1 : 0}`); loadData(); };
 // Cache de calculs : une seule case (Données), réglable avant l'ouverture d'un dossier
 const CALC_BOXES = ["dcalc"];
 function syncCalc(on, forced = false) {

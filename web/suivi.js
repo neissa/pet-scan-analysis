@@ -194,7 +194,8 @@ $("revstart").onclick = revStart;
 $("revbar").onclick = e => { const b = e.target.closest("button[data-r]"); if (b) revAct(b.dataset.r); };
 function renderStrip() {
   const L = poolSorted(), bar = $("sessbar"), rv = revSet(), keep = document.activeElement?.closest?.("#sessbar button")?.dataset.id;
-  bar.hidden = L.length < 2;
+  $("sessmenu").hidden = L.length < 2;
+  const cur = L.find(s => s.displayed);  $("sessmb").textContent = (cur ? `Séance du ${cur.date}` : "Séances") + " ▾";
   bar.innerHTML = L.map(s => {
     const n = fmap ? fmap.lesions.filter(l => (l.since || fmap.ref_date) === s.date).length : 0;
     return `<button type="button" data-id="${esc(s.id)}" aria-pressed="${!!s.displayed}" title="Séance du ${esc(s.date)}${rv.has(s.date) ? ", revue" : ", pas encore revue"}${n ? `, ${n} lésion(s) découverte(s) ici` : ""}">` +
@@ -202,7 +203,15 @@ function renderStrip() {
   }).join("");
   if (keep) bar.querySelector(`[data-id="${keep}"]`)?.focus();
 }
-$("sessbar").onclick = e => { const b = e.target.closest("button"); if (b && b.getAttribute("aria-pressed") !== "true") srsShowA(b.dataset.id); };
+// menu déroulant des séances (même motif que la roue : Échap, clic ailleurs ou 2e clic le ferment)
+function setSessMenu(open, refocus = false) {
+  $("sessbar").hidden = !open; $("sessmb").setAttribute("aria-expanded", String(open));
+  if (refocus) $("sessmb").focus();
+}
+$("sessmb").onclick = () => setSessMenu($("sessbar").hidden);
+$("sessbar").onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); setSessMenu(false, true); } };
+document.addEventListener("pointerdown", e => { if (!$("sessbar").hidden && !e.target.closest("#sessmenu")) setSessMenu(false); });
+$("sessbar").onclick = e => { const b = e.target.closest("button"); if (!b) return; setSessMenu(false, true); if (b.getAttribute("aria-pressed") !== "true") srsShowA(b.dataset.id); };
 function stepSession(d) {
   const L = poolSorted(), i = L.findIndex(s => s.displayed), s = i >= 0 && L[i + d];
   if (s) { announce(`Séance du ${s.date}`); srsShowA(s.id); } else toast(d > 0 ? "Pas de séance suivante." : "Pas de séance précédente.");
@@ -666,6 +675,8 @@ function vignette(src, alt, title, data) {
   return `<button type="button" class="vignette" title="${esc(title)}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(String(v))}"`).join(" ")}>` +
     `<img loading="lazy" decoding="async" src="${src}" alt="${esc(alt)}"></button>`;
 }
+// load/error ne remontent pas : écouteur en capture ; l'image arrivée (ou en échec) retire le placeholder
+for (const ev of ["load", "error"]) document.addEventListener(ev, e => e.target.closest?.(".vignette")?.classList.add("ok"), true);
 let thumbsT = null;  // dernière grille /thumbs (positions par date, séances de la liste) : clic sur une vignette, évolution d'une lésion
 const thumbsGet = () => { const key = fkey; return getJson("/thumbs?key=" + key).then(t => (thumbsT = { ...t, key })); };
 const thumbSrc = (id, d, view = "axial") => `/thumb?key=${fkey}&lesion=${encodeURIComponent(id)}&date=${encodeURIComponent(d)}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`;
@@ -705,6 +716,12 @@ function evoShow(title, hint, items) {  // items : [{date, src ou null, sub, pos
     : `<p class="hint">Aucune date à montrer.</p>`;
   ux2Open("evodlg");
 }
+// Ouvre tout de suite la fenêtre Évolution avec des vignettes en attente (le calcul des images peut durer) ; evoShow la remplit
+function evoOpen(title) {
+  $("evoh").textContent = title; $("evohint").textContent = "Chargement des images…"; $("evocurve").innerHTML = "";
+  $("evogrid").innerHTML = '<figure><div class="evoskel"></div></figure>'.repeat(4);
+  ux2Open("evodlg");
+}
 $("evogrid").onclick = e => {
   const b = e.target.closest("button[data-i]");
   if (!b) return;
@@ -716,10 +733,11 @@ $("evogrid").onclick = e => {
 async function evoPoint(peak, name) {
   evoRedraw = () => evoPoint(peak, name);
   const view = $("evoplane").value;
+  evoOpen(`Évolution · ${name}`);
   busy("evo", "Évolution : préparation des images…");
   const r = await getJson(`/srs/evo?c=${peak.join(",")}&view=${view}&cmap=${$("cmap").value}&vmax=${$("vmax").value}`).catch(() => ({ error: OFFLINE }));
   busy("evo", "");
-  if (r.error) return toast(r.error);
+  if (r.error) return $("evodlg").close(), toast(r.error);
   const exam = examDate();
   evoShow(`Évolution · ${name}`, `Coupe ${EVO_PLANE[view][1]} au même point anatomique dans chaque séance de la liste (alignée sur la référence), fusion TEP sur CT, ` +
     `fenêtre SUV de l'image (0 → ${fnum(r.vmax)}, curseur « Fenêtre SUV max »), croix au centre ; versions réduites (affichage seulement, pas de mesure). Un clic sur une image y amène les trois coupes.` +
@@ -732,9 +750,11 @@ async function evoPoint(peak, name) {
 async function evoLesion(l) {
   evoRedraw = () => evoLesion(l);
   const view = $("evoplane").value;
-  const t = await thumbsGet().catch(() => ({ error: OFFLINE }));
-  if (t.error) return fsay(t.error, true);
-  if (!t.lesions.some(x => x.id === l.id)) return fsay(`${l.name} est exclue de la carte : validez-la (✓) pour suivre son évolution.`, true);
+  evoOpen(`Évolution · ${l.name}`);
+  busy("evo", `Évolution de ${l.name} : recherche de sa position sur chaque séance…`);
+  const t = await thumbsGet().catch(() => ({ error: OFFLINE })).finally(() => busy("evo", ""));
+  if (t.error) return $("evodlg").close(), fsay(t.error, true);
+  if (!t.lesions.some(x => x.id === l.id)) return $("evodlg").close(), fsay(`${l.name} est exclue de la carte : validez-la (✓) pour suivre son évolution.`, true);
   evoShow(`Évolution · ${l.name}`, `Coupe ${EVO_PLANE[view][1]} centrée sur la lésion à chaque date (positions recalées par le suivi, ou lues dans la liste des séances), ` +
     `fusion TEP sur CT, fenêtre SUV de l'image (0 → ${$("vmax").value}), croix au centre. « pas d'image » : séance pas encore ouverte avec le suivi appliqué ni dans la liste. ` +
     `Un clic sur une image y amène les trois coupes.`,

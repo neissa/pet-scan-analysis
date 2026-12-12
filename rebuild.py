@@ -108,10 +108,10 @@ def _session(state, job, s, groups):
 def _organs(folder, uid, suv, ct, sp, method):
     res = totalseg.segment(suv, ct, sp) if method == "totalseg" else segment_organs(suv, ct, sp)
     fp = calc_cache.fingerprint(folder, uid)
-    before = calc_cache.active_method(folder, fp)
-    calc_cache.drop(folder, f"nodes_{method}")
+    before = calc_cache.active_method(folder, fp, uid)
+    calc_cache.drop(folder, f"nodes_{method}", uid)
     calc_cache.save_organs(folder, fp, res, uid)
     ref = liver_reference(suv, res[0], sp)
-    calc_cache.save_nodes(folder, fp, detect_nodes(ct, suv, sp, res[0], ref["mean"] if ref else None), method)
+    calc_cache.save_nodes(folder, fp, detect_nodes(ct, suv, sp, res[0], ref["mean"] if ref else None), method, uid)
     if before == "totalseg":  # recréer les règles ne change pas la représentation rouverte
-        calc_cache.set_active(folder, fp, before)
+        calc_cache.set_active(folder, fp, before, uid)

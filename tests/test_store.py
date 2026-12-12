@@ -7,17 +7,11 @@ import store
 from petscan import measure_at, ureter_paths
 
 
-def test_migration_of_recent_then_old_file_removed():
-    old = store.LEGACY[0]
-    old.write_text(json.dumps({"recent": ["/a", "/b"]}), encoding="utf-8")
-    c = store.config()
-    assert c["recent"] == ["/a", "/b"] and not old.exists() and (store.DIR / "config.json").is_file()
-    assert store.recent() == []                  # récents désactivés par défaut, même migrés
-    store.remember("/c")
-    assert store.config()["recent"] == ["/a", "/b"]  # rien d'ajouté tant que l'option est coupée
-    store.set_config(recent_on=True)
-    store.remember("/c")
-    assert store.recent() == ["/c", "/a", "/b"]
+def test_old_recent_folders_are_forgotten():
+    store.set_config(recent=["/a"], recent_on=True)   # ancien fichier de réglages
+    assert "recent" not in store.config() and "recent_on" not in store.config()
+    store.set_config(calc_cache=False)
+    assert "/a" not in (store.DIR / "config.json").read_text(encoding="utf-8")
 
 
 def test_old_pending_status_read_as_valid():
@@ -42,19 +36,16 @@ def test_pseudonym_stable_distinct_and_no_identity_in_files():
         store.load_map("../../etc/passwd")      # la clé vient de la page : jamais un chemin
 
 
-def test_inventory_preview_and_delete_patient_recent_all():
+def test_inventory_preview_and_delete_patient_all():
     k = store.patient_key({"Identifiant": "X1"}, create=True)
     k2 = store.patient_key({"Identifiant": "X2"})
     for key in (k, k2):
         store.save_map(key, {"ref_date": "01/04/2026", "lesions": [{"id": "L1"}, {"id": "L2"}],
                              "dates": {"01/04/2026": {}, "01/07/2026": {}}})
-    store.set_config(recent_on=True)
-    store.remember("/x")
     inv = store.inventory()
-    assert (inv["patients"], inv["lesions"], inv["dates"], inv["recents"]) == (2, 4, 4, 1) and inv["octets"] > 0
+    assert (inv["patients"], inv["lesions"], inv["dates"]) == (2, 4, 4) and inv["octets"] > 0
     assert [f["nom"] for f in store.preview("patient", k)] == [f"patients/{k}.json"]
     assert store.delete("patient", k) == 1 and store.load_map(k) is None and store.load_map(k2)
-    assert store.delete("recent") == 1 and store.config()["recent"] == []
     assert store.delete("all") >= 2 and not store.DIR.exists()
 
 

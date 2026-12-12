@@ -211,13 +211,24 @@ def load_full(folder, fp):
 
 # --- les trois résultats ---
 
-def drop(folder, kind):
+def _k(kind, uid=None):
+    """Nom du résultat `kind` pour la série CT `uid` : chaque série garde ses organes et ganglions (une seule fiche par type
+    faisait qu'afficher une autre série CT écrasait ceux de la première)."""
+    return f"{kind}@{hashlib.sha1(uid.encode()).hexdigest()[:8]}" if uid else kind
+
+
+def _load_uid(folder, kind, fp, uid):
+    """`kind` de la série `uid`, ou à défaut celui écrit avant la séparation par série (l'empreinte contient la série : s'il est à jour, c'est la bonne)."""
+    return load(folder, _k(kind, uid), fp) or (load(folder, kind, fp) if uid else None)
+
+
+def drop(folder, kind, uid=None):
     """Oublie le résultat `kind` (périmé : les organes dont il dépend ont été recalculés)."""
     if not folder or not os.path.isdir(folder):
         return
     for d in (_inside(folder), _outside(folder)):
         m = _manifest(d)
-        if m.pop(kind, None) is not None:
+        if (m.pop(_k(kind, uid), None) is not None) | (m.pop(kind, None) is not None):
             try:
                 _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(m), encoding="utf-8"))
             except OSError:
@@ -239,11 +250,11 @@ def _copy_key(folder, uid):
         return None
 
 
-def set_active(folder, fp, method):
+def set_active(folder, fp, method, uid=None):
     """Note la méthode des organes à rouvrir, si son résultat est à jour."""
     for d in (_inside(folder), _outside(folder)):
-        mf = _manifest(d)
-        if fp and mf.get(f"organs_{method}") == fp:
+        mf = fp and _manifest(d)
+        if fp and fp in (mf.get(_k(f"organs_{method}", uid)), mf.get(f"organs_{method}")):
             mf["organs_actif"] = method
             try:
                 _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(mf), encoding="utf-8"))
@@ -256,13 +267,13 @@ def save_organs(folder, fp, res, uid=None):
     """Les deux méthodes sont gardées côte à côte (`organs_regles`, `organs_totalseg`) ; la dernière calculée est celle qu'on rouvre."""
     m = method_of(res)
     extra = {"detail": res[2]} if len(res) > 2 else {}
-    save(folder, f"organs_{m}", fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
-    set_active(folder, fp, m)
+    save(folder, _k(f"organs_{m}", uid), fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
+    set_active(folder, fp, m, uid)
     if fp and m == "totalseg":
         for d in (_inside(folder), _outside(folder)):
             mf = _manifest(d)
-            if mf.get("organs_totalseg") == fp:
-                mf["organs_totalseg_copie"] = _copy_key(folder, uid)
+            if mf.get(_k("organs_totalseg", uid)) == fp:
+                mf[_k("organs_totalseg_copie", uid)] = _copy_key(folder, uid)
                 try:
                     _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(mf), encoding="utf-8"))
                 except OSError:
@@ -270,30 +281,32 @@ def save_organs(folder, fp, res, uid=None):
                 return
 
 
-def active_method(folder, fp):
+def active_method(folder, fp, uid=None):
     """Méthode des derniers organes calculés pour cette empreinte ("regles" à défaut)."""
     for d in (_inside(folder), _outside(folder)):
         mf = _manifest(d)
-        if mf.get("organs_actif") in ("regles", "totalseg") and mf.get(f"organs_{mf['organs_actif']}") == fp:
-            return mf["organs_actif"]
+        a = mf.get("organs_actif")
+        if a in ("regles", "totalseg") and fp in (mf.get(_k(f"organs_{a}", uid)), mf.get(f"organs_{a}")):
+            return a
     return "regles"
 
 
 def _load_copied(folder, uid):
     key = _copy_key(folder, uid)
     for d in (_inside(folder), _outside(folder)):
-        if key and _manifest(d).get("organs_totalseg_copie") == key:
-            try:
-                with np.load(d / "organs_totalseg.npz", allow_pickle=False) as z:
-                    return {k: z[k] for k in z.files}
-            except (OSError, ValueError):
-                return None
+        for kind in {_k("organs_totalseg", uid), "organs_totalseg"}:
+            if key and _manifest(d).get(kind.replace("organs_totalseg", "organs_totalseg_copie", 1)) == key:
+                try:
+                    with np.load(d / f"{kind}.npz", allow_pickle=False) as z:
+                        return {k: z[k] for k in z.files}
+                except (OSError, ValueError):
+                    return None
     return None
 
 
 def load_organs(folder, fp, method=None, uid=None):
     """Organes de `method` ; sans méthode, les derniers calculés. TotalSegmentator : aussi depuis un dossier copié."""
-    z = load(folder, f"organs_{method or active_method(folder, fp)}", fp)
+    z = _load_uid(folder, f"organs_{method or active_method(folder, fp, uid)}", fp, uid)
     if not z and not method:
         z = load(folder, "organs", fp)  # cache écrit avant la séparation par méthode
     if not z and fp and method != "regles":
@@ -304,12 +317,12 @@ def load_organs(folder, fp, method=None, uid=None):
     return (*res, z["detail"]) if "detail" in z else res
 
 
-def save_nodes(folder, fp, nodes, method="regles"):
-    save(folder, f"nodes_{method}", fp, nodes=np.array(json.dumps(nodes)))
+def save_nodes(folder, fp, nodes, method="regles", uid=None):
+    save(folder, _k(f"nodes_{method}", uid), fp, nodes=np.array(json.dumps(nodes)))
 
 
-def load_nodes(folder, fp, method="regles"):
-    z = load(folder, f"nodes_{method}", fp)
+def load_nodes(folder, fp, method="regles", uid=None):
+    z = _load_uid(folder, f"nodes_{method}", fp, uid)
     return z and json.loads(str(z["nodes"]))
 
 
@@ -355,8 +368,9 @@ GROUPS = {"volume": ("full",), "pool": ("reduced", "align"), "mip": ("mips",), "
           "totalseg": ("organs_totalseg", "nodes_totalseg")}
 
 
-def _files_of(kind):
-    return ("full_suv.npy", "full_ct.npy", "full.json") if kind == "full" else (f"{kind}.npz",)
+def _files_of(d, kind):
+    """Fichiers de `kind` dans le dossier de cache d (organes et ganglions : un par série CT)."""
+    return ["full_suv.npy", "full_ct.npy", "full.json"] if kind == "full" else [p.name for p in d.glob(f"{kind}*.npz")]
 
 
 def inventory(folder):
@@ -364,29 +378,34 @@ def inventory(folder):
     ou "present" (non vérifiable : série CT inconnue sans volume complet)."""
     dirs = [d for d in (_inside(folder), _outside(folder)) if d.is_dir()]
     marks = [_manifest(d) for d in dirs]
-    uid, known = None, False
+    uid, known, uids = None, False, []
     for d in dirs:
         try:
-            uid, known = json.loads((d / "full.json").read_text(encoding="utf-8"))["uid"], True
+            meta = json.loads((d / "full.json").read_text(encoding="utf-8"))
+            uid, known = meta["uid"], True
+            uids = [c["uid"] for c in meta.get("choices", [])]  # organes d'une autre série CT que celle par défaut : à jour aussi
             break
         except (OSError, ValueError, KeyError):
             pass
-    fp, fpo = fingerprint(folder), fingerprint(folder, uid)
+    uids = [uid] + [u for u in uids if u != uid]
+    fp = fingerprint(folder)
+    fpo = {fingerprint(folder, u) for u in uids} - {None}
     out = {}
     for group, kinds in GROUPS.items():
         size = 0
         for d in dirs:
-            for name in (n for k in kinds for n in _files_of(k)):
+            for name in (n for k in kinds for n in _files_of(d, k)):
                 try:
                     size += (d / name).stat().st_size
                 except OSError:
                     pass
         main = kinds[0]
-        want = fpo if group in ("regles", "totalseg") else fp
+        want = fpo if group in ("regles", "totalseg") else {fp} - {None}
         etat = "absent"
         if size:
-            etat = "ok" if want and any(m.get(main) == want for m in marks) else "perime"
-            if etat == "perime" and group == "totalseg" and any(m.get("organs_totalseg_copie") == _copy_key(folder, uid) for m in marks):
+            etat = "ok" if any(v in want for m in marks for k, v in m.items() if k == main or k.startswith(main + "@")) else "perime"
+            if etat == "perime" and group == "totalseg" and any(
+                    v == _copy_key(folder, u) for m in marks for k, v in m.items() if k.startswith("organs_totalseg_copie") for u in uids):
                 etat = "ok"
             if etat == "perime" and group in ("regles", "totalseg") and not known:
                 etat = "present"
@@ -402,9 +421,9 @@ def delete(folder, group):
             continue
         m = _manifest(d)
         for kind in GROUPS[group]:
-            m.pop(kind, None)
-            m.pop(f"{kind}_copie", None)
-            for name in _files_of(kind):
+            for k in [k for k in m if k == kind or k.startswith((kind + "@", kind + "_copie"))]:
+                m.pop(k)
+            for name in _files_of(d, kind):
                 try:
                     (d / name).unlink()
                     n += 1

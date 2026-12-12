@@ -91,13 +91,17 @@ function settled(v, r) {
   const k = key(v, r);
   clearTimeout(busyT[k]); imgBusy[k] = false;
   if (dirty[k]) { dirty[k] = false; loadImg(v, r); }
+  else { clearTimeout(slowT[k]); if (!Object.values(imgBusy).some(Boolean)) busy("img", ""); }
 }
+// Image lente (> 400 ms, ex. clic sur une lésion) : ligne de chargement jusqu'à son arrivée, pour ne pas croire la page figée
+const slowT = {};
 function loadImg(v, r, png = false) {
   const k = key(v, r);
   clearTimeout(pngT[k]);  // une nouvelle demande annule le passage au PNG en attente
   if (imgBusy[k]) { dirty[k] = true; return; }
   imgBusy[k] = true;
   isPng[k] = png;
+  if (!png) { clearTimeout(slowT[k]); slowT[k] = setTimeout(() => busy("img", "Calcul de l'image…"), 400); }
   busyT[k] = setTimeout(() => settled(v, r), 8000);  // garde-fou si aucun événement load/error n'arrive
   $("img-" + k).src = imgUrl(v, r, curFor(v, r), png ? "png" : "jpg");
 }

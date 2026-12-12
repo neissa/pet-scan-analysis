@@ -375,13 +375,9 @@ def test_android_env_index_and_config(tmp_path, monkeypatch):
         assert _get(srv, "/") == (200, b"<p>page android</p>")  # PETSCAN_INDEX prioritaire
     finally:
         srv.shutdown()
-    cfg = tmp_path / "cfg.json"  # PETSCAN_CONFIG : lu à l'import, d'où un processus à part ; ancien fichier migré puis supprimé
-    cfg.write_text('{"recent": ["/old"]}', encoding="utf-8")
-    code = ("import store, viewer; print(viewer.recent()); store.set_config(recent_on=True); viewer.remember('/d'); "
-            "print(viewer.recent(), store.DIR.name)")
-    out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PETSCAN_CONFIG": str(cfg)}, capture_output=True, text=True)
-    assert out.stdout.split("\n")[:2] == ["[]", "['/d', '/old'] netscan"], out.stderr
-    assert not cfg.exists() and (tmp_path / "netscan" / "config.json").is_file()
+    cfg = tmp_path / "cfg.json"  # PETSCAN_CONFIG : lu à l'import, d'où un processus à part ; le dossier de données est à côté
+    out = subprocess.run([sys.executable, "-c", "import store; print(store.DIR)"], env={**os.environ, "PETSCAN_CONFIG": str(cfg)}, capture_output=True, text=True)
+    assert out.stdout.strip() == str(tmp_path / "netscan"), out.stderr
 
 
 def _post(srv, path, obj, site=None):

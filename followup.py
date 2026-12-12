@@ -297,6 +297,29 @@ def _evo(state, vol, p, cmap="hot", vmax=None, view="axial"):
          "png": crop and base64.b64encode(thumb_png(crop, view, vmax, cmap)).decode()} for s, v, crop in got]}
 
 # --- vignettes par lésion : grille (lésions retenues × dates) et planche du PDF ---
+_POOL_CROPS = {}  # signature -> {date: {id: recadrage}} : dernières grilles de la liste des séances (au plus 4)
+
+def _pool_crops(state, m, key):
+    """Recadrages des lésions retenues de `m` dans chaque séance de la liste (`_srs_reads` + lecture du volume complet) : coûteux
+    (~0,04 s par lésion et par date) et redemandés par /thumbs puis par chaque /thumb, donc gardés tant que la liste (`rev`),
+    la carte (lésions, positions, dates vues) et la référence ne changent pas."""
+    sig = (key, state.series.rev, m.get("folder"), m.get("ref_date"),
+           repr([(l["id"], l.get("status"), l.get("vox"), sorted(l.get("seen", {}).items())) for l in m["lesions"]]))
+    hit = _POOL_CROPS.get(sig)
+    if hit is not None:
+        return hit
+    out = {}
+    for d, (s, reads) in _srs_reads(state, m).items():
+        c = out[d] = {}
+        for i, (v, p, q, exact) in reads.items():
+            if p is not None:  # SUVmax écrit : celui relu par la liste (≤ 12 mm), jamais la valeur du seul voxel centré
+                fc = _full_crop(s, q, 0 if exact else 6)
+                c[i] = {**fc, "suv_max": v} if fc else series_crop(s, p, v)
+    while len(_POOL_CROPS) >= 4:
+        _POOL_CROPS.pop(next(iter(_POOL_CROPS)))
+    _POOL_CROPS[sig] = out
+    return out
+
 def _thumb_grid(state, vol, key):
     """Capte les vignettes de la séance affichée si le suivi de `key` y est appliqué, puis renvoie la grille connue :
     {dates (de la carte + séances captées), lesions [{id, name}], have {date: [ids]}, vmax (fenêtre SUV commune),
@@ -321,12 +344,10 @@ def _thumb_grid(state, vol, key):
             p = origin_of(l, d0, d0 == m["ref_date"])  # séance d'origine : voxel exact
             if p and l.get("status") == "valide" and l["id"] not in got.get(d0, {}):
                 got.setdefault(d0, {})[l["id"]] = thumb_crop(vol[0], vol[2], vol[1], p, float(vol[0][tuple(p)]))
-    for d, (s, reads) in _srs_reads(state, m).items():  # shortcut: recalculé à chaque appel (cubes de quelques ko), pas de cache
+    for d, pc in _pool_crops(state, m, key).items():
         c = got.setdefault(d, {})
-        for i, (v, p, q, exact) in reads.items():
-            if i not in c and p is not None:  # SUVmax écrit : celui relu par la liste (≤ 12 mm), jamais la valeur du seul voxel centré
-                fc = _full_crop(s, q, 0 if exact else 6)
-                c[i] = {**fc, "suv_max": v} if fc else series_crop(s, p, v)
+        for i, crop in pc.items():
+            c.setdefault(i, crop)
     les = [l for l in m["lesions"] if l.get("status") == "valide"]
     # chaque vignette porte sa date et le SUVmax de la lésion à cette date (enregistré dans la carte s'il l'est)
     rec = lambda d, i: (((m["dates"].get(d) or {}).get("values") or {}).get(i) or {}).get("suv_max")

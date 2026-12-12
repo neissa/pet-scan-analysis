@@ -73,7 +73,6 @@ from thumbs import (series_thumb, THUMB_MM, _THUMBS, _THUMBS_LOCK, _full_crop, _
 from tracking import NEW_MAX, NEW_SCAN, _hu_at, _vals, _with_ct, local_shift, origin_of, rigid_shift, track
 from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
 import totalseg  # organes à la demande par TotalSegmentator (environnement externe)
-from store import recent, remember  # dossiers récents : désactivés par défaut, dans le dossier de données unique
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
@@ -428,10 +427,10 @@ class State:
             if res is not None and res[0].shape != vol[0].shape:  # cache copié d'une autre grille
                 res = None
             if res is None and pref == "totalseg":  # pas encore calculé sur cette séance : les règles en attendant
-                res = calc_cache.load_organs(vol[4], fp, "regles")
+                res = calc_cache.load_organs(vol[4], fp, "regles", uid)
             if res is None:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
-                calc_cache.save_organs(vol[4], fp, res)
+                calc_cache.save_organs(vol[4], fp, res, uid)
         except Exception:  # une segmentation ratée ne doit pas gêner la visionneuse
             return
         cache[uid] = res
@@ -476,7 +475,7 @@ class State:
                 job["device"] = totalseg.last_device
             else:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
-            calc_cache.drop(vol[4], f"nodes_{calc_cache.method_of(res)}")  # les ganglions dépendent des organes
+            calc_cache.drop(vol[4], f"nodes_{calc_cache.method_of(res)}", job["uid"])  # les ganglions dépendent des organes
             calc_cache.save_organs(vol[4], fp, res, job["uid"])
             cache[job["uid"]] = res
             cur = self.vol
@@ -516,11 +515,12 @@ class State:
                 if hit is None or hit[0] is not labels:
                     fp = self.cache_fp[1] if self.cache_fp and self.cache_fp[0] is vol else None
                     method = next((calc_cache.method_of(r) for r in self._orgcache.values() if r[0] is labels), "regles")
-                    nodes = calc_cache.load_nodes(vol[4], fp, method)
+                    uid = self.cts["uid"] if self.cts else None
+                    nodes = calc_cache.load_nodes(vol[4], fp, method, uid)
                     if nodes is None:
                         ref = liver_reference(vol[0], labels, vol[1])
                         nodes = detect_nodes(vol[2], vol[0], vol[1], labels, ref["mean"] if ref else None, body=self._body_of(vol))
-                        calc_cache.save_nodes(vol[4], fp, nodes, method)
+                        calc_cache.save_nodes(vol[4], fp, nodes, method, uid)
                     hit = (labels, nodes)
                     self._nodecache[id(labels)] = hit
         return hit[1]
@@ -744,7 +744,6 @@ class State:
             if series or choices:
                 self.cts = {"series": series, "origin": origin, "choices": choices, "uid": uid}
                 self._ctcache[uid] = ctv
-            remember(folder)
             if ctv is not None:
                 threading.Thread(target=self._organs, args=(self.vol, uid), daemon=True).start()
         self.progress = None
@@ -784,8 +783,11 @@ def make_handler(state):
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.send_header("Cache-Control", "no-store")  # données patient : pas de cache navigateur
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:  # le navigateur a annulé la requête (page rechargée, vignette hors écran) : rien à signaler
+                self.close_connection = True
 
         def _mip_source(self, q, spacing):
             """(image du MIP tourné, espacement à utiliser) ; (None, spacing) hors MIP ou à 0° ; (False, …) si pas encore calculée."""
@@ -952,8 +954,8 @@ def make_handler(state):
 
         @route("/settings")
         def _get_settings(self, q, vol):
-            store.set_config(**{k: q[k] == "1" for k in ("recent_on", "calc_cache") if k in q})
-            return self._json({k: store.config()[k] for k in ("recent_on", "calc_cache")})
+            store.set_config(**{k: q[k] == "1" for k in ("calc_cache",) if k in q})
+            return self._json({"calc_cache": store.config()["calc_cache"]})
 
         @route("/refs")  # références mémorisées et celle du patient courant (pseudonymes, jamais l'identité)
         def _get_refs(self, q, vol):
@@ -1161,7 +1163,7 @@ def make_handler(state):
 
         @route("/info")
         def _get_info(self, q, vol):
-            common = {"browse": BROWSE, "recent": recent(), "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
+            common = {"browse": BROWSE, "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
                       "calc_cache_forced_off": calc_cache.FORCED_OFF}
             if vol is None:
                 return self._json({"loaded": False, **common})

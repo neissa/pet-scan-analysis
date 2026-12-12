@@ -110,7 +110,7 @@ async function srsAddOne(folder) {  // -> {id} ou {error}
   return post("/srs/add", { folder }).catch(() => ({ error: OFFLINE }));
 }
 // Un dossier qui contient des sous-dossiers de fichiers est proposé en liste à cocher (une séance par sous-dossier) ;
-// sinon c'est une séance et elle est ajoutée directement. direct : toujours une séance (dossiers récents).
+// sinon c'est une séance et elle est ajoutée directement. direct : toujours une séance.
 async function srsAddFolder(direct = false) {
   const f = $("sfolder").value.trim();
   if (!f) return srsSay("Choisissez un dossier (clic dans le champ) ou saisissez son chemin, puis « Ajouter des séances ».", true);

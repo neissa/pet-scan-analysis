@@ -31,7 +31,7 @@ async function start() {
   $("travaux").hidden = !browseOk;  // enregistrer ou ouvrir un travail passe par la boîte de fichier native
   syncCalc(!!info.calc_cache, !!info.calc_cache_forced_off);
   srsPoll();  // liste des séances (aussi pour l'export PDF)
-  if (!info.loaded) { showEmpty(info.recent || []); return watch(); }
+  if (!info.loaded) { showEmpty(); return watch(); }
   $("folder").value = info.folder || "";
   await build(info);
 }
@@ -84,17 +84,8 @@ const fig = (v, r) => `<figure class="${r === "m" ? "mix " : ""}${r === "a" ? ""
   `<canvas id="cv-${key(v, r)}"></canvas>` + (r === "m" ? `<span class="fliplab" aria-hidden="true" hidden></span>` : "") + `</div>` +
   (v === "mip" && r === "a" ? `<input type="range" id="s-mip" aria-label="Angle du MIP">` : "") + `</figure>`;
 
-// Écran vide : carte « Ouvrir un dossier DICOM » et dossiers récents (liste vide si les récents sont désactivés dans les réglages)
-function showEmpty(recent) {
-  document.body.classList.add("noimg"); $("empty").hidden = false;
-  $("erecentbox").hidden = !recent.length;
-  $("erecent").replaceChildren(...recent.map(f => {
-    const li = document.createElement("li"), b = document.createElement("button");
-    b.type = "button"; b.textContent = f; b.title = "Ouvrir ce dossier";  // textContent : chemin affiché tel quel, jamais interprété
-    b.onclick = () => { $("sfolder").value = f; srsAddFolder(true); };  // le pool est la seule entrée : la 1re séance prête s'affiche
-    li.append(b); return li;
-  }));
-}
+// Écran vide : carte « Ouvrir un dossier DICOM »
+function showEmpty() { document.body.classList.add("noimg"); $("empty").hidden = false; }
 // ===== ux2 : modales natives (showModal : focus piégé, Échap ferme) ; le focus revient à l'élément qui l'avait à l'ouverture =====
 function ux2Open(id) {
   const d = $(id);

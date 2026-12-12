@@ -1,4 +1,4 @@
-"""Seul stockage sur disque de l'appli : un dossier dédié (réglages, dossiers récents, cartes de lésions de référence).
+"""Seul stockage sur disque de l'appli : un dossier dédié (réglages, cartes de lésions de référence).
 Seule exception : le travail que l'utilisateur enregistre lui-même, dans le fichier qu'il choisit.
 Patients pseudonymisés : un patient = empreinte SHA-256 (sel aléatoire local) de l'identifiant + date de naissance ;
 jamais de nom, d'identifiant ni de date de naissance en clair. Tout se supprime depuis le panneau « Données ».
@@ -24,10 +24,9 @@ try:
 except ImportError:  # dépendance optionnelle : pip install -e .[chiffrement]
     Fernet, InvalidToken = None, ValueError
 
-# PETSCAN_CONFIG (appli Android) : ancien fichier de réglages ; le dossier de données est à côté.
+# PETSCAN_CONFIG (appli Android) : le dossier de données est à côté de ce fichier.
 _CFG = os.environ.get("PETSCAN_CONFIG")
 DIR = Path(_CFG).parent / "netscan" if _CFG else Path.home() / ".netscan"
-LEGACY = [Path(_CFG)] if _CFG else [Path.home() / ".pet-scan-analysis.json"]  # migrés puis supprimés
 _KEY = re.compile(r"^[0-9a-f]{64}$")
 SECU = "securite.json"
 SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}  # ~32 Mo, ~0,1 s par essai
@@ -102,37 +101,14 @@ def _write(path, obj, raw=False):
 
 
 def config():
-    """Réglages {recent: [...], recent_on: bool} ; migre l'ancien fichier de dossiers récents (puis le supprime)."""
-    cfg = {"recent": [], "recent_on": False, "calc_cache": True, **_read(DIR / "config.json", {})}
-    for old in LEGACY:
-        if old.is_file():
-            rec = _read(old, {}).get("recent", [])
-            cfg["recent"] = list(dict.fromkeys(cfg["recent"] + [r for r in rec if isinstance(r, str)]))[:8]
-            _write(DIR / "config.json", cfg)
-            old.unlink()
+    """Réglages ; l'ancienne liste de dossiers ouverts récemment est oubliée (elle disparaît du fichier à la prochaine écriture)."""
+    cfg = {"calc_cache": True, **_read(DIR / "config.json", {})}
+    cfg.pop("recent", None), cfg.pop("recent_on", None)
     return cfg
 
 
 def set_config(**kw):
     _write(DIR / "config.json", {**config(), **kw})
-
-
-def recent():
-    """Dossiers récents ; vide tant que l'option n'est pas activée (désactivée par défaut) ou hors session (verrou actif)."""
-    try:
-        c = config() if session_ok(_S["token"], touch=False) else None
-    except Locked:
-        c = None
-    return c["recent"] if c and c["recent_on"] else []
-
-
-def remember(folder):
-    try:
-        c = config()
-        if c["recent_on"] and session_ok(_S["token"], touch=False):
-            set_config(recent=([folder] + [f for f in c["recent"] if f != folder])[:8])
-    except Locked:  # verrouillé : on n'écrit rien, l'ouverture de la séance continue
-        pass
 
 
 def _salt(create):
@@ -258,8 +234,6 @@ def _files(what="all", key=None):
     if what == "patient":
         p = _pfile(key)
         return [p] if p.is_file() else []
-    if what == "recent":
-        return [DIR / "config.json"] if (DIR / "config.json").is_file() else []
     return sorted(p for p in DIR.rglob("*") if p.is_file()) if DIR.is_dir() else []
 
 
@@ -270,20 +244,14 @@ def preview(what, key=None):
 
 def inventory():
     ms = maps()
-    c = config()
     files = preview("all")
     return {"patients": len(ms), "lesions": sum(len(m.get("lesions", [])) for _, m in ms),
             "dates": sum(len(m.get("dates", {})) for _, m in ms), "fichiers": files,
-            "octets": sum(f["octets"] for f in files), "recents": len(c["recent"]), "recent_on": c["recent_on"]}
+            "octets": sum(f["octets"] for f in files)}
 
 
 def delete(what, key=None):
-    """Supprime un patient, les dossiers récents ou tout ; renvoie le nombre de fichiers supprimés ou vidés."""
-    if what == "recent":
-        n = len(_files("recent"))
-        if n:
-            set_config(recent=[])
-        return n
+    """Supprime un patient ou tout ; renvoie le nombre de fichiers supprimés."""
     if what not in ("patient", "all"):
         raise ValueError("suppression inconnue")
     files = _files(what, key)

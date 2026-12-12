@@ -41,6 +41,19 @@ def test_totalseg_cache_survives_a_copy_but_not_a_change(study):
     assert calc_cache.load_organs(study, calc_cache.fingerprint(study, "ct1"), None, "ct1") is None
 
 
+def test_each_ct_series_keeps_its_own_organs(study):
+    """Afficher une autre série CT ne doit pas rendre périmés (ni écraser) les organes et ganglions de la première."""
+    a, b = calc_cache.fingerprint(study, "ct1"), calc_cache.fingerprint(study, "ct2")
+    calc_cache.save_organs(study, a, _ts(), "ct1")
+    calc_cache.save_nodes(study, a, [{"n": 1}], "totalseg", "ct1")
+    calc_cache.save_organs(study, b, _ts((2, 2, 2)), "ct2")
+    assert calc_cache.load_organs(study, a, "totalseg", "ct1")[0].shape == (4, 4, 4)
+    assert calc_cache.load_organs(study, b, "totalseg", "ct2")[0].shape == (2, 2, 2)
+    assert calc_cache.load_nodes(study, a, "totalseg", "ct1") == [{"n": 1}] and calc_cache.load_nodes(study, b, "totalseg", "ct2") is None
+    assert calc_cache.active_method(study, a, "ct1") == "totalseg"
+    assert calc_cache.delete(study, "totalseg") == 3 and calc_cache.load_organs(study, a, "totalseg", "ct1") is None
+
+
 def test_inventory_and_delete_one_group(study):
     fp = calc_cache.fingerprint(study)
     calc_cache.save_mips(study, fp, {10: np.zeros((3, 3), np.uint8)})
@@ -76,7 +89,7 @@ def test_rebuild_writes_totalseg_and_keeps_the_old_one_on_failure(study, monkeyp
     job = _wait(state)
     assert job["errors"] == [] and job["done"] == job["total"] == 1
     fp = calc_cache.fingerprint(study, "ct1")
-    assert len(calc_cache.load_organs(study, fp, "totalseg", "ct1")) == 3 and calc_cache.load_nodes(study, fp, "totalseg") == []
+    assert len(calc_cache.load_organs(study, fp, "totalseg", "ct1")) == 3 and calc_cache.load_nodes(study, fp, "totalseg", "ct1") == []
 
     def boom(*a):
         raise RuntimeError("panne voulue")

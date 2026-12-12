@@ -15,7 +15,7 @@ def _blob():
 
 
 def _seed():
-    store.set_config(recent_on=True, recent=["/dossier/secret"])
+    store.set_config(marqueur="/dossier/secret")  # texte reconnaissable dans les fichiers
     k = store.patient_key(PAT, create=True)
     store.save_map(k, MAP)
     return k
@@ -41,14 +41,13 @@ def test_encrypt_roundtrip_wrong_phrase_lock_and_migration_back(monkeypatch):
     assert b"secret" not in blob and b"suv_max" not in blob and b"7.5" not in blob     # plus rien de lisible
     assert all(p.read_bytes().startswith(b"gAAAAA") for p in store.DIR.rglob("*") if p.is_file() and p.name != store.SECU)
     assert not list(store.DIR.rglob("*.tmp"))                    # aucun temporaire (clair ou non) résiduel
-    assert store.load_map(k) == MAP and store.recent() == ["/dossier/secret"]   # aller-retour, déverrouillé
+    assert store.load_map(k) == MAP and store.config()["marqueur"] == "/dossier/secret"   # aller-retour, déverrouillé
     store.save_map(k, {**MAP, "unit": "SUL"})                    # écriture chiffrée elle aussi
     assert b"SUL" not in _blob()
     store.lock()
-    assert store.status()["ouvert"] is False and store.recent() == []
+    assert store.status()["ouvert"] is False
     with pytest.raises(store.Locked):
         store.load_map(k)
-    store.remember("/autre")                                     # verrouillé : rien écrit, pas d'erreur
     snap = _blob()
     with pytest.raises(ValueError, match="incorrecte"):
         store.unlock("mauvaise phrase")
@@ -119,18 +118,18 @@ def test_lock_without_encryption_token_required_expiry_and_backoff(monkeypatch):
         assert st == 200 and s == {"crypto": store.crypto_ok(), "verrou": True, "chiffre": False, "ouvert": True, "idle_min": 15}
         assert b"/dossier/secret" in _blob()                         # verrou seul : fichiers en clair
         assert c.get(f"/ref?key={k}")[1]["ref_date"] == "01/04/2026"
-        for path in ("/data", f"/data/preview?what=all", f"/ref?key={k}", f"/follow?key={k}", f"/avis?key={k}", "/settings?recent_on=0",
+        for path in ("/data", f"/data/preview?what=all", f"/ref?key={k}", f"/follow?key={k}", f"/avis?key={k}", "/settings?calc_cache=0",
                      f"/data/delete?what=all&confirm=1"):
             assert other.get(path)[0] == 423, path                   # sans jeton : lecture, écriture, suppression refusées
         assert other.post("/ref/update", {"key": k, "op": "name", "id": "L1", "value": "x"})[0] == 423
         assert other.post("/secu/disable")[0] == 423
         other.cookie = c.cookie.split("=")[0] + "=faux-jeton"
         assert other.get("/data")[0] == 423                          # jeton inventé
-        assert store.recent() == ["/dossier/secret"]                 # session ouverte
+        assert store.config()["marqueur"] == "/dossier/secret"       # session ouverte
         clock[0] += 14 * 60
         assert c.get("/data")[0] == 200                              # activité : la session est prolongée
         clock[0] += 16 * 60
-        assert c.get("/data")[0] == 423 and store.recent() == []     # 16 min d'inactivité : expirée
+        assert c.get("/data")[0] == 423     # 16 min d'inactivité : expirée
         assert c.post("/secu/unlock", {"phrase": "faux 1"})[0] == 400
         st, r = c.post("/secu/unlock", {"phrase": "verrou de test"})
         assert st == 429 and r["retry"] == 1                         # délai après un échec, même avec la bonne phrase
