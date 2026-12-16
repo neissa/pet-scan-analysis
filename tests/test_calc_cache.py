@@ -46,6 +46,9 @@ def test_roundtrip_next_to_tep_and_invalidated_by_folder_change(env):
     assert calc_cache.load_nodes(env, fp) == [{"centre": [1.0, 2.0, 3.0]}]
     assert list(calc_cache.load_mips(env, calc_cache.fingerprint(env))) == [10]
     assert calc_cache.load_organs(env, calc_cache.fingerprint(env, "autre-serie-ct")) is None  # autre série CT
+    for d in (env, env / "tep"):  # desktop.ini écrit par l'Explorateur Windows : l'empreinte ne change pas
+        (d / "desktop.ini").write_bytes(b"[.ShellClassInfo]")
+    assert calc_cache.fingerprint(env, "uid1") == fp
     (env / "tep" / "nouveau").write_bytes(b"y")  # un fichier de plus : l'empreinte change
     assert calc_cache.load_organs(env, calc_cache.fingerprint(env, "uid1")) is None
 

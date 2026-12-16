@@ -30,6 +30,11 @@ def enabled():
         return False
 
 
+# fichiers que le système ajoute ou réécrit (icône, vue de l'Explorateur, vignettes) : pas des données de la séance ; les compter
+# invalidait tous les caches d'un SSD dès que Windows écrivait un desktop.ini (séances relues en entier depuis la tablette)
+_OS_JUNK = {"desktop.ini", "thumbs.db", ".ds_store"}
+
+
 def _signature(folder):
     n = size = mt = 0
     stack = [str(folder)]
@@ -39,7 +44,7 @@ def _signature(folder):
                 if e.is_dir(follow_symlinks=False):
                     if e.name != NAME:
                         stack.append(e.path)
-                elif e.is_file(follow_symlinks=False):
+                elif e.is_file(follow_symlinks=False) and e.name.lower() not in _OS_JUNK:
                     st = e.stat()
                     n, size, mt = n + 1, size + st.st_size, max(mt, st.st_mtime_ns)
     return f"{n}|{size}|{mt}"
