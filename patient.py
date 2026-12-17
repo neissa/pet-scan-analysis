@@ -2,7 +2,8 @@
 Affichage local uniquement : jamais écrites sur disque ni journalisées."""
 from pathlib import Path
 
-from petscan import _header, _scan, _seconds, pet_series, sul_info
+import petscan
+from petscan import _header, _scan, _seconds, pet_series, recon_of, sul_info
 
 AGE_UNITS = {"Y": "ans", "M": "mois", "W": "sem.", "D": "j"}
 SEX = {"M": "Homme", "F": "Femme", "O": "Autre"}
@@ -78,7 +79,8 @@ def pet_files_of(folder):
     hs = pet_series(series)
     acq = [str(h.get("AcquisitionTime", "") or "").strip() for _, h in hs]
     acq = [a for a in acq if a]
-    return {"file": str(Path(hs[0][0]).relative_to(folder)), "acq": min(acq, key=_seconds) if acq else ""}
+    return {"file": Path(hs[0][0]).relative_to(folder).as_posix(), "acq": min(acq, key=_seconds) if acq else "",
+            "recon": recon_of(hs) if petscan.pet_pref() else ""}  # reconstruction choisie sur cet appareil : reprise par une tablette sans réglage
 
 
 def read_patient_sul(folder, pet):
@@ -86,7 +88,7 @@ def read_patient_sul(folder, pet):
     manque (dossier modifié : relire alors tout le dossier)."""
     if not pet or not pet.get("file"):
         return None
-    h = _header(Path(folder) / pet["file"])
+    h = _header(Path(folder) / pet["file"].replace("\\", "/"))  # chemin écrit sous Windows, relu sur Android
     if h is None:
         return None
     return patient_info([h], pet.get("acq")), sul_info(h.get("PatientWeight"), h.get("PatientSize"), h.get("PatientSex"))

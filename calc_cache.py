@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -50,13 +52,33 @@ def _signature(folder):
     return f"{n}|{size}|{mt}"
 
 
+def _pref(folder):
+    """Reconstruction TEP préférée ; sans réglage sur cet appareil, celle avec laquelle ce dossier a été lu (cache écrit sur le PC,
+    relu sur la tablette) devient le réglage : mêmes SUV, et l'empreinte du PC concorde au lieu de tout relire."""
+    pref = petscan.pet_pref()
+    if pref:
+        return pref
+    for d in (_inside(folder), _outside(folder)):
+        try:
+            recon = json.loads((d / "full.json").read_text(encoding="utf-8")).get("pet", {}).get("recon")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if recon and isinstance(recon, str):
+            try:
+                store.set_config(pet_recon=recon)
+            except store.Locked:
+                pass
+            return recon
+    return ""
+
+
 def fingerprint(folder, uid=None):
     """Empreinte du dossier + série CT (uid) + version des algorithmes ; None si le cache est inactif ou le dossier illisible
     (séance de démonstration, dossier déplacé)."""
     if not enabled() or not folder or not os.path.isdir(folder):
         return None
     try:
-        pref = petscan.pet_pref()  # autre reconstruction TEP préférée : autre volume, donc autre empreinte
+        pref = _pref(folder)  # autre reconstruction TEP préférée : autre volume, donc autre empreinte
         return hashlib.sha256(f"{ALGO_VERSION}|{uid}|{_signature(folder)}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
         return None
@@ -70,11 +92,39 @@ def _outside(folder):
     return store.DIR / "cache" / hashlib.sha256(os.path.realpath(folder).encode()).hexdigest()[:16]
 
 
+_LOCK = threading.RLock()  # les fils (volume, liste, MIP, organes) mettent le manifeste à jour en même temps
+
+
+def _read(d):
+    """Manifeste de d ; {} s'il n'existe pas ; None s'il existe mais reste illisible (Windows refuse la lecture pendant un
+    os.replace d'un autre fil) : en écrire un à partir de {} effaçait toutes les autres entrées (organes TotalSegmentator perdus)."""
+    for i in range(5):
+        try:
+            return json.loads((d / MANIFEST).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            time.sleep(0.05 * (i + 1))
+    return None
+
+
 def _manifest(d):
-    try:
-        return json.loads((d / MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return _read(d) or {}
+
+
+def _edit(d, change):
+    """Lit, modifie (change(m) ; False : rien à écrire) et réécrit le manifeste de d, un fil à la fois ; rend ce qu'a rendu change."""
+    with _LOCK:
+        m = _read(d) if d.is_dir() else None
+        if m is None:
+            return False
+        r = change(m)
+        if r is not False:
+            try:
+                _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(m), encoding="utf-8"))
+            except OSError:
+                return False
+        return r
 
 
 def _slot(folder):
@@ -110,9 +160,7 @@ def save(folder, kind, fp, **arrays):
     try:
         d = _slot(folder)
         _atomic(d / f"{kind}.npz", lambda p: _savez(p, arrays))
-        m = _manifest(d)
-        m[kind] = fp
-        _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(m), encoding="utf-8"))
+        _edit(d, lambda m: m.update({kind: fp}))
     except OSError:
         pass
 
@@ -160,9 +208,7 @@ def save_full(folder, fp, suv, ct, spacing, origin, uid, choices, pet=None):
         meta = {"spacing": [float(v) for v in spacing], "origin": [[float(v) for v in origin[0]], float(origin[1]), float(origin[2])],
                 "uid": uid, "has_ct": ct is not None, "choices": choices, "pet": pet or {}}
         _atomic(d / "full.json", lambda t: t.write_text(json.dumps(meta), encoding="utf-8"))
-        m = _manifest(d)
-        m["full"] = fp
-        _atomic(d / MANIFEST, lambda t: t.write_text(json.dumps(m), encoding="utf-8"))
+        _edit(d, lambda m: m.update(full=fp))
     except (OSError, ValueError, TypeError):
         pass
 
@@ -232,12 +278,7 @@ def drop(folder, kind, uid=None):
     if not folder or not os.path.isdir(folder):
         return
     for d in (_inside(folder), _outside(folder)):
-        m = _manifest(d)
-        if (m.pop(_k(kind, uid), None) is not None) | (m.pop(kind, None) is not None):
-            try:
-                _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(m), encoding="utf-8"))
-            except OSError:
-                pass
+        _edit(d, lambda m: (m.pop(_k(kind, uid), None) is not None) | (m.pop(kind, None) is not None))
 
 
 def method_of(res):
@@ -249,7 +290,7 @@ def _copy_key(folder, uid):
     """Empreinte sans les dates des fichiers : un calcul TotalSegmentator fait sur un ordinateur reste lisible après copie du
     dossier (tablette), où la copie change les dates. Nombre et taille des fichiers, série CT et ALGO_VERSION doivent concorder."""
     try:
-        pref = petscan.pet_pref()
+        pref = _pref(folder)
         return hashlib.sha256(f"copie|{ALGO_VERSION}|{uid}|{_signature(folder).rsplit('|', 1)[0]}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
         return None
@@ -257,14 +298,13 @@ def _copy_key(folder, uid):
 
 def set_active(folder, fp, method, uid=None):
     """Note la méthode des organes à rouvrir, si son résultat est à jour."""
+    def change(m):
+        if fp not in (m.get(_k(f"organs_{method}", uid)), m.get(f"organs_{method}")):
+            return False
+        m["organs_actif"] = method
+        return True
     for d in (_inside(folder), _outside(folder)):
-        mf = fp and _manifest(d)
-        if fp and fp in (mf.get(_k(f"organs_{method}", uid)), mf.get(f"organs_{method}")):
-            mf["organs_actif"] = method
-            try:
-                _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(mf), encoding="utf-8"))
-            except OSError:
-                pass
+        if fp and _edit(d, change):
             return
 
 
@@ -275,14 +315,15 @@ def save_organs(folder, fp, res, uid=None):
     save(folder, _k(f"organs_{m}", uid), fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
     set_active(folder, fp, m, uid)
     if fp and m == "totalseg":
+        key = _copy_key(folder, uid)
+
+        def change(m):
+            if m.get(_k("organs_totalseg", uid)) != fp:
+                return False
+            m[_k("organs_totalseg_copie", uid)] = key
+            return True
         for d in (_inside(folder), _outside(folder)):
-            mf = _manifest(d)
-            if mf.get(_k("organs_totalseg", uid)) == fp:
-                mf[_k("organs_totalseg_copie", uid)] = _copy_key(folder, uid)
-                try:
-                    _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(mf), encoding="utf-8"))
-                except OSError:
-                    pass
+            if _edit(d, change):
                 return
 
 
@@ -424,20 +465,14 @@ def delete(folder, group):
     for d in (_inside(folder), _outside(folder)):
         if not d.is_dir():
             continue
-        m = _manifest(d)
+        _edit(d, lambda m: [m.pop(k) for kind in GROUPS[group] for k in [k for k in m if k == kind or k.startswith((kind + "@", kind + "_copie"))]])
         for kind in GROUPS[group]:
-            for k in [k for k in m if k == kind or k.startswith((kind + "@", kind + "_copie"))]:
-                m.pop(k)
             for name in _files_of(d, kind):
                 try:
                     (d / name).unlink()
                     n += 1
                 except OSError:
                     pass
-        try:
-            _atomic(d / MANIFEST, lambda p: p.write_text(json.dumps(m), encoding="utf-8"))
-        except OSError:
-            pass
     return n
 
 def _dirs(folders):

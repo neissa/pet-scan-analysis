@@ -115,6 +115,27 @@ def test_full_volume_roundtrip_exact_and_cleaned(env):
     assert calc_cache.clean([env]) >= 4 and calc_cache.load_full(env, fp) is None
 
 
+def test_tablet_adopts_recon_read_on_pc(env):
+    """Réglage « reconstruction préférée » posé sur le PC, absent de la tablette : la tablette reprend la reconstruction notée dans
+    le cache, donc mêmes SUV et même empreinte (sinon tout était relu, et TotalSegmentator « pas disponible »)."""
+    store.set_config(calc_cache=True, pet_recon="OSEM")
+    pc = calc_cache.fingerprint(env, "uid1")
+    calc_cache.save_full(env, calc_cache.fingerprint(env), np.ones((2, 2, 2), np.float32), None, (1, 1, 1),
+                         (np.array([0.0, 1.0]), 0.0, 0.0), None, [], {"file": "tep\\f0", "acq": "", "recon": "OSEM"})
+    calc_cache.save_organs(env, pc, (np.zeros((2, 2, 2), np.uint8), {}, np.zeros(1)), "uid1")
+    store.set_config(pet_recon="")                                                        # tablette
+    assert calc_cache.fingerprint(env, "uid1") == pc and store.config()["pet_recon"] == "OSEM"
+    assert calc_cache.load_organs(env, pc, "totalseg", "uid1") is not None
+
+
+def test_pet_file_written_on_windows_read_elsewhere(env, monkeypatch):
+    import patient
+    seen = []
+    monkeypatch.setattr(patient, "_header", lambda p: seen.append(p.parts[-2:]))
+    patient.read_patient_sul(env, {"file": "tep\\f0"})
+    assert seen == [("tep", "f0")]
+
+
 def test_full_volume_without_ct_and_disabled(env):
     store.set_config(calc_cache=True)
     fp = calc_cache.fingerprint(env)
@@ -134,3 +155,17 @@ def test_clean_one_folder_only(env, tmp_path):
     assert calc_cache.folder_bytes(env) > 0 and calc_cache.folder_bytes(other) > 0
     assert calc_cache.clean_folder(env) >= 1
     assert calc_cache.folder_bytes(env) == 0 and calc_cache.folder_bytes(other) > 0   # l'autre séance garde son cache
+
+
+def test_concurrent_writers_keep_every_manifest_entry(env):
+    """Volume, liste, MIP et organes s'écrivent depuis des fils différents : aucune entrée du manifeste ne doit se perdre."""
+    import threading
+    store.set_config(calc_cache=True)
+    fp = calc_cache.fingerprint(env)
+    kinds = [f"k{i}" for i in range(24)]
+    ts = [threading.Thread(target=calc_cache.save, args=(env, k, fp), kwargs={"a": np.zeros(3)}) for k in kinds]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert all(calc_cache.load(env, k, fp) is not None for k in kinds)

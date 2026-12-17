@@ -720,7 +720,7 @@ class State:
                     self._set_progress(0.8)
                     ps = read_patient_sul(folder, z["pet"])  # un seul fichier PET : tout le dossier (CT compris) prend ~5 s à froid
                     patient, sul = ps if ps else (read_patient_info(folder), read_sul(folder))
-                    if not ps:  # volume écrit sans le fichier PET de référence : on le note pour la prochaine fois
+                    if not ps or (petscan.pet_pref() and "recon" not in z["pet"]):  # volume écrit sans le fichier PET de référence (ou sans la reconstruction choisie) : on le note
                         threading.Thread(target=lambda: calc_cache.set_pet(folder, fp, pet_files_of(folder)), daemon=True).start()
                 else:
                     suv, spacing, origin = load_suv(folder, _scaled(self._set_progress, 0, 0.45))
