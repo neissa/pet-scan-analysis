@@ -119,13 +119,13 @@ def _note_recon(folder, fp):
         return
 
 
-def fingerprint(folder, uid=None):
+def fingerprint(folder, uid=None, sig=None):
     """Empreinte du dossier + série CT (uid) + version des algorithmes ; None si le cache est inactif ou le dossier illisible
-    (séance de démonstration, dossier déplacé)."""
+    (séance de démonstration, dossier déplacé). sig : `signature` déjà lue (évite un nouveau parcours du dossier)."""
     if not enabled() or not folder or not os.path.isdir(folder):
         return None
     try:
-        sig = _signature(folder)
+        sig = sig or _signature(folder)
         pref = _pref(folder, sig)  # autre reconstruction TEP préférée : autre volume, donc autre empreinte
         fp = hashlib.sha256(f"{ALGO_VERSION}|{uid}|{sig}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
@@ -133,6 +133,16 @@ def fingerprint(folder, uid=None):
     if pref and uid is None:
         _note_recon(folder, fp)
     return fp
+
+
+def signature(folder):
+    """Fichiers du dossier (nombre, taille, date), à passer à `fingerprint` ; None si le cache est inactif ou le dossier illisible."""
+    if not enabled() or not folder or not os.path.isdir(folder):
+        return None
+    try:
+        return _signature(folder)
+    except OSError:
+        return None
 
 
 def _inside(folder):
@@ -337,11 +347,11 @@ def method_of(res):
     return "totalseg" if len(res) > 2 else "regles"
 
 
-def _copy_key(folder, uid):
+def _copy_key(folder, uid, sig=None):
     """Empreinte sans les dates des fichiers : un calcul TotalSegmentator fait sur un ordinateur reste lisible après copie du
     dossier (tablette), où la copie change les dates. Nombre et taille des fichiers, série CT et ALGO_VERSION doivent concorder."""
     try:
-        sig = _signature(folder)
+        sig = sig or _signature(folder)
         pref = _pref(folder, sig)
         return hashlib.sha256(f"copie|{ALGO_VERSION}|{uid}|{sig.rsplit('|', 1)[0]}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
@@ -360,14 +370,14 @@ def set_active(folder, fp, method, uid=None):
             return
 
 
-def save_organs(folder, fp, res, uid=None):
+def save_organs(folder, fp, res, uid=None, sig=None):
     """Les deux méthodes sont gardées côte à côte (`organs_regles`, `organs_totalseg`) ; la dernière calculée est celle qu'on rouvre."""
     m = method_of(res)
     extra = {"detail": res[2]} if len(res) > 2 else {}
     save(folder, _k(f"organs_{m}", uid), fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
     set_active(folder, fp, m, uid)
     if fp and m == "totalseg":
-        key = _copy_key(folder, uid)
+        key = _copy_key(folder, uid, sig)
 
         def change(m):
             if m.get(_k("organs_totalseg", uid)) != fp:
@@ -389,8 +399,8 @@ def active_method(folder, fp, uid=None):
     return "regles"
 
 
-def _load_copied(folder, uid):
-    key = _copy_key(folder, uid)
+def _load_copied(folder, uid, sig=None):
+    key = _copy_key(folder, uid, sig)
     for d in (_inside(folder), _outside(folder)):
         for kind in {_k("organs_totalseg", uid), "organs_totalseg"}:
             if key and _manifest(d).get(kind.replace("organs_totalseg", "organs_totalseg_copie", 1)) == key:
@@ -402,13 +412,14 @@ def _load_copied(folder, uid):
     return None
 
 
-def load_organs(folder, fp, method=None, uid=None):
-    """Organes de `method` ; sans méthode, les derniers calculés. TotalSegmentator : aussi depuis un dossier copié."""
+def load_organs(folder, fp, method=None, uid=None, sig=None):
+    """Organes de `method` ; sans méthode, les derniers calculés. TotalSegmentator : aussi depuis un dossier copié.
+    sig : `signature` déjà lue (évite un nouveau parcours du dossier)."""
     z = _load_uid(folder, f"organs_{method or active_method(folder, fp, uid)}", fp, uid)
     if not z and not method:
         z = load(folder, "organs", fp)  # cache écrit avant la séparation par méthode
     if not z and fp and method != "regles":
-        z = _load_copied(folder, uid)
+        z = _load_copied(folder, uid, sig)
     if not z:
         return None
     res = (z["labels"], {int(k): v for k, v in json.loads(str(z["info"])).items()})

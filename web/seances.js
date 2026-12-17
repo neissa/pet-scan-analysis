@@ -106,7 +106,7 @@ function srsRender() {
   if (srsSt.running && t) $("srs-msg").textContent = t.step + (t.progress != null ? ` ${Math.round(t.progress * 100)} %` : "");
   else if (!L.length) $("srs-msg").textContent = "Aucune séance dans la liste : ajoutez les dossiers DICOM du patient, dans n'importe quel ordre (triés par date d'examen).";
 }
-async function srsAddOne(folder, root) {  // -> {id} ou {error} ; root : examen de la liste, déjà dossier de séance
+async function srsAddOne(folder, root) {  // -> {id} ou {error} ; root : déjà un dossier de séance (pas de recherche dans le dossier parent)
   return post("/srs/add", { folder, root }).catch(() => ({ error: OFFLINE }));
 }
 // Un dossier qui contient des sous-dossiers de fichiers est proposé en liste à cocher (une séance par sous-dossier) ;
@@ -132,7 +132,7 @@ async function srsAddFolder(direct = false) {
     $("srs-multibox").hidden = false;
     return srsSay(`${r.groupes.length} examen(s) trouvé(s) (TEP et CT regroupés par patient et par date) : décochez ceux à ignorer, puis « Ajouter la sélection ».`);
   }
-  const a = await srsPost("/srs/add", { folder: f });
+  const a = await srsPost("/srs/add", { folder: f, root: !!r.single });  // single : f contient tep + ct, c'est la séance
   if (a.id) { $("sfolder").value = ""; srsSay("Séance ajoutée : lecture en arrière-plan."); srsPoll(); }
 }
 $("srs-add").onclick = () => (browseOk || window.PetScanAndroid) && !$("sfolder").value.trim() ? $("sfolder").click() : srsAddFolder();
@@ -142,14 +142,13 @@ $("srs-multiall").onclick = () => {  // tous les examens ; « Ce dossier entier 
   $("srs-multilist").querySelectorAll("input").forEach((c, i) => { c.checked = i > 0; });
 };
 $("srs-multigo").onclick = async () => {
-  const boxes = [...$("srs-multilist").querySelectorAll("input")];  // la 1re : « Ce dossier entier »
-  const paths = boxes.filter(c => c.checked).map(c => [c.value, c !== boxes[0]]);
+  const paths = [...$("srs-multilist").querySelectorAll("input")].filter(c => c.checked).map(c => c.value);  // chacun déjà un dossier de séance
   if (!paths.length) return srsSay("Cochez au moins un dossier.", true);
   $("srs-multigo").disabled = true;
   let ok = 0, errs = [];
-  for (const [i, [folder, root]] of paths.entries()) {  // un par un : la lecture est séquentielle côté serveur de toute façon
+  for (const [i, folder] of paths.entries()) {  // un par un : la lecture est séquentielle côté serveur de toute façon
     busy("srsadd", `Ajout des séances (${i + 1}/${paths.length})…`, i / paths.length);
-    const r = await srsAddOne(folder, root);
+    const r = await srsAddOne(folder, true);
     r.id ? ok++ : errs.push(r.error);
   }
   busy("srsadd", "");

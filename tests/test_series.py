@@ -147,7 +147,7 @@ def test_patient_warning_grid_difference_and_coverage():
     assert b["align"]["status"] == "aligned" and b["align"]["score"] > 0.5, b
     w = " ".join(b["warnings"])
     assert "Grille différente" in w and "Couverture différente" in w and "Patient différent" in w
-    assert "PH-AUTRE" not in json.dumps(st) and "1950" not in json.dumps(st)   # jamais d'identité dans l'état
+    assert "PH-AUTRE" not in json.dumps(st) and "01/01/1950" not in json.dumps(st)   # jamais d'identité dans l'état (date entière : « 1950 » peut sortir d'un flottant)
     q = _q(se, se.get("2"), [v / 2 for v in c])                           # centre de la gaussienne de la référence
     assert max(abs(a * 2.5 - (m + d)) for a, m, d in zip(q, c, (10.0, -10.0, 5.0))) <= 5, q   # ±5 mm (précision du recalage entier ≈ 2 voxels)
 

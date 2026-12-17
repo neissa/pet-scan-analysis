@@ -356,6 +356,7 @@ class State:
         self._orgcache = {} # {uid: (labels, infos)} : idem pour les organes
         self._body, self._bodylock = None, threading.Lock()  # (volume, masque du corps) : voir `_body_of`
         self.cache_fp = None  # (volume, empreinte du cache disque de ses calculs) : posé par `_organs`, lu par `nodes_of`
+        self._sig, self._sig_lock = None, threading.Lock()  # (dossier, `calc_cache.signature`) de la séance chargée : voir `fp`
         self._nodecache, self._nodelock = {}, threading.Lock()  # {id(labels): (labels, ganglions candidats)}
         self.status, self.message = "idle", ""
         self.progress = self.cmp_progress = None  # avancement 0..1 du chargement en cours (None = inconnu)
@@ -414,23 +415,36 @@ class State:
                 self._refct = (folder, None)
         return self._refct[1]
 
+    def sig(self, folder):
+        """`calc_cache.signature` du dossier chargé, en un seul parcours du dossier par chargement (chargement, MIP, organes,
+        organes copiés : ~2,5 s chacun sur une carte SD de téléphone) ; `_load` le relit à chaque ouverture."""
+        with self._sig_lock:  # MIP et organes démarrent ensemble : le second attend le parcours du premier
+            if not self._sig or self._sig[0] != folder:
+                self._sig = (folder, calc_cache.signature(folder))
+            return self._sig[1]
+
+    def fp(self, folder, uid=None):
+        sig = self.sig(folder)
+        return calc_cache.fingerprint(folder, uid, sig) if sig else None
+
     def _organs(self, vol, uid):
         cache = self._orgcache  # celui de ce dossier : si on change de dossier pendant le calcul, on n'y touche plus
-        fp = calc_cache.fingerprint(vol[4], uid)  # None : cache disque inactif
+        sig = self.sig(vol[4])
+        fp = self.fp(vol[4], uid)  # None : cache disque inactif
         self.cache_fp = (vol, fp)
         try:
             pref, res = _org_pref(), None
             if not pref and totalseg.python() is None:  # appareil sans TotalSegmentator (Android) : un calcul fait ailleurs est repris
-                res = calc_cache.load_organs(vol[4], fp, "totalseg", uid)
+                res = calc_cache.load_organs(vol[4], fp, "totalseg", uid, sig)
             if res is None:
-                res = calc_cache.load_organs(vol[4], fp, pref or None, uid)
+                res = calc_cache.load_organs(vol[4], fp, pref or None, uid, sig)
             if res is not None and res[0].shape != vol[0].shape:  # cache copié d'une autre grille
                 res = None
             if res is None and pref == "totalseg":  # pas encore calculé sur cette séance : les règles en attendant
-                res = calc_cache.load_organs(vol[4], fp, "regles", uid)
+                res = calc_cache.load_organs(vol[4], fp, "regles", uid, sig)
             if res is None:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
-                calc_cache.save_organs(vol[4], fp, res, uid)
+                calc_cache.save_organs(vol[4], fp, res, uid, sig)
         except Exception:  # une segmentation ratée ne doit pas gêner la visionneuse
             return
         cache[uid] = res
@@ -534,7 +548,7 @@ class State:
             frames = {}
             if self.vol is vol:
                 self.mips = frames  # remplie au fil du calcul : les premiers angles sont déjà utilisables
-            fp = calc_cache.fingerprint(vol[4])  # le MIP ne dépend pas du CT
+            fp = self.fp(vol[4])  # le MIP ne dépend pas du CT
             hit = calc_cache.load_mips(vol[4], fp)
             if hit is not None:
                 frames.update(hit)
@@ -708,13 +722,14 @@ class State:
         self.progress = f
 
     def _load(self, folder, pre=None):
+        self._sig = None  # dossier peut-être modifié depuis la dernière ouverture : parcouru à nouveau (une fois)
         try:
             if pre:
                 suv, spacing, origin, series, uid, ctv = (pre[k] for k in ("suv", "spacing", "origin", "cts", "uid", "ct"))
                 patient, sul = pre["patient"], pre["sul"]
                 choices = ct_choices(series, origin) if series else []
             else:
-                fp = calc_cache.fingerprint(folder)
+                fp = self.fp(folder)
                 z = calc_cache.load_full(folder, fp)
                 if z is not None:  # volume complet déjà lu une fois : remonté du disque, sans relire le DICOM (séries CT lues à la demande)
                     suv, spacing, origin, ctv, uid = z["suv"], z["spacing"], z["origin"], z["ct"], z["uid"]
@@ -1130,7 +1145,7 @@ def make_handler(state):
                 return self._json({"started": False})
             store.set_config(pet_recon=q["recon"])
             state.series.reload()  # les séances de la liste ont été lues avec l'ancienne préférence : relues, pas retirées
-            return self._json({"started": state.open(folder)})
+            return self._json({"started": state.open(folder, root=True)})  # dossier affiché : déjà celui de la séance
 
         @route("/ctseries")
         def _get_ctseries(self, q, vol):

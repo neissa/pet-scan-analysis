@@ -232,3 +232,21 @@ def test_damaged_cache_file_counts_as_missing(env):
     b[len(b) // 3] ^= 0xFF                                                                   # un octet des données change
     f.write_bytes(bytes(b))
     assert calc_cache.load_mips(env, fp) is None
+
+
+def test_one_folder_walk_for_mip_and_organs(env, monkeypatch):
+    """Chargement, MIP et organes partagent un seul parcours du dossier (~2,5 s chacun sur une carte SD de téléphone)."""
+    store.set_config(calc_cache=True)
+    walks, real = [], calc_cache._signature
+    monkeypatch.setattr(calc_cache, "_signature", lambda f: walks.append(f) or real(f))
+    monkeypatch.setattr(viewer, "segment_organs", lambda suv, *a, **k: (np.zeros(suv.shape, np.uint8), {}))
+    monkeypatch.setattr(viewer, "detect_nodes", lambda *a, **k: [])
+    suv, sp, ct = demo()
+    s = State()
+    s.set(suv, sp, ct, None, str(env))  # lance le MIP en arrière-plan
+    s._organs(s.vol, "uid")
+    for _ in range(400):
+        if calc_cache.load_mips(str(env), s.fp(str(env))) is not None:
+            break
+        time.sleep(0.05)
+    assert calc_cache.load_mips(str(env), s.fp(str(env))) is not None and len(walks) == 1
