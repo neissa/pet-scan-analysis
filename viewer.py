@@ -372,7 +372,7 @@ class State:
         """Première séance du pool prête alors que rien n'est affiché : elle devient la séance affichée (volume complet du
         pool s'il est gardé, sinon relu)."""
         if self.vol is None and s["folder"] and self.status != "loading":
-            self.open(s["folder"], s.get("full"))
+            self.open(s["folder"], s.get("full"), root=True)
 
     def check(self, what):
         """Lève Cancelled si l'annulation de `what` a été demandée."""
@@ -688,10 +688,12 @@ class State:
                 self.cmp_status, self.cmp_message = "ready", ""
         self.cmp_progress = None
 
-    def open(self, folder, pre=None):
+    def open(self, folder, pre=None, root=False):
         """Lance le chargement ; False si un chargement est déjà en cours. pre : volume complet gardé par le pool
-        (`series`, mêmes données que la lecture du dossier) : affiché sans relecture."""
-        folder = session_root(folder)  # le sous-dossier du TEP seul : on prend le parent qui contient aussi le CT (sinon pas de foie PERCIST)
+        (`series`, mêmes données que la lecture du dossier) : affiché sans relecture. root : dossier d'une séance du pool, déjà
+        dossier de séance (session_root relirait les en-têtes de tout le dossier parent avant même d'annoncer le chargement)."""
+        if not root:
+            folder = session_root(folder)  # le sous-dossier du TEP seul : on prend le parent qui contient aussi le CT (sinon pas de foie PERCIST)
         with self._lock:
             if self.status == "loading":
                 return False
@@ -1357,7 +1359,9 @@ def make_handler(state):
                     if not folder or not Path(folder).is_dir():
                         return self._json({"error": NOT_FOLDER}, 400)
                     try:
-                        return self._json({"id": se.add(session_root(folder))})
+                        # root : examen coché dans la liste de /subdirs, déjà un dossier de séance ; session_root y relirait les en-têtes de
+                        # tout le dossier parent, une fois par séance ajoutée (minutes sur une carte SD de téléphone)
+                        return self._json({"id": se.add(folder if req.get("root") is True else session_root(folder))})
                     except ValueError as e:  # liste pleine, dossier déjà présent : phrase pour la page
                         return self._json({"error": str(e)}, 409)
                 if path == "/srs/reset":
@@ -1369,7 +1373,7 @@ def make_handler(state):
                     if s is None or s["status"] != "ready" or not (s["folder"] or full) or (path == "/srs/show" and not s["folder"]):
                         return self._json({"error": gone if s is None else "Séance pas encore prête ou sans dossier connu : attendez la fin de sa lecture ou ajoutez son dossier."}, 404)
                     if path == "/srs/show":
-                        return self._json({"started": state.open(s["folder"], full)})
+                        return self._json({"started": state.open(s["folder"], full, root=True)})
                     if state.vol is None:
                         return self._json({"error": NO_VOLUME}, 400)
                     return self._json({"started": state.open_compare(s["folder"], full)})

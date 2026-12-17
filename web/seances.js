@@ -106,8 +106,8 @@ function srsRender() {
   if (srsSt.running && t) $("srs-msg").textContent = t.step + (t.progress != null ? ` ${Math.round(t.progress * 100)} %` : "");
   else if (!L.length) $("srs-msg").textContent = "Aucune séance dans la liste : ajoutez les dossiers DICOM du patient, dans n'importe quel ordre (triés par date d'examen).";
 }
-async function srsAddOne(folder) {  // -> {id} ou {error}
-  return post("/srs/add", { folder }).catch(() => ({ error: OFFLINE }));
+async function srsAddOne(folder, root) {  // -> {id} ou {error} ; root : examen de la liste, déjà dossier de séance
+  return post("/srs/add", { folder, root }).catch(() => ({ error: OFFLINE }));
 }
 // Un dossier qui contient des sous-dossiers de fichiers est proposé en liste à cocher (une séance par sous-dossier) ;
 // sinon c'est une séance et elle est ajoutée directement. direct : toujours une séance.
@@ -142,13 +142,14 @@ $("srs-multiall").onclick = () => {  // tous les examens ; « Ce dossier entier 
   $("srs-multilist").querySelectorAll("input").forEach((c, i) => { c.checked = i > 0; });
 };
 $("srs-multigo").onclick = async () => {
-  const paths = [...$("srs-multilist").querySelectorAll("input:checked")].map(c => c.value);
+  const boxes = [...$("srs-multilist").querySelectorAll("input")];  // la 1re : « Ce dossier entier »
+  const paths = boxes.filter(c => c.checked).map(c => [c.value, c !== boxes[0]]);
   if (!paths.length) return srsSay("Cochez au moins un dossier.", true);
   $("srs-multigo").disabled = true;
   let ok = 0, errs = [];
-  for (const [i, folder] of paths.entries()) {  // un par un : la lecture est séquentielle côté serveur de toute façon
+  for (const [i, [folder, root]] of paths.entries()) {  // un par un : la lecture est séquentielle côté serveur de toute façon
     busy("srsadd", `Ajout des séances (${i + 1}/${paths.length})…`, i / paths.length);
-    const r = await srsAddOne(folder);
+    const r = await srsAddOne(folder, root);
     r.id ? ok++ : errs.push(r.error);
   }
   busy("srsadd", "");

@@ -14,6 +14,7 @@ import pytest
 import calc_cache
 import series
 import store
+import viewer
 from compare import shift_volume
 from test_compare import phantom
 from test_viewer import _get, _mm_session, _post, _server, _wait
@@ -216,7 +217,7 @@ def test_add_folder_reads_headers_then_cancel_and_retry(tmp_path, monkeypatch):
         monkeypatch.setattr(series, "ct_series", lambda folder: None)
         monkeypatch.setattr(series, "load_ct", lambda *a, **k: ct)
         opened = []
-        monkeypatch.setattr(state, "open", lambda folder, pre=None: opened.append(folder) or True)
+        monkeypatch.setattr(state, "open", lambda folder, pre=None, root=False: opened.append(folder) or True)
         assert _post(srv, "/srs/retry", {"id": "1"}) == {"ok": True}
         st = _idle(state.series)
         assert st["sessions"][0]["status"] == "ready" and st["sessions"][0]["align"]["status"] == "ref"
@@ -468,3 +469,27 @@ def test_alignment_runs_while_next_session_is_still_loading(monkeypatch, tmp_pat
         gate.set()
     st = _idle(se)
     assert [s["align"]["status"] for s in st["sessions"]] == ["ref", "aligned", "aligned"]
+
+
+def test_add_listed_exam_skips_parent_rescan(tmp_path, monkeypatch):
+    """Examen coché dans la liste (root) : pas de session_root, qui relisait tout le dossier parent à chaque ajout."""
+    seen = []
+    monkeypatch.setattr(viewer, "session_root", lambda f: seen.append(f) or f)
+    monkeypatch.setattr(series.Series, "_kick", lambda self: None)
+    state = State()
+    srv = _server(state)
+    try:
+        (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
+        assert _post(srv, "/srs/add", {"folder": str(tmp_path / "a"), "root": True})["id"] and seen == []
+        assert _post(srv, "/srs/add", {"folder": str(tmp_path / "b")})["id"] and seen == [str(tmp_path / "b")]
+    finally:
+        srv.shutdown()
+
+
+def test_switching_to_pool_session_skips_parent_rescan(tmp_path, monkeypatch):
+    """Changer de séance (pool) : pas de session_root, qui relisait les en-têtes de tout le dossier parent avant de charger."""
+    seen = []
+    monkeypatch.setattr(viewer, "session_root", lambda f: seen.append(f) or f)
+    st = State()
+    assert st.open(str(tmp_path), root=True) and _wait(lambda: st.status != "loading") and seen == []
+    assert st.open(str(tmp_path)) and _wait(lambda: st.status != "loading") and seen == [str(tmp_path)]

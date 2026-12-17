@@ -219,3 +219,16 @@ def test_cache_read_without_setting_kept_after_setting_same_recon(env, monkeypat
     calc_cache._READ_AS.clear()
     monkeypatch.setattr(calc_cache.petscan, "_header", lambda p: {"ReconstructionMethod": "VPHDS"})
     assert calc_cache.fingerprint(env) != fp
+
+
+def test_damaged_cache_file_counts_as_missing(env):
+    """Fichier .npz abîmé (copie sur carte SD, CRC faux) : load rend None (recalcul) au lieu de lever BadZipFile, qui laissait
+    le calcul du MIP bloqué à 3 % sans message."""
+    store.set_config(calc_cache=True)
+    fp = calc_cache.fingerprint(env)
+    calc_cache.save_mips(env, fp, {10: np.arange(4000, dtype=np.float32).reshape(40, 100)})
+    f = calc_cache._inside(env) / "mips.npz"
+    b = bytearray(f.read_bytes())
+    b[len(b) // 3] ^= 0xFF                                                                   # un octet des données change
+    f.write_bytes(bytes(b))
+    assert calc_cache.load_mips(env, fp) is None

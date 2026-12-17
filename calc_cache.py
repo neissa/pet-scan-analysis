@@ -225,7 +225,7 @@ def load(folder, kind, fp):
             try:
                 with np.load(d / f"{kind}.npz", allow_pickle=False) as z:
                     return {k: z[k] for k in z.files}
-            except (OSError, ValueError):
+            except Exception:  # fichier abîmé (copie sur carte SD : BadZipFile « Bad CRC-32 », EOFError) : recalculé, pas d'échec muet
                 return None
     return None
 
@@ -397,7 +397,7 @@ def _load_copied(folder, uid):
                 try:
                     with np.load(d / f"{kind}.npz", allow_pickle=False) as z:
                         return {k: z[k] for k in z.files}
-                except (OSError, ValueError):
+                except Exception:  # fichier abîmé : comme absent (voir `load`)
                     return None
     return None
 
