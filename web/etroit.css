@@ -1,0 +1,47 @@
+  /* ===== Téléphone et tablette : tableaux, fenêtres et cibles au doigt. Chargé après app.css (l'emporte à spécificité égale) ;
+     références : pliable 353 × 792 (plié) et 724 × 784 (déplié), tablette 768 × 1024 ; rien ici ne touche le bureau (> 1000 px, souris). ===== */
+
+  /* infobulle de suggestion et menu d'une lésion suivie : jamais plus larges que l'écran */
+  #sugtip { max-width: min(340px, calc(100vw - 8px)); }
+  #rowmenu { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; }
+
+  /* --- Au doigt : cibles de 44 px, cases à cocher de 24 px (le libellé .check, 44 px de haut, reste cliquable en entier) --- */
+  @media (pointer: coarse) {
+    #tbl td.refc button.refb { min-height: 44px; min-width: 44px; }
+    td.rel summary { display: flex; align-items: center; min-height: 44px; }
+    details.aide > summary { min-height: 44px; }
+    #thrgear { width: 44px; height: 44px; }
+    .lnav button { min-width: 44px; }
+    #rowmenu button { min-height: 44px; }
+    .check input[type=checkbox] { flex: none; width: 24px; height: 24px; margin: 0; }
+  }
+
+  @media (max-width: 600px) {
+    /* --- Tableau des points de fixation : chaque ligne sur deux rangées de grille, dans la largeur du panneau.
+       Colonnes déjà réduites aux prioritaires par app.css (≤ 1000 px, .opt masquées, détail dans tr.det) ; ordre du DOM :
+       Réf. (Suivre), ✓, n°, pertinence, SUVmax, localisation, évolution, détail. SUVmax (cellule sans classe) se place seul dans « suv ». --- */
+    #tbl, #tbl tbody { display: block; }
+    #tbl tr, #tbl tr.det { display: grid; grid-template-columns: minmax(0, 1fr) 48px 48px minmax(0, 1fr) 52px;
+      grid-template-areas: "refc ok n suv more" "rel rel loc loc evo"; border-bottom: 1px solid var(--line); }
+    #tbl td, #tbl th { border-bottom: 0; min-width: 0; }
+    #tbl tr > :nth-child(1) { grid-area: refc; } #tbl tr > :nth-child(2) { grid-area: ok; } #tbl tr > :nth-child(3) { grid-area: n; }
+    #tbl tr > :nth-child(4) { grid-area: rel; text-align: left; } #tbl tr > .loc { grid-area: loc; }
+    #tbl tr > .evo, #tbl tr > .evoc { grid-area: evo; } #tbl tr > .more { grid-area: more; }
+    #tbl tr > td[colspan] { grid-area: auto; grid-column: 1 / -1; }   /* détail déplié, message « aucun point » : toute la largeur */
+    #tbl td.refc { white-space: normal; }   /* Suivre et « = L2 ? » passent l'un sous l'autre */
+    #tbl td.rel ul { min-width: 0; }        /* raisons de la pertinence : dans la cellule, pas au-delà du panneau */
+
+    /* --- Fenêtre Séances : A et B l'une sous l'autre, chaque liste sur toute la largeur --- */
+    .srs-cmp { flex-direction: column; align-items: stretch; }
+    .srs-cmp label { flex: none; }
+    .srs-cmp select { flex: 1 1 auto; }
+
+    /* --- Fenêtres : plein écran (zones sûres comprises), le contenu défile dedans, la rangée Fermer reste collée en bas --- */
+    #ux2-sessions, #ux2-pdfdlg, #evodlg, #thumbdlg, #avatardlg, #cachedlg, #tsdlg, #pane-raccourcis, #pane-donnees {
+      width: 100vw; max-width: 100vw; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; margin: 0;
+      border: 0; border-radius: 0; box-shadow: none; overflow-y: auto; overscroll-behavior: contain;
+      padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left)); }
+    .ux2-dlg .ux2-actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; margin: 16px 0 0;
+      padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+    .ux2-dlg .ux2-actions button { min-height: 44px; min-width: 88px; }
+  }

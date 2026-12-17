@@ -336,7 +336,7 @@ function rowMenu(l, btn) {
   m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${op}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : '<span aria-hidden="true">⇄</span>'}${esc(t)}</button>`).join("");
   document.body.append(m);
   const r = btn.getBoundingClientRect();
-  m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8) + "px"; m.style.left = Math.max(8, r.right - m.offsetWidth) + "px";
+  m.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px"; m.style.left = Math.max(8, Math.min(r.right, innerWidth - 8) - m.offsetWidth) + "px";  // toujours dans l'écran (téléphone)
   const away = e => { if (!m.contains(e.target)) close(); }, key = e => { if (e.key === "Escape") { close(); btn.focus(); } };
   const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true); };
   document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true);
@@ -569,7 +569,8 @@ function shp(s, x, y, c) {
     cross: `<path d="M${x - 5} ${y}H${x + 5}M${x} ${y - 5}V${y + 5}" style="fill:none;stroke:${c};stroke-width:2.5"/>` }[s];
 }
 // dates : "JJ/MM/AAAA" (x = temps réel) ; series : [{nom, c, sh, lw, dash, pts[i] = {v, tip, sh?} ou null (trou)}] ; y depuis 0
-function curveSvg(id, dates, series, unit, refLine, sum, W = 480) {
+// W : largeur en unités SVG ; sur téléphone, celle de l'écran, pour que l'image ne soit pas réduite (texte de 12 px, jamais sous 11)
+function curveSvg(id, dates, series, unit, refLine, sum, W = Math.min(480, Math.max(280, innerWidth - 32))) {
   const rot = dates.length > 4, L = rot ? 62 : 44, B = rot ? 62 : 44, H = 206 + B, R = 34, T = 16;  // dates inclinées : marges à gauche et en bas pour ne pas les couper
   const t = dates.map(fday), t0 = Math.min(...t), t1 = Math.max(...t);
   const X = i => t1 === t0 ? (L + W - R) / 2 : L + (t[i] - t0) / (t1 - t0) * (W - L - R);

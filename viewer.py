@@ -145,7 +145,7 @@ def _page(name):
 
 # front (web/) : avatar.html est l'avatar 3D (ouvert dans une boîte de la page), three.js 0.160.1 est embarqué (MIT,
 # three.LICENSE : aucun accès réseau) ; les scripts de la page sont des scripts classiques, chargés dans l'ordre d'index.html
-FRONT = ("index.html", "app.css", "commun.js", "images.js", "interface.js", "suivi.js", "donnees.js", "lecture.js", "seances.js",
+FRONT = ("index.html", "app.css", "etroit.css", "commun.js", "images.js", "interface.js", "suivi.js", "donnees.js", "lecture.js", "seances.js",
          "demarrage.js", "avatar.html", "dragon.js", "three.module.min.js")
 FRONT_TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8"}
 FRONT_ROUTES = {"/": "index.html", "/avatar": "avatar.html", **{f"/{n}": n for n in FRONT if not n.endswith(".html")}}
