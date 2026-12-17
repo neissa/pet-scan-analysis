@@ -533,7 +533,7 @@ function marks() {
 let last = performance.now();
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (dg) { dg.update(dt, held, hold, speed); needs = true; }  // mode dragon : rendu continu, les touches pilotent le dragon
+  if (dg) { dg.update(dt, held, hold, speed, joyMove); needs = true; }  // mode dragon : rendu continu, les touches pilotent le dragon
   else if (held.size || hold || joyMove[0] || joyMove[1]) {
     const v = [0, 0, 0], step = speed * dt * (held.has("ShiftLeft") || held.has("ShiftRight") ? 3 : 1);
     for (const c of held) MOVE[c].forEach((x, i) => v[i] += x);

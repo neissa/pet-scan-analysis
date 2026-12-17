@@ -103,11 +103,6 @@ export class Dragon {
       [cv, "pointerdown", e => { if (e.button === 0) this.firing = 1; }],
       [cv, "pointerup", () => { this.firing = 0; }], [cv, "pointercancel", () => { this.firing = 0; }]];
     for (const [t, ev, f] of this.on) t.addEventListener(ev, f);
-    this.help = document.createElement("div");
-    this.help.setAttribute("role", "status");
-    this.help.style.cssText = "position:absolute;left:8px;bottom:28px;max-width:min(70%,520px);padding:6px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:12px";
-    host.append(this.help);
-    setTimeout(() => { this.help.textContent = "Mode dragon : Z Q S D ou flèches pour voler, glisser pour orienter, Espace monter, Ctrl gauche ou C descendre, Maj accélérer, clic maintenu ou F pour cracher du feu. Retaper le code pour quitter."; }, 50);
   }
 
   // remplace le dragon dessiné ici par le modèle de l'utilisateur, s'il existe ; sinon (ou illisible) rien ne change
@@ -152,10 +147,10 @@ export class Dragon {
     this.mouth = at(MID, 32, 105);
   }
 
-  update(dt, held, hold, speed) {
+  update(dt, held, hold, speed, joy = [0, 0]) {  // joy : joystick tactile [droite, haut]
     const { THREE, camera, dragon: g, L } = this, V = THREE.Vector3, k = c => held.has(c) || this.keys.has(c);
     this.t += dt;
-    const f = (k("KeyW") || k("ArrowUp")) - (k("KeyS") || k("ArrowDown")) + hold, r = (k("KeyD") || k("ArrowRight")) - (k("KeyA") || k("ArrowLeft"));
+    const f = (k("KeyW") || k("ArrowUp")) - (k("KeyS") || k("ArrowDown")) + hold + joy[1], r = (k("KeyD") || k("ArrowRight")) - (k("KeyA") || k("ArrowLeft")) + joy[0];
     const up = k("Space") - (k("KeyC") || k("ControlLeft")), boost = k("ShiftLeft") || k("ShiftRight") ? 2.5 : 1;
     const fw = new V(0, 0, -1).applyQuaternion(camera.quaternion), rt = new V(1, 0, 0).applyQuaternion(camera.quaternion);
     const want = fw.clone().multiplyScalar(f).addScaledVector(rt, r).add(new V(0, up, 0));
@@ -207,7 +202,6 @@ export class Dragon {
   stop() {
     this.stopped = true;
     for (const [t, ev, f] of this.on) t.removeEventListener(ev, f);
-    this.help.remove();
     this.scene.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
   }
 }
