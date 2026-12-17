@@ -402,7 +402,7 @@ def test_pool_reuses_reduced_sessions_and_alignments_from_disk(monkeypatch, tmp_
         s1.add(f)
     st1 = _idle(s1)
     assert all(s["status"] == "ready" for s in st1["sessions"]) and (Path(dirs[0]) / ".netscan_cache" / "reduced.npz").is_file()
-    assert (Path(dirs[1]) / ".netscan_cache" / "align.npz").is_file()
+    assert list((Path(dirs[1]) / ".netscan_cache").glob("align@*.npz"))
     # 2e session : aucune lecture DICOM possible, tout vient du disque
     boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("DICOM relu"))
     for name in ("_headers", "read_patient_info", "load_suv", "load_ct", "align_pair"):

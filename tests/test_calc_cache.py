@@ -169,3 +169,33 @@ def test_concurrent_writers_keep_every_manifest_entry(env):
     for t in ts:
         t.join()
     assert all(calc_cache.load(env, k, fp) is not None for k in kinds)
+
+
+def test_alignments_against_two_references_both_kept(env):
+    """La liste aligne sur la référence par défaut puis sur celle enregistrée : les deux restent en cache (avant, la 2e écrasait
+    la 1re et les deux étaient recalculées à chaque ouverture)."""
+    store.set_config(calc_cache=True)
+    fp = calc_cache.fingerprint(env)
+    k1, k2 = calc_cache.align_key(fp, "ref1"), calc_cache.align_key(fp, "ref2")
+    calc_cache.save_align(env, k1, np.eye(3), np.zeros(3), {"status": "aligned"})
+    calc_cache.save_align(env, k2, 2 * np.eye(3), np.ones(3), {"status": "aligned"})
+    assert calc_cache.load_align(env, k1)[0][0, 0] == 1 and calc_cache.load_align(env, k2)[0][0, 0] == 2
+    assert calc_cache.load_align(env, None) is None
+    calc_cache.delete(env, "pool")
+    assert calc_cache.load_align(env, k1) is None and not list((env / calc_cache.NAME).glob("align*"))
+
+
+def test_old_full_volume_gets_its_recon_noted_on_pc(env, monkeypatch):
+    """Volume complet écrit par une version sans le champ recon : le PC (réglage posé) le note d'après l'en-tête du fichier PET
+    de référence ; la tablette sans réglage retrouve ensuite la même empreinte."""
+    store.set_config(calc_cache=True, pet_recon="OSEM")
+    fp = calc_cache.fingerprint(env)
+    calc_cache.save_full(env, fp, np.ones((2, 2, 2), np.float32), None, (1, 1, 1),
+                         (np.array([0.0, 1.0]), 0.0, 0.0), None, [], {"file": "tep\\f0", "acq": ""})
+    read = []
+    monkeypatch.setattr(calc_cache.petscan, "_header", lambda p: read.append(p.name) or {"ReconstructionMethod": "OSEM"})
+    assert calc_cache.fingerprint(env) == fp and read == ["f0"]                             # un seul fichier lu
+    calc_cache.fingerprint(env)
+    assert read == ["f0"]                                                                     # noté : plus relu
+    store.set_config(pet_recon="")                                                            # tablette
+    assert calc_cache.fingerprint(env) == fp and store.config()["pet_recon"] == "OSEM"

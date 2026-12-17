@@ -72,6 +72,27 @@ def _pref(folder):
     return ""
 
 
+def _note_recon(folder, fp):
+    """Volume complet à jour écrit sans la reconstruction choisie (≤ 1.1.1) : la lit dans l'en-tête de son fichier PET de
+    référence (un seul fichier, de la série lue) et la note, pour qu'une tablette sans réglage la reprenne."""
+    for d in (_inside(folder), _outside(folder)):
+        if _manifest(d).get("full") != fp:
+            continue
+        try:
+            meta = json.loads((d / "full.json").read_text(encoding="utf-8"))
+            pet = meta.get("pet") or {}
+            if "recon" in pet or not pet.get("file"):
+                return
+            h = petscan._header(Path(folder) / pet["file"].replace("\\", "/"))
+            if h is None:
+                return
+            meta["pet"] = {**pet, "recon": str(h.get("ReconstructionMethod", "") or "").strip()}
+            _atomic(d / "full.json", lambda t: t.write_text(json.dumps(meta), encoding="utf-8"))
+        except (OSError, ValueError, AttributeError):
+            pass
+        return
+
+
 def fingerprint(folder, uid=None):
     """Empreinte du dossier + série CT (uid) + version des algorithmes ; None si le cache est inactif ou le dossier illisible
     (séance de démonstration, dossier déplacé)."""
@@ -79,9 +100,12 @@ def fingerprint(folder, uid=None):
         return None
     try:
         pref = _pref(folder)  # autre reconstruction TEP préférée : autre volume, donc autre empreinte
-        return hashlib.sha256(f"{ALGO_VERSION}|{uid}|{_signature(folder)}{pref and '|' + pref}".encode()).hexdigest()
+        fp = hashlib.sha256(f"{ALGO_VERSION}|{uid}|{_signature(folder)}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
         return None
+    if pref and uid is None:
+        _note_recon(folder, fp)
+    return fp
 
 
 def _inside(folder):
@@ -399,12 +423,15 @@ def align_key(fp_session, fp_ref):
 
 
 def save_align(folder, key, A, b, info):
-    save(folder, "align", key, A=np.asarray(A, float), b=np.asarray(b, float), info=np.array(json.dumps(info, default=float)))
+    # une fiche par référence : à l'ouverture, la liste aligne d'abord sur la référence par défaut puis sur celle enregistrée
+    # (connue quand sa date est lue) ; une fiche unique s'écrasait et les deux alignements étaient recalculés à chaque fois
+    if key:
+        save(folder, f"align@{key[:16]}", key, A=np.asarray(A, float), b=np.asarray(b, float), info=np.array(json.dumps(info, default=float)))
 
 
 def load_align(folder, key):
     """(A, b, info) ou None."""
-    z = load(folder, "align", key)
+    z = (load(folder, f"align@{key[:16]}", key) or load(folder, "align", key)) if key else None  # "align" : fiche unique (≤ 1.1.3)
     return z and (z["A"], z["b"], json.loads(str(z["info"])))
 
 
