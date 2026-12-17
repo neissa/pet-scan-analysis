@@ -1186,6 +1186,16 @@ def test_work_carries_followup_to_another_device(tmp_path, monkeypatch):
         assert post("/work/load", {"folder": str(tmp_path / "patient"), "file": "essai.netscan"})[0] == 200
         assert post("/work/suivi", {}) == (200, {"conflict": True}) and store.load_map(k)["lesions"] == []
         assert post("/work/suivi", {"replace": True}) == (200, {"ok": True}) and store.load_map(k) == carte
+        # mêmes boutons que sur PC, sans boîte native : la page donne le dossier (et le nom à l'enregistrement)
+        d = str(tmp_path / "patient")
+        state.set(*demo(), pat, str(session))
+        assert post("/work/load", {"folder": d}) == (200, {"travaux": ["essai.netscan"]})
+        assert post("/work/save", {"page": {"x": 2}, "folder": d, "name": "../x"})[0] == 400
+        assert post("/work/save", {"page": {"x": 2}, "folder": d, "name": "essai"}) == (200, {"exists": True})
+        assert post("/work/save", {"page": {"x": 2}, "folder": d, "name": "essai", "replace": True}) == (200, {"name": "essai"})
+        assert post("/work/save", {"page": {"x": 3}, "folder": d, "name": "second"}) == (200, {"name": "second"})
+        assert post("/work/load", {"folder": d})[1]["travaux"] == ["essai.netscan", "second.netscan"]
+        assert post("/work/load", {"folder": d, "file": "essai.netscan"})[1]["page"] == {"x": 2}
     finally:
         srv.shutdown()
 

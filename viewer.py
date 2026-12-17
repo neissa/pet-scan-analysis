@@ -912,10 +912,23 @@ def make_handler(state):
                     return self._json({"error": "Rien à enregistrer : affichez d'abord une séance lue depuis un dossier."}, 400)
                 if not saving and state.status == "loading":
                     return self._json({"error": "Un chargement est déjà en cours : attendez la fin ou annulez-le."}, 409)
-                if not saving and req.get("folder"):  # travail trouvé dans un dossier ajouté (/subdirs) : pas de boîte native (mobile)
-                    file = os.path.join(str(req["folder"]), os.path.basename(str(req["file"])))
-                    if not file.endswith(".netscan") or not os.path.isfile(file):
-                        raise ValueError("Fichier de travail introuvable.")
+                if req.get("folder") and not (saving and BROWSE):  # sans boîte de fichier native (mobile) : la page donne le dossier
+                    d = str(req["folder"])
+                    if not os.path.isdir(d):
+                        raise ValueError(NOT_FOLDER)
+                    if saving:  # {folder, name[, replace]} : jamais d'écrasement sans accord
+                        name = str(req.get("name") or "").strip()
+                        if not name or name.startswith(".") or re.search(r'[\\/:*?"<>|]', name):
+                            raise ValueError('Nom de travail non valide : évitez \\ / : * ? " < > | et le point initial.')
+                        file = os.path.join(d, name + ".netscan")
+                        if os.path.exists(file) and not req.get("replace"):
+                            return self._json({"exists": True})
+                    elif "file" not in req:  # {folder} : travaux du dossier, la page choisit
+                        return self._json({"travaux": sorted(n for n in os.listdir(d) if n.endswith(".netscan") and os.path.isfile(os.path.join(d, n)))})
+                    else:
+                        file = os.path.join(d, os.path.basename(str(req["file"])))
+                        if not file.endswith(".netscan") or not os.path.isfile(file):
+                            raise ValueError("Fichier de travail introuvable.")
                 else:
                     if not BROWSE:
                         raise ValueError("Pas de sélecteur de fichier sur cet appareil.")

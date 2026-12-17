@@ -112,6 +112,11 @@ async function srsAddOne(folder, root) {  // -> {id} ou {error} ; root : déjà 
 // Un dossier qui contient des sous-dossiers de fichiers est proposé en liste à cocher (une séance par sous-dossier) ;
 // sinon c'est une séance et elle est ajoutée directement. direct : toujours une séance.
 async function srsAddFolder(direct = false) {
+  if (pickWait) {  // dossier choisi pour un travail (workDir), pas une séance à ajouter : le pont Android rappelle toujours srsAddFolder
+    const ok = pickWait, v = $("sfolder").value.trim();
+    pickWait = null; $("sfolder").value = "";
+    return ok(v || null);
+  }
   const f = $("sfolder").value.trim();
   if (!f) return srsSay("Choisissez un dossier (clic dans le champ) ou saisissez son chemin, puis « Ajouter des séances ».", true);
   let r = {};
@@ -121,12 +126,9 @@ async function srsAddFolder(direct = false) {
     r = await getJson("/subdirs?folder=" + encodeURIComponent(f)).catch(() => ({ error: OFFLINE }))
       .finally(() => { busy("subdirs", ""); $("srs-add").disabled = false; });
     if (r.error) return srsSay(r.error, true);
-    // travail enregistré dans ce dossier : ouvrable sans boîte de fichier (mobile). shortcut: le premier seulement, liste à choisir si plusieurs travaux par dossier deviennent courants
-    if (r.travaux.length && await ux2dConfirm(`Ce dossier contient le travail enregistré « ${r.travaux[0].replace(/\.netscan$/, "")} ». L'ouvrir ? La liste des séances et les réglages en cours seront remplacés.`,
-                                              { titre: "Travail enregistré", ok: "Ouvrir le travail" })) {
-      $("sfolder").value = "";
-      return workOpen({ folder: r.folder, file: r.travaux[0] });
-    }
+    // travail enregistré dans ce dossier : proposé à l'ouverture
+    const file = await workPick(r.travaux, "Ce dossier contient le travail enregistré");
+    if (file) { $("sfolder").value = ""; return workOpen({ folder: r.folder, file }); }
   }
   if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
     // un examen = un patient + une date : le TEP et son CT rangés dans deux sous-dossiers ne font qu'une ligne (le dossier du TEP est ajouté)
@@ -208,13 +210,37 @@ async function workApply(p) {
   setLesFilter(p.filtre); syncLesFilter();
   setSplit(p.split); syncMix(); refresh(); drawAll(); lesions();
 }
+// Sans boîte de fichier native (mobile, PC sans tkinter) : le travail est un fichier du dossier que l'on choisit.
+let pickWait = null;  // choix de dossier Android en attente (rendu par srsAddFolder, oublié au prochain clic dans le champ dossier)
+async function workDir(msg) {  // -> chemin du dossier, ou null (annulé)
+  if (!window.PetScanAndroid) return ((await ux2dPrompt(msg + " Saisissez son chemin.", "", { titre: "Travail enregistré" })) || "").trim() || null;
+  if (!await ux2dConfirm(msg, { titre: "Travail enregistré", ok: "Choisir le dossier" })) return null;
+  return new Promise(ok => { pickWait = ok; PetScanAndroid.pick("sfolder"); });
+}
+// un travail parmi les fichiers .netscan d'un dossier, demandé un par un -> nom du fichier, ou null
+async function workPick(files, msg) {
+  for (const [i, f] of files.entries())
+    if (await ux2dConfirm(`${msg} « ${f.replace(/\.netscan$/, "")} »${files.length > 1 ? ` (${i + 1}/${files.length})` : ""}. L'ouvrir ? La liste des séances et les réglages en cours seront remplacés.`,
+                          { titre: "Travail enregistré", ok: "Ouvrir le travail", annuler: i + 1 < files.length ? "Un autre" : "Annuler" })) return f;
+  return null;
+}
 $("wsave").onclick = async () => {
   if (!shape) return wsay("Rien à enregistrer : affichez d'abord une séance.", true);
-  $("wsave").disabled = true; wsay("Choisissez le fichier dans la fenêtre qui s'ouvre…");
-  const r = await post("/work/save", { page: workPage() }).catch(() => ({ error: OFFLINE }));
+  let body = { page: workPage() };
+  if (!browseOk) {
+    const folder = await workDir("Le travail s'enregistre dans le dossier qui contient les séances.");
+    const name = folder && await ux2dPrompt("Nom du travail :", "travail", { titre: "Enregistrer le travail", ok: "Enregistrer" });
+    if (!name) return;
+    body = { ...body, folder, name: name.trim() };
+  } else wsay("Choisissez le fichier dans la fenêtre qui s'ouvre…");
+  $("wsave").disabled = true;
+  let r = await post("/work/save", body).catch(() => ({ error: OFFLINE }));
+  if (r.exists && await ux2dConfirm(`Le travail « ${body.name} » existe déjà dans ce dossier. Le remplacer ?`, { titre: "Enregistrer le travail", ok: "Remplacer", danger: true }))
+    r = await post("/work/save", { ...body, replace: true }).catch(() => ({ error: OFFLINE }));
   $("wsave").disabled = false;
   if (r.error) return wsay(r.error, true);
-  wsay(r.cancelled ? "" : `Travail « ${r.name} » enregistré.`);
+  wsay(r.cancelled || r.exists ? "" : `Travail « ${r.name} » enregistré.`);
+  if (r.name && !browseOk) toast(`Travail « ${r.name} » enregistré dans le dossier choisi.`, { ok: true });
 };
 // attend que la séance id de la liste soit lue et qu'aucun chargement de A ne soit en cours
 async function workWait(id) {
@@ -234,6 +260,14 @@ async function workSuivi() {  // suivi des lésions du travail, rangé sous le p
   await loadRefs();
 }
 $("wload").onclick = async () => {
+  if (!browseOk) {
+    const folder = await workDir("Un travail s'ouvre depuis le dossier qui contient son fichier .netscan et ses séances.");
+    if (!folder) return;
+    const l = await post("/work/load", { folder }).catch(() => ({ error: OFFLINE }));
+    if (l.error || !l.travaux.length) return wsay(l.error || "Aucun travail enregistré (.netscan) dans ce dossier.", true);
+    const file = await workPick(l.travaux, "Travail trouvé :");
+    return file && workOpen({ folder, file });
+  }
   if (srsSt.sessions.length && !await ux2dConfirm("La liste des séances et les réglages en cours seront remplacés par ceux du travail.",
                                                   { titre: "Ouvrir un travail", ok: "Choisir le fichier" })) return;
   await workOpen({});

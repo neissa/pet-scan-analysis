@@ -28,7 +28,7 @@ async function start() {
   if (info.stale !== false && $("stale").hidden) { $("stale").hidden = false; toast($("stale").textContent + " Sinon, certaines fonctions (dont l'évolution) répondent « Adresse inconnue »."); }
   browseOk = !!info.browse;  // sélecteur de dossier natif disponible côté serveur (tkinter)
   $("sfolder").readOnly = browseOk || !!window.PetScanAndroid;
-  $("travaux").hidden = !browseOk;  // enregistrer ou ouvrir un travail passe par la boîte de fichier native
+  $("whow").hidden = browseOk;  // sans boîte de fichier native : le travail se range dans un dossier choisi (seances.js, workDir)
   syncCalc(!!info.calc_cache, !!info.calc_cache_forced_off);
   srsPoll();  // liste des séances (aussi pour l'export PDF)
   if (!info.loaded) { showEmpty(); return watch(); }
@@ -675,6 +675,7 @@ slider($("tol"), String, remeasure);
 // l'application (le pont PetScanAndroid est fourni par la WebView). Au clavier (Tab), on peut toujours saisir un chemin.
 let browseOk = false, browsing = false;
 $("sfolder").onclick = async () => {
+  pickWait = null;  // un choix de dossier de travail annulé ne détourne pas cet ajout de séance
   if (window.PetScanAndroid) return PetScanAndroid.pick("sfolder");
   if (!browseOk) return;
   if (browsing) return toast("Le sélecteur de dossier est déjà ouvert (il peut être derrière cette fenêtre).");
