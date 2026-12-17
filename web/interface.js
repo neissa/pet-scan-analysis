@@ -55,7 +55,7 @@ async function loadPatient() {
 // Hauteur commune des images (--vh) : les 3 vues d'une ligne (largeur = hauteur × rapport d'aspect physique) remplissent la largeur.
 // Téléphone (ONEVIEW) : une seule orientation (main[data-ori]) ; en comparaison, A, B et mix côte à côte si chacune garde 110 px, sinon empilées.
 // Écran compact (COMPACT, aussi le téléphone en paysage) : l'image et son curseur de coupe tiennent dans la hauteur visible de main.
-const ONEVIEW = matchMedia("(max-width: 600px)"), COMPACT = matchMedia("(max-width: 600px), (max-height: 500px) and (max-width: 1000px)");
+const COMPACT = matchMedia("(max-width: 600px), (max-height: 500px) and (max-width: 1000px)"), ONEVIEW = COMPACT;
 function layout() {
   const m = document.querySelector("main");
   if (!shape) return;
@@ -72,11 +72,12 @@ function layout() {
     side = n > 1 && per + 2 >= 110;
     vh = (side ? per : avail - 2) / (W / H);
   }
+  const fit = COMPACT.matches ? vh : 120;  // écran compact : le plancher de 120 px ne dépasse jamais la hauteur qui remplit la largeur (sinon défilement de côté)
   if (COMPACT.matches)  // curseur de coupe (28 ou 44 px) + 30 px d'écart, de marge ou de place réservée à la poignée du MIP
     vh = Math.min(vh, m.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - $("orisel").offsetHeight - 8 - zc - 30);
   m.classList.toggle("side", side);
   $("views").style.gridTemplateColumns = one ? `${zc}px ${side ? "repeat(3, max-content)" : "max-content"}` : "";
-  m.style.setProperty("--vh", Math.max(120, Math.floor(vh)) + "px");
+  m.style.setProperty("--vh", Math.floor(Math.max(Math.min(120, fit), vh)) + "px");
   drawAll();
 }
 // Orientation affichée sur téléphone (contrôle segmenté #orisel), mémorisée dans le navigateur (clé « ori »)
