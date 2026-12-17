@@ -1148,6 +1148,48 @@ def test_work_save_then_load(tmp_path, monkeypatch):
         srv.shutdown()
 
 
+def test_work_carries_followup_to_another_device(tmp_path, monkeypatch):
+    """Le suivi voyage dans le fichier ; rouvert sans boîte native (mobile) sur un appareil au sel différent, il se range sous la clé locale."""
+    import viewer
+    from viewer import store
+    pat = {"Identifiant": "ID-1", "Naissance": "01/01/1970"}
+    session = tmp_path / "patient" / "seance"
+    session.mkdir(parents=True)
+    state = State()
+    state.set(*demo(), pat, str(session))
+    carte = {"version": 1, "ref_date": "01/04/2026", "folder": str(session), "lesions": [{"id": "L1", "vox": [1, 2, 3]}], "dates": {}}
+    monkeypatch.setattr(store, "DIR", tmp_path / "pc")
+    k_pc = store.patient_key(pat, create=True)
+    store.save_map(k_pc, carte)
+    monkeypatch.setattr(viewer, "BROWSE", True)
+    monkeypatch.setattr(viewer, "browse", lambda *mode: str(tmp_path / "patient" / "essai.netscan"))
+    srv = _server(state)
+
+    def post(path, obj):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("POST", path, json.dumps(obj))
+        r = c.getresponse()
+        return r.status, json.loads(r.read())
+    try:
+        assert post("/work/save", {"page": {}})[0] == 200
+        assert json.loads((tmp_path / "patient" / "essai.netscan").read_text(encoding="utf-8"))["suivi"]["folder"] == 0  # jamais un chemin
+        assert viewer.subdirs(str(tmp_path / "patient"))["travaux"] == ["essai.netscan"] and not viewer.subdirs(str(tmp_path / "patient"))["own"]
+        monkeypatch.setattr(store, "DIR", tmp_path / "mobile")  # autre appareil : autre sel, aucune carte
+        monkeypatch.setattr(viewer, "BROWSE", False)
+        assert post("/work/load", {"folder": str(tmp_path / "patient"), "file": "../autre.netscan"})[0] == 400
+        code, r = post("/work/load", {"folder": str(tmp_path / "patient"), "file": "essai.netscan"})
+        assert code == 200 and r["suivi"] is True
+        assert post("/work/suivi", {}) == (200, {"ok": True})
+        k = store.patient_key(pat)
+        assert k and k != k_pc and store.load_map(k) == carte
+        store.save_map(k, {**carte, "lesions": []})  # travail poursuivi sur l'appareil : pas d'écrasement sans accord
+        assert post("/work/load", {"folder": str(tmp_path / "patient"), "file": "essai.netscan"})[0] == 200
+        assert post("/work/suivi", {}) == (200, {"conflict": True}) and store.load_map(k)["lesions"] == []
+        assert post("/work/suivi", {"replace": True}) == (200, {"ok": True}) and store.load_map(k) == carte
+    finally:
+        srv.shutdown()
+
+
 def test_avatar_shapes_half_local_max():
     """Avatar 3D : forme réelle d'une lésion (ici en L) à 50 % de son max, voisine disjointe effacée, couleur du SUVmax, entrées bornées."""
     import numpy as np

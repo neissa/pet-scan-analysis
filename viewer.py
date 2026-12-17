@@ -310,11 +310,14 @@ def subdirs(folder, cap=5000):
     p = Path(folder) if folder else None
     if not p or not p.is_dir():
         return {"error": NOT_FOLDER}
-    dirs, own, studies = [], False, []
+    dirs, own, studies, travaux = [], False, [], []
     try:
         for e in sorted(p.iterdir(), key=lambda e: e.name.lower()):
             if e.is_file():
-                own = True
+                if e.suffix == ".netscan":  # travail enregistré : proposé à l'ouverture, pas un fichier de séance
+                    travaux.append(e.name)
+                else:
+                    own = True
             elif e.is_dir() and not e.name.startswith("."):  # « .netscan_cache » n'est pas une séance
                 n = sum(1 for _ in itertools.islice((f for f in e.rglob("*") if f.is_file() and _visible(f, e)), cap))
                 if n:
@@ -324,7 +327,7 @@ def subdirs(folder, cap=5000):
         return {"error": "Dossier illisible : vérifiez les droits d'accès."}
     # même examen = même patient et même date (le TEP et le CT d'une séance n'ont pas toujours le même UID d'étude)
     single = bool(dirs) and None not in studies and len({(s[2], s[1]) if s[2] and s[1] else s[:2] for s in studies}) == 1
-    return {"folder": str(p), "own": own, "single": single, "dirs": dirs, "groupes": _groups(dirs, studies)}
+    return {"folder": str(p), "own": own, "single": single, "dirs": dirs, "groupes": _groups(dirs, studies), "travaux": travaux}
 
 
 def session_root(folder):
@@ -345,6 +348,7 @@ class State:
 
     def __init__(self):
         self.vol = None
+        self.work_map = None  # suivi du travail ouvert, en attente du patient affiché (/work/suivi)
         self.organs = None  # (labels, infos[, detail TotalSegmentator]) du volume courant, calculés en arrière-plan
         self.job = None     # dernier recalcul demandé : {folder, uid, method, running, error}
         self.cjob = None    # recréation des caches (rebuild.py) : {running, done, total, step, errors}
@@ -908,11 +912,16 @@ def make_handler(state):
                     return self._json({"error": "Rien à enregistrer : affichez d'abord une séance lue depuis un dossier."}, 400)
                 if not saving and state.status == "loading":
                     return self._json({"error": "Un chargement est déjà en cours : attendez la fin ou annulez-le."}, 409)
-                if not BROWSE:
-                    raise ValueError("Pas de sélecteur de fichier sur cet appareil.")
-                file = browse("--save" if saving else "--load")
-                if not file:
-                    return self._json({"cancelled": True})
+                if not saving and req.get("folder"):  # travail trouvé dans un dossier ajouté (/subdirs) : pas de boîte native (mobile)
+                    file = os.path.join(str(req["folder"]), os.path.basename(str(req["file"])))
+                    if not file.endswith(".netscan") or not os.path.isfile(file):
+                        raise ValueError("Fichier de travail introuvable.")
+                else:
+                    if not BROWSE:
+                        raise ValueError("Pas de sélecteur de fichier sur cet appareil.")
+                    file = browse("--save" if saving else "--load")
+                    if not file:
+                        return self._json({"cancelled": True})
                 base = os.path.dirname(os.path.abspath(file))
                 if saving:
                     folders = [s["folder"] for s in se.items if s["folder"]]
@@ -927,6 +936,11 @@ def make_handler(state):
                     work = {"format": "netscan-travail", "recon": _pet_pref(), "a": at(vol[4]),
                             "b": at(cmp["folder"]) if cmp and cmp["folder"] else None,
                             "ref": at(ref["folder"]) if ref and ref["folder"] else None, "page": dict(req["page"])}
+                    key = store.patient_key(vol[3])
+                    m = store.load_map(key) if key else None
+                    if m:  # suivi du patient : le pseudonyme (sel local) change d'un appareil à l'autre, le fichier le transporte
+                        f = m.get("folder")
+                        work["suivi"] = {**m, "folder": at(f) if f and os.path.isdir(f) else None}
                     try:
                         work["folders"] = [Path(os.path.relpath(f, base)).as_posix() for f in folders]
                     except ValueError:  # autre lecteur Windows : pas de chemin relatif possible
@@ -943,13 +957,20 @@ def make_handler(state):
                 missing = sum(not os.path.isdir(f) for f in folders)
                 if missing:  # avant de toucher à la liste en cours
                     return self._json({"error": f"{missing} dossier(s) DICOM introuvable(s) : gardez le fichier à la même place par rapport aux séances. Rien n'a été changé."}, 409)
+                m = w.get("suivi")
+                if m is not None:
+                    if not isinstance(m.get("lesions"), list) or not isinstance(m.get("dates"), dict):
+                        raise ValueError("Fichier de travail refusé : suivi des lésions non valide.")
+                    m = {**m, "folder": None if m["folder"] is None else folders[m["folder"]]}
                 if w["recon"] != _pet_pref():
                     store.set_config(pet_recon=w["recon"])  # mêmes SUV qu'à l'enregistrement
                 se.reset()
                 ids = [se.add(f) for f in folders]
                 if w["ref"] is not None:
                     se.set_ref(ids[w["ref"]])
-                return self._json({"name": Path(file).stem, "a": ids[w["a"]], "b": None if w["b"] is None else ids[w["b"]], "page": w["page"]})
+                state.work_map = m  # rangé par /work/suivi une fois A affichée (il faut l'identité du patient pour la clé locale)
+                return self._json({"name": Path(file).stem, "a": ids[w["a"]], "b": None if w["b"] is None else ids[w["b"]], "page": w["page"],
+                                   "suivi": m is not None})
             except store.Locked:
                 return self._locked()
             except (json.JSONDecodeError, UnicodeDecodeError):
@@ -960,6 +981,31 @@ def make_handler(state):
                 return self._json({"error": "Fichier de travail ou demande non valide."}, 400)
             except OSError:
                 return self._json({"error": "Écriture ou lecture du fichier de travail impossible."}, 500)
+
+        def _work_suivi(self, path):
+            """/work/suivi {replace} : range le suivi du travail ouvert sous le pseudonyme local du patient affiché ; un suivi
+            local différent n'est remplacé que sur demande ({conflict} sinon)."""
+            if not store.session_ok(self._token()):
+                return self._locked()
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 1000 else {}
+                m, vol = state.work_map, state.vol
+                if not m or not vol:
+                    return self._json({"error": "Aucun suivi à reprendre."}, 400)
+                key = store.patient_key(vol[3], create=True)
+                if not key:
+                    return self._json({"error": "Suivi du travail non repris : la séance n'a pas d'identifiant patient."}, 400)
+                cur = store.load_map(key)
+                if cur and cur != m and not req.get("replace"):
+                    return self._json({"conflict": True})
+                store.save_map(key, m)
+                state.work_map = None
+                return self._json({"ok": True})
+            except store.Locked:
+                return self._locked()
+            except (ValueError, AttributeError, OSError):
+                return self._json({"error": "Suivi du travail non enregistré."}, 500)
 
         @route("/data/export")  # carte de suivi pseudonymisée (store.export_map), à enregistrer par le navigateur
         def _get_data_export(self, q, vol):
@@ -1551,7 +1597,7 @@ def make_handler(state):
             pass
 
     POSTS = {"/organs/compute": H._post_organs, "/cache/rebuild": H._post_cache, "/cache/delete": H._post_cache, "/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
-             "/work/save": H._work_post, "/work/load": H._work_post,
+             "/work/save": H._work_post, "/work/load": H._work_post, "/work/suivi": H._work_suivi,
              **dict.fromkeys(("/ref/define", "/ref/update", "/ref/record"), H._post_vol),
              **dict.fromkeys(("/secu/enable", "/secu/unlock", "/secu/lock", "/secu/disable"), H._secu_post),
              **dict.fromkeys(("/srs/add", "/srs/remove", "/srs/reset", "/srs/ref", "/srs/retry", "/srs/show", "/srs/compare", "/srs/clean"), H._srs_post)}

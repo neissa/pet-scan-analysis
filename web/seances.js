@@ -121,6 +121,12 @@ async function srsAddFolder(direct = false) {
     r = await getJson("/subdirs?folder=" + encodeURIComponent(f)).catch(() => ({ error: OFFLINE }))
       .finally(() => { busy("subdirs", ""); $("srs-add").disabled = false; });
     if (r.error) return srsSay(r.error, true);
+    // travail enregistré dans ce dossier : ouvrable sans boîte de fichier (mobile). shortcut: le premier seulement, liste à choisir si plusieurs travaux par dossier deviennent courants
+    if (r.travaux.length && await ux2dConfirm(`Ce dossier contient le travail enregistré « ${r.travaux[0].replace(/\.netscan$/, "")} ». L'ouvrir ? La liste des séances et les réglages en cours seront remplacés.`,
+                                              { titre: "Travail enregistré", ok: "Ouvrir le travail" })) {
+      $("sfolder").value = "";
+      return workOpen({ folder: r.folder, file: r.travaux[0] });
+    }
   }
   if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
     // un examen = un patient + une date : le TEP et son CT rangés dans deux sous-dossiers ne font qu'une ligne (le dossier du TEP est ajouté)
@@ -220,12 +226,22 @@ async function workWait(id) {
     await sleep(700);
   }
 }
+async function workSuivi() {  // suivi des lésions du travail, rangé sous le pseudonyme local du patient ; jamais d'écrasement sans accord
+  let r = await post("/work/suivi", {});
+  if (r.conflict && await ux2dConfirm("Un suivi des lésions de ce patient existe déjà sur cet appareil et diffère de celui du travail. Le remplacer par celui du travail ?",
+                                      { titre: "Suivi des lésions", ok: "Remplacer", danger: true })) r = await post("/work/suivi", { replace: true });
+  if (r.error) toast(r.error);
+  await loadRefs();
+}
 $("wload").onclick = async () => {
   if (srsSt.sessions.length && !await ux2dConfirm("La liste des séances et les réglages en cours seront remplacés par ceux du travail.",
                                                   { titre: "Ouvrir un travail", ok: "Choisir le fichier" })) return;
+  await workOpen({});
+};
+async function workOpen(body) {  // {} : fichier choisi dans la boîte native ; {folder, file} : travail trouvé dans un dossier ajouté
   $("wload").disabled = true; wsay(""); busy("work", "Ouverture du travail…");
   try {
-    const r = await post("/work/load", {});
+    const r = await post("/work/load", body);
     if (r.error) throw new Error(r.error);
     if (r.cancelled) return;
     await workWait(r.a);
@@ -236,12 +252,13 @@ $("wload").onclick = async () => {
       if (c.error) throw new Error(c.error);
       await watchCompare();
     }
+    if (r.suivi) await workSuivi();
     await workApply(r.page);
     $("ux2-sessions").close();
     toast(`Travail « ${r.name} » rechargé.`, { ok: true });
   } catch (e) { const t = e instanceof TypeError ? OFFLINE : e.message; wsay(t, true); toast(t); }
   finally { $("wload").disabled = false; busy("work", ""); }
-};
+}
 $("ux2-sessbtn").addEventListener("click", srsPoll);
 $("eopen").addEventListener("click", srsPoll);
 
