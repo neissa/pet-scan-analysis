@@ -169,6 +169,7 @@ function slider(inp, fmt = String, onInput = null) {
     const t = String(fmt(+inp.value));
     if (b) b.textContent = t;
     inp.setAttribute("aria-valuetext", t + (b?.nextSibling?.textContent.trimEnd() || ""));
+    inp.style.setProperty("--p", (inp.value - inp.min) / (inp.max - inp.min));  // part remplie (curseurs .pill)
   };
   inp.addEventListener("input", () => { inp.sync(); onInput?.(+inp.value); });
   inp.sync();

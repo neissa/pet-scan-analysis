@@ -69,10 +69,15 @@
   #autoopts { display: flex; align-items: center; gap: 16px; }
   .tools .row { display: flex; align-items: center; gap: 8px; margin: 0; }
   .tools .row > span { display: inline; white-space: nowrap; }
-  /* libellé et curseur sur la même ligne que les autres contrôles ; largeur du libellé fixe (la valeur change sans décaler le curseur) */
-  #pctbox > span, #tolbox > span, #alphabox > span { display: inline-block; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  #pctbox > span { min-width: 12em; } #tolbox > span { min-width: 10.5em; } #alphabox > span { min-width: 8.4em; }   /* pire cas mesuré : 11,96 / – / 8,31 em */
-  .tools .row input[type=range] { width: 108px; }
+  /* .pill : curseur compact (104 px) ; la barre se remplit jusqu'à la valeur (--p, posé par slider()) et porte libellé et valeur */
+  .tools .pill { position: relative; display: block; flex: none; width: 104px; height: var(--tb-h); }
+  .tools .pill > span { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; gap: .3em; pointer-events: none;
+                        color: var(--label); font-variant-numeric: tabular-nums; }
+  .tools .pill input[type=range] { -webkit-appearance: none; appearance: none; display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; cursor: ew-resize; touch-action: none;
+                                   background: linear-gradient(to right, color-mix(in srgb, var(--accent) 55%, var(--surface)) calc(var(--p, 0) * 100%), var(--surface-2) 0); }
+  .tools .pill input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 3px; height: var(--tb-h); background: var(--accent-text); }
+  .tools .pill input[type=range]::-moz-range-thumb { width: 3px; height: var(--tb-h); border: 0; border-radius: 0; background: var(--accent-text); }
+  .tools .pill input[type=range]::-moz-range-track { background: none; }
   .tb-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }   /* Autocentrage + Réinitialiser le zoom : ensemble, à droite de la ligne d'outils */
   #gear[aria-expanded=true] { background: var(--hover); }
   /* hiérarchie : « Charger » (A) est l'action primaire ; séance B et export, secondaires, en libellés plus discrets */

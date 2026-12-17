@@ -34,13 +34,14 @@
     <div id="autoopts" hidden>
       <label class="row" id="srcbox"><span>Mesure sur</span>
         <select id="src"><option value="pet">TEP</option><option value="ct">CT</option></select></label>
-      <label class="row" id="pctbox" title="Molette pour ajuster"><span>Région <b>50</b> % du max local</span>
-        <input id="pct" type="range" min="1" max="100" step="1" value="50"></label>
-      <label class="row" id="tolbox" title="Molette pour ajuster" hidden><span>Tolérance ± <b>50</b> HU</span>
-        <input id="tol" type="range" min="5" max="300" step="5" value="50"></label>
+      <!-- .pill : curseur compact, la barre se remplit et porte libellé et valeur -->
+      <label class="row pill" id="pctbox" title="Région mesurée : voxels au-dessus de ce % du max local (glisser, ou molette)"><span>Région <b>50</b> %</span>
+        <input id="pct" type="range" min="1" max="100" step="1" value="50" aria-label="Région, en % du max local"></label>
+      <label class="row pill" id="tolbox" title="Tolérance autour de la valeur cliquée, en HU (glisser, ou molette)" hidden><span>± <b>50</b> HU</span>
+        <input id="tol" type="range" min="5" max="300" step="5" value="50" aria-label="Tolérance, en HU"></label>
     </div>
-    <label class="row" id="alphabox" title="Opacité du TEP sur le CT (molette pour ajuster)"><span>Opacité TEP <b>60</b> %</span>
-      <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+    <label class="row pill" id="alphabox" title="Opacité du TEP sur le CT (glisser, ou molette)"><span>TEP <b>60</b> %</span>
+      <input id="alpha2" type="range" min="0" max="1" step="0.05" value="0.6" aria-label="Opacité du TEP"></label>
     <div class="tb-actions">
     <button id="autocenter" aria-pressed="false" title="Autocentrage : dès l'appui, puis à chaque clic, les trois coupes se centrent et zooment (≈ 80 mm autour) sur le dernier point cliqué sur les images ou sur la lésion choisie dans un tableau ; avec deux séances comparées (A/B), B est aussi alignée sur A autour de ce point (corrélation du squelette affichée)">Autocentrage</button>
     <button id="reset" aria-keyshortcuts="0">Réinitialiser le zoom</button>
