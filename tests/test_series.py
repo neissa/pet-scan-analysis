@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import calc_cache
 import series
 import store
 from compare import shift_volume
@@ -419,6 +420,35 @@ def test_pool_reuses_reduced_sessions_and_alignments_from_disk(monkeypatch, tmp_
     # aucune identité en clair dans la mémoire du pool ni sur disque
     assert all("PH-0001" not in str(s["pid"]) and len(s["pid"]) == 64 for s in s2.items)
     assert b"PH-0001" not in (Path(dirs[0]) / ".netscan_cache" / "reduced.npz").read_bytes()
+
+
+def test_pool_reduces_from_cached_full_volume_without_reading_dicom(monkeypatch, tmp_path):
+    """Séance réduite absente du cache (autre empreinte, entrée perdue) mais volume complet présent : la liste repart du volume
+    complet, sans « Lecture des en-têtes » ni relecture DICOM."""
+    import store
+    monkeypatch.setattr(store, "DIR", tmp_path / "data")
+    dirs = _real_dirs(tmp_path, 2)
+    vols = {f: (*_sess((i * 2, 0, 0)), f"0{i + 1}/01/2026") for i, f in enumerate(dirs)}
+    _fake_folders(monkeypatch, vols)
+    s1 = State().series
+    for f in dirs:
+        s1.add(f)
+    _idle(s1)
+    assert _wait(lambda: all(calc_cache.full_cached(f, calc_cache.fingerprint(f)) for f in dirs), 1000)
+    for f in dirs:
+        calc_cache.delete(f, "pool")
+    boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("DICOM relu"))
+    for name in ("_headers", "read_patient_info", "load_suv", "load_ct"):
+        monkeypatch.setattr(series, name, boom)
+    monkeypatch.setattr(series, "read_patient_sul", lambda folder, pet: (_pat(vols[folder][2]), None))
+    s2 = State().series
+    for f in dirs:
+        s2.add(f)
+    st = _idle(s2)
+    assert [(s["date"], s["status"]) for s in st["sessions"]] == [(s["date"], "ready") for s in _idle(s1)["sessions"]]
+    for a, b in zip(s1.sorted(), s2.sorted()):
+        assert np.array_equal(a["suv"], b["suv"]) and np.array_equal(a["ct"], b["ct"]) and not b["full"]
+    assert all(calc_cache.load_reduced(f, calc_cache.fingerprint(f)) is not None for f in dirs)  # réécrite
 
 
 def test_alignment_runs_while_next_session_is_still_loading(monkeypatch, tmp_path):

@@ -114,13 +114,21 @@ async function srsAddOne(folder) {  // -> {id} ou {error}
 async function srsAddFolder(direct = false) {
   const f = $("sfolder").value.trim();
   if (!f) return srsSay("Choisissez un dossier (clic dans le champ) ou saisissez son chemin, puis « Ajouter des séances ».", true);
-  const r = direct ? {} : await getJson("/subdirs?folder=" + encodeURIComponent(f)).catch(() => ({ error: OFFLINE }));
+  let r = {};
+  if (!direct) {  // un gros disque peut demander plusieurs secondes (en-têtes DICOM de chaque sous-dossier)
+    const m = "Recherche des séances dans le dossier…";
+    busy("subdirs", m); srsSay(m); $("srs-add").disabled = true;
+    r = await getJson("/subdirs?folder=" + encodeURIComponent(f)).catch(() => ({ error: OFFLINE }))
+      .finally(() => { busy("subdirs", ""); $("srs-add").disabled = false; });
+    if (r.error) return srsSay(r.error, true);
+  }
   if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
     // un examen = un patient + une date : le TEP et son CT rangés dans deux sous-dossiers ne font qu'une ligne (le dossier du TEP est ajouté)
     const nom = g => (g.date ? `${g.date.slice(6)}/${g.date.slice(4, 6)}/${g.date.slice(0, 4)}` : "Date inconnue") + " · " +
       (g.modalites.map(m => ({ PT: "TEP" }[m] || m)).join(" + ") || "?") + " · " + g.path.split(/[\\/]/).pop() + (g.separe ?" (CT dans un autre sous-dossier : lu seulement s'il est sous celui du TEP)" : "");
     const items = [{ name: "Ce dossier entier (une seule séance)", path: r.folder, on: r.own }, ...r.groupes.map(g => ({ ...g, name: nom(g), on: !r.own }))];
     $("srs-multilist").replaceChildren(...items.map(it => checkLabel("checkbox", it.path, it.on, it.name + (it.n ? ` · ${it.n} fichiers` : ""))));
+    $("srs-multiall").hidden = r.groupes.length < 2;
     $("srs-multibox").hidden = false;
     return srsSay(`${r.groupes.length} examen(s) trouvé(s) (TEP et CT regroupés par patient et par date) : décochez ceux à ignorer, puis « Ajouter la sélection ».`);
   }
@@ -130,15 +138,20 @@ async function srsAddFolder(direct = false) {
 $("srs-add").onclick = () => (browseOk || window.PetScanAndroid) && !$("sfolder").value.trim() ? $("sfolder").click() : srsAddFolder();
 $("sfolder").onkeydown = e => { if (e.key === "Enter") srsAddFolder(); };
 $("srs-multino").onclick = () => { $("srs-multibox").hidden = true; };
+$("srs-multiall").onclick = () => {  // tous les examens ; « Ce dossier entier » (la 1re case) en serait un doublon
+  $("srs-multilist").querySelectorAll("input").forEach((c, i) => { c.checked = i > 0; });
+};
 $("srs-multigo").onclick = async () => {
   const paths = [...$("srs-multilist").querySelectorAll("input:checked")].map(c => c.value);
   if (!paths.length) return srsSay("Cochez au moins un dossier.", true);
   $("srs-multigo").disabled = true;
   let ok = 0, errs = [];
-  for (const folder of paths) {  // un par un : la lecture est séquentielle côté serveur de toute façon
+  for (const [i, folder] of paths.entries()) {  // un par un : la lecture est séquentielle côté serveur de toute façon
+    busy("srsadd", `Ajout des séances (${i + 1}/${paths.length})…`, i / paths.length);
     const r = await srsAddOne(folder);
     r.id ? ok++ : errs.push(r.error);
   }
+  busy("srsadd", "");
   $("srs-multigo").disabled = false; $("srs-multibox").hidden = true; $("sfolder").value = "";
   srsSay(`${ok} séance(s) ajoutée(s), lecture en arrière-plan.` + (errs.length ? ` ${errs.length} refusée(s) : ${[...new Set(errs)].join(" ")}` : ""), !!errs.length);
   srsPoll();

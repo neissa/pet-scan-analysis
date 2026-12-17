@@ -35,7 +35,7 @@ import numpy as np
 
 import calc_cache
 from compare import estimate_shift, refine_rigid, refine_shift, resample, same_grid
-from patient import pet_files_of, read_patient_info, read_sul
+from patient import pet_files_of, read_patient_info, read_patient_sul, read_sul
 from petscan import _headers, _headers_cache, ct_choices, ct_series, default_ct_uid, load_ct, load_suv
 import store
 from store import date_key
@@ -427,7 +427,7 @@ class Series:
                 self._ltask = {"step": f"{step} (séance {rank()})…", "progress": s["progress"]}
             return f
         pre, s["pre"] = s.get("pre"), None
-        fp = hit = None
+        fp = hit = z = None
         if pre:
             suv, sp, ctv = pre[:3]
             full = {"suv": suv, "spacing": sp, "ct": ctv, "patient": pre[3], "sul": None, "origin": None, "cts": None, "uid": None}
@@ -438,7 +438,14 @@ class Series:
             hit = calc_cache.load_reduced(folder, fp)
             if hit is not None and "pid" not in hit[2]:  # écrit par une version sans date ni empreinte : relu
                 hit = None
-            if hit is None:
+            # pas de séance réduite (autre empreinte, cache incomplet) mais le volume complet est là : réduit sans relire le DICOM
+            z = calc_cache.load_full(folder, fp) if hit is None else None
+            ps = z and read_patient_sul(folder, z["pet"])
+            if ps:
+                pat = ps[0]
+                date, pid = pat.get("Date de l'examen"), _pid(pat)
+            elif hit is None:
+                z = None
                 _headers(folder, prog(0, 0.25, "Lecture des en-têtes"))  # rapide : donne la date, qui place la séance dans la liste
                 pat = read_patient_info(folder)
                 date, pid = pat.get("Date de l'examen"), _pid(pat)
@@ -447,7 +454,9 @@ class Series:
             with self._lock:
                 s["date"], s["pid"] = date, pid
                 self.rev += 1
-            if hit is None:
+            if z is not None:  # l'affichage relira ce volume du disque (0,1 s) avec ses séries CT : rien à garder ici
+                suv, sp, ctv, full = z["suv"], z["spacing"], z["ct"], None
+            elif hit is None:
                 suv, sp, origin = load_suv(folder, prog(0.25, 0.7, "Lecture du TEP"))
                 cts = ct_series(folder)
                 uid = default_ct_uid(cts, origin) if cts else None
@@ -479,7 +488,7 @@ class Series:
         if hit is not None and fp and not calc_cache.full_cached(s["folder"], fp):  # réduite connue, volume complet pas encore sur disque
             self._warm_full(s["folder"], fp)
         del pre, full  # ne reste que la version réduite et, si le budget le permet, `s["full"]`
-        suv = ctv = None
+        suv = ctv = z = None
         self._evict()
         _headers_cache.clear()  # en-têtes TEP complets du dossier lu : inutiles une fois la séance réduite
         self._kick()  # la séance est prête : le fil d'alignement la prend sans attendre la fin des lectures
