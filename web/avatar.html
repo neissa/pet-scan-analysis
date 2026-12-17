@@ -91,7 +91,7 @@
   <div class="row"><button type="button" id="overview">Vue d'ensemble</button></div>
   <p class="hint">Glisser : regarder. Z Q S D (W A S D en QWERTY) ou flèches : avancer, reculer, de côté. Espace / Ctrl gauche : monter, descendre.
     Maj maintenue : plus vite. Écran tactile : joystick gauche pour se déplacer, joystick droit pour la caméra.</p>
-  <h2 style="font-size:14px;margin:4px 0 0">Lésions</h2>
+  <h2 id="lest" style="font-size:14px;margin:4px 0 0;touch-action:manipulation;user-select:none">Lésions</h2>
   <p id="lesmsg" class="hint" role="status"></p>
   <ul id="les"></ul>
 </aside>
@@ -559,6 +559,12 @@ addEventListener("keydown", e => {  // en capture : vu aussi quand le focus est 
   kon = k === KONAMI[kon] ? kon + 1 : k === "ArrowUp" ? (kon === 2 ? 2 : 1) : 0;
   if (kon === KONAMI.length) { kon = 0; toggleDragon(); }
 }, true);
+let taps = [];  // sans clavier (tactile) : 15 appuis sur le titre « Lésions » en moins de 8 s
+document.getElementById("lest").addEventListener("click", () => {
+  const t = performance.now();
+  taps = taps.filter(x => t - x < 8000); taps.push(t);
+  if (taps.length >= 15) { taps = []; toggleDragon(); }
+});
 async function toggleDragon() {
   if (!head || dgBusy) return;
   if (dg) {
