@@ -52,12 +52,12 @@ def _signature(folder):
     return f"{n}|{size}|{mt}"
 
 
-def _pref(folder):
+def _pref(folder, sig):
     """Reconstruction TEP préférée ; sans réglage sur cet appareil, celle avec laquelle ce dossier a été lu (cache écrit sur le PC,
     relu sur la tablette) devient le réglage : mêmes SUV, et l'empreinte du PC concorde au lieu de tout relire."""
     pref = petscan.pet_pref()
     if pref:
-        return pref
+        return "" if _read_as(folder, sig, pref) else pref
     for d in (_inside(folder), _outside(folder)):
         try:
             recon = json.loads((d / "full.json").read_text(encoding="utf-8")).get("pet", {}).get("recon")
@@ -70,6 +70,32 @@ def _pref(folder):
                 pass
             return recon
     return ""
+
+
+_READ_AS = {}  # (dossier, signature, réglage) -> bool : un en-tête lu une fois par dossier
+
+
+def _read_as(folder, sig, pref):
+    """Volume complet à jour écrit sans réglage (empreinte sans reconstruction) mais avec la reconstruction réglée depuis : le
+    cache reste valable ; sans cela, un appareil qui adopte un réglage relisait tout le DICOM de ses autres dossiers."""
+    key = (str(folder), sig, pref)
+    if key not in _READ_AS:
+        base, ok = hashlib.sha256(f"{ALGO_VERSION}|None|{sig}".encode()).hexdigest(), False
+        for d in (_inside(folder), _outside(folder)):
+            if _manifest(d).get("full") != base:
+                continue
+            try:
+                pet = json.loads((d / "full.json").read_text(encoding="utf-8")).get("pet") or {}
+                recon = pet.get("recon")
+                if recon is None and pet.get("file"):
+                    h = petscan._header(Path(folder) / pet["file"].replace("\\", "/"))
+                    recon = h and str(h.get("ReconstructionMethod", "") or "").strip()
+                ok = recon == pref
+            except (OSError, ValueError, AttributeError):
+                pass
+            break
+        _READ_AS[key] = ok
+    return _READ_AS[key]
 
 
 def _note_recon(folder, fp):
@@ -99,8 +125,9 @@ def fingerprint(folder, uid=None):
     if not enabled() or not folder or not os.path.isdir(folder):
         return None
     try:
-        pref = _pref(folder)  # autre reconstruction TEP préférée : autre volume, donc autre empreinte
-        fp = hashlib.sha256(f"{ALGO_VERSION}|{uid}|{_signature(folder)}{pref and '|' + pref}".encode()).hexdigest()
+        sig = _signature(folder)
+        pref = _pref(folder, sig)  # autre reconstruction TEP préférée : autre volume, donc autre empreinte
+        fp = hashlib.sha256(f"{ALGO_VERSION}|{uid}|{sig}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
         return None
     if pref and uid is None:
@@ -314,8 +341,9 @@ def _copy_key(folder, uid):
     """Empreinte sans les dates des fichiers : un calcul TotalSegmentator fait sur un ordinateur reste lisible après copie du
     dossier (tablette), où la copie change les dates. Nombre et taille des fichiers, série CT et ALGO_VERSION doivent concorder."""
     try:
-        pref = _pref(folder)
-        return hashlib.sha256(f"copie|{ALGO_VERSION}|{uid}|{_signature(folder).rsplit('|', 1)[0]}{pref and '|' + pref}".encode()).hexdigest()
+        sig = _signature(folder)
+        pref = _pref(folder, sig)
+        return hashlib.sha256(f"copie|{ALGO_VERSION}|{uid}|{sig.rsplit('|', 1)[0]}{pref and '|' + pref}".encode()).hexdigest()
     except OSError:
         return None
 

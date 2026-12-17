@@ -1,3 +1,4 @@
+import json
 import time
 
 import numpy as np
@@ -199,3 +200,22 @@ def test_old_full_volume_gets_its_recon_noted_on_pc(env, monkeypatch):
     assert read == ["f0"]                                                                     # noté : plus relu
     store.set_config(pet_recon="")                                                            # tablette
     assert calc_cache.fingerprint(env) == fp and store.config()["pet_recon"] == "OSEM"
+
+
+def test_cache_read_without_setting_kept_after_setting_same_recon(env, monkeypatch):
+    """Cache écrit sans réglage, puis réglage adopté (autre dossier) : même reconstruction dans l'en-tête -> même empreinte, rien
+    n'est relu ; autre reconstruction -> autre empreinte (autres SUV)."""
+    store.set_config(calc_cache=True, pet_recon="")
+    fp, fpo = calc_cache.fingerprint(env), calc_cache.fingerprint(env, "uid1")
+    calc_cache.save_full(env, fp, np.ones((2, 2, 2), np.float32), None, (1, 1, 1),
+                         (np.array([0.0, 1.0]), 0.0, 0.0), None, [], {"file": "tep\\f0", "acq": "", "recon": ""})
+    full = calc_cache._inside(env) / "full.json"
+    meta = json.loads(full.read_text(encoding="utf-8"))
+    meta["pet"].pop("recon")                                                                  # écrit sans réglage
+    full.write_text(json.dumps(meta), encoding="utf-8")
+    monkeypatch.setattr(calc_cache.petscan, "_header", lambda p: {"ReconstructionMethod": "OSEM"})
+    store.set_config(pet_recon="OSEM")
+    assert calc_cache.fingerprint(env) == fp and calc_cache.fingerprint(env, "uid1") == fpo
+    calc_cache._READ_AS.clear()
+    monkeypatch.setattr(calc_cache.petscan, "_header", lambda p: {"ReconstructionMethod": "VPHDS"})
+    assert calc_cache.fingerprint(env) != fp
