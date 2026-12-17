@@ -485,6 +485,9 @@
     .tools-x::-webkit-scrollbar { display: none; }
     .tools-x > * { flex: none; }
     header .tb-trail { order: 0; align-self: center; }
+    /* bandeau « mis à jour » : sur sa propre ligne, sous les icônes, au lieu de les pousser hors de l'écran */
+    header .tb-trail:has(#stale:not([hidden])) { flex: 1 1 100%; flex-wrap: wrap; }
+    #stale { order: 9; flex-basis: 100%; margin: 0; }
   }
   /* Téléphone (≤ 600 px) : ligne 1 = séances + icônes, ligne 2 = outils ; panneau ≈ 40 % de l'écran par défaut */
   @media (max-width: 600px) { .tools-x { order: 1; flex-basis: 100%; } .app { grid-template-rows: minmax(0, 1fr) var(--insph, 45%); } }

@@ -205,7 +205,7 @@ function updateLoupe() {
   g.drawImage(c, cx - w / 2, cy - w / 2, w, w, 0, 0, S, S);  // mesures par-dessus
   const mid = S / 2;
   reticle(g, mid, mid, 11, 30, "#fff", 4, 2);
-  L.style.left = (m.x + 24 + S > innerWidth ? m.x - 24 - S : m.x + 24) + "px";
+  L.style.left = Math.max(4, Math.min(m.x + 24 + S > innerWidth ? m.x - 24 - S : m.x + 24, innerWidth - S - 4)) + "px";  // jamais hors écran (téléphone)
   L.style.top = (m.touch ? (m.y - 40 - S < 0 ? m.y + 40 : m.y - 40 - S) : m.y + 24 + S > innerHeight ? m.y - 24 - S : m.y + 24) + "px";
   L.hidden = false;
 }
