@@ -49,7 +49,8 @@ def _signature(folder):
                 elif e.is_file(follow_symlinks=False) and e.name.lower() not in _OS_JUNK:
                     st = e.stat()
                     n, size, mt = n + 1, size + st.st_size, max(mt, st.st_mtime_ns)
-    return f"{n}|{size}|{mt}"
+    # date arrondie aux 2 s supérieures, comme sur une carte FAT/exFAT : une copie PC -> carte SD garde l'empreinte (et le cache)
+    return f"{n}|{size}|{-(-mt // 2_000_000_000) * 2_000_000_000}"
 
 
 def _pref(folder, sig):

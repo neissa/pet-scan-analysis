@@ -250,3 +250,18 @@ def test_one_folder_walk_for_mip_and_organs(env, monkeypatch):
             break
         time.sleep(0.05)
     assert calc_cache.load_mips(str(env), s.fp(str(env))) is not None and len(walks) == 1
+
+
+def test_copy_to_exfat_card_keeps_fingerprint(env, tmp_path):
+    """Une carte exFAT garde les dates à 2 s près (305,489 s -> 306 s) : même empreinte, le cache copié reste valable."""
+    import os
+    store.set_config(calc_cache=True)
+    copy = tmp_path / "carte"
+    (copy / "tep").mkdir(parents=True)
+    for i, f in enumerate(sorted((env / "tep").iterdir())):
+        (copy / "tep" / f.name).write_bytes(f.read_bytes())
+        os.utime(f, ns=(0, (1_795_627_300 + i) * 10**9 + 489_000_000))
+        os.utime(copy / "tep" / f.name, ns=(0, (1_795_627_300 + i + 2 - i % 2) * 10**9))  # carte : 2 s supérieures (300,489 -> 302)
+    assert calc_cache.fingerprint(str(env)) == calc_cache.fingerprint(str(copy))
+    os.utime(copy / "tep" / f.name, ns=(0, 1_795_627_310 * 10**9))  # fichier vraiment modifié : autre empreinte
+    assert calc_cache.fingerprint(str(env)) != calc_cache.fingerprint(str(copy))
