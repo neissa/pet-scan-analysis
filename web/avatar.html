@@ -2,7 +2,7 @@
 <html lang="fr">
 <meta charset="utf-8">
 <meta name="color-scheme" content="dark light">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>NETScan · Avatar 3D</title>
 <style>
   /* mêmes jetons que index.html (thème lu dans le même localStorage « theme ») */
@@ -14,7 +14,9 @@
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
-  body { display: grid; grid-template-columns: 260px 1fr; background: var(--bg); color: var(--label); font: 13px/1.45 var(--font); accent-color: var(--accent); }
+  /* dvh : barre d'adresse mobile repliée ou non (sans dvh, la hauteur 100 % de html reste) ; marges des encoches */
+  body { display: grid; grid-template-columns: 260px 1fr; background: var(--bg); color: var(--label); font: 13px/1.45 var(--font); accent-color: var(--accent);
+         height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   aside { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface); border-right: 1px solid var(--line); overflow: auto; min-height: 0; }
   fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 6px 10px 8px; }
@@ -53,9 +55,16 @@
   .stick i { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px; border-radius: 50%; background: var(--surface-2);
              border: 1px solid var(--focus); pointer-events: none; }
   #stick-move { left: 12px; } #stick-look { right: 12px; }
-  @media (pointer: coarse) { .stick { display: block; } #pad { display: none; } }
+  /* écran tactile : cibles d'au moins 44 px de haut (libellé des cases cliquable, curseurs, listes) */
+  @media (pointer: coarse) { .stick { display: block; } #pad { display: none; }
+    button, select, summary, label.check, #les li { min-height: 44px; } input[type=range] { height: 44px; } }
   footer { position: absolute; left: 8px; bottom: 6px; color: var(--label-2); font-size: 12px; pointer-events: none; }
-  @media (max-width: 640px) { body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 40%) 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
+  /* téléphone étroit : canevas en haut (60 %), réglages dessous, défilants ; minmax(0, …) : pas de débordement horizontal */
+  @media (max-width: 640px) { body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } main { order: -1; }
+    aside, fieldset { min-width: 0; } aside { border-right: 0; border-top: 1px solid var(--line); } }
+  /* paysage bas sur écran tactile : canevas à gauche, réglages à droite (280 px, défilants). Pointeur fin exclu : une fenêtre de bureau courte reste inchangée */
+  @media (max-height: 500px) and (pointer: coarse) { body { grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: minmax(0, 1fr); } main { order: -1; }
+    aside, fieldset { min-width: 0; } aside { border-top: 0; border-right: 0; border-left: 1px solid var(--line); } }
 </style>
 <aside aria-label="Réglages de l'avatar 3D">
   <fieldset><legend>Afficher</legend>
