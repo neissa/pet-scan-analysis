@@ -72,7 +72,7 @@ let autoCenter = false;
 const recenter = () => { for (const [v] of views) if (zoom[v].z > 1) zoom[v] = centered(v, zoom[v].z); };
 const centered = (v, z) => { const [cx, cy] = crossCenter(v), w = 1 / z; return { z, x0: clamp(cx - w / 2, 0, 1 - w), y0: clamp(cy - w / 2, 0, 1 - w) }; };
 // Curseurs verticaux de zoom (un par ligne, synchronisés) : reflètent le dernier zoom appliqué
-const syncZoom = z => document.querySelectorAll(".zoomr").forEach(s => { s.value = z; s.setAttribute("aria-valuetext", `zoom × ${fx(+z, 1)}`); });
+const syncZoom = z => { $("zr").value = z; $("zr").sync(); };  // pastille Zoom de la barre d'outils
 // un seul zoom pour les trois coupes, centré sur le curseur croisé
 function zoomAll(z) { for (const v of SLICES) zoom[v] = centered(v, z); syncZoom(z); }
 function setZoom(z) { zoomAll(z); SLICES.forEach(refreshView); }

@@ -151,18 +151,16 @@
   .pane:focus-visible { outline-offset: -2px; }
 
   /* Vues : une ligne par séance (A, B, mix), colonnes axial / coronal / sagittal, même hauteur affichée (--vh) */
-  #views, .miprow { display: grid; grid-template-columns: 28px repeat(3, max-content); gap: 12px; }
+  #views, .miprow { display: grid; grid-template-columns: repeat(3, max-content); gap: 12px; }
   #views { align-items: end; }
   .vrow { display: contents; }
-  .zcol { align-self: end; }
-  .zcol input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 28px; height: var(--vh); }
   /* MIP A, B et mix sur une même ligne, dans la même grille que les vues ; leurs images sont alignées en haut :
      les figures sans poignée A | B (A, B) réservent la place de celle du mix, et le curseur d'angle est sous l'image */
   .miprow { align-items: start; margin-top: 20px; }
   #orisel { display: none; }   /* choix de l'orientation : téléphone seulement (voir plus bas) */
   .miprow figure:not(.mix) { padding-top: 22px; }
   .miprow figure figcaption { top: 30px; }
-  .miptools { grid-column: 2 / -1; display: flex; align-items: center; gap: 16px; }
+  .miptools { grid-column: 1 / -1;display: flex; align-items: center; gap: 16px; }
   .hint { color: var(--label-3); font-size: 12px; margin: 0; }
   figure { position: relative; margin: 0; flex: 0 0 auto; }
   figcaption { position: absolute; top: 8px; left: 8px; z-index: 2; padding: 1px 8px; border-radius: 6px; font-size: 12px; color: #aeaeb2;
@@ -173,7 +171,18 @@
   .wrap img { display: block; height: var(--vh); width: auto; background: #000; cursor: crosshair;
               -webkit-user-drag: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
   .wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  figure > input[type=range] { margin-top: 8px; }
+  /* Curseurs de coupe et d'angle du MIP : barre fine collée sous l'image (16 px, 28 px au tactile), repère large facile à saisir */
+  #views > .vrow > input[type=range], figure > input[type=range] { -webkit-appearance: none; appearance: none; height: 16px; margin-top: -6px; background: none; cursor: ew-resize; }
+  figure > input[type=range] { margin-top: 6px; }
+  :is(#views > .vrow, figure) > input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--line); }
+  :is(#views > .vrow, figure) > input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 12px; margin-top: -4px; border-radius: 6px; background: var(--accent-text); }
+  :is(#views > .vrow, figure) > input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line); }
+  :is(#views > .vrow, figure) > input[type=range]::-moz-range-thumb { width: 28px; height: 12px; border: 0; border-radius: 6px; background: var(--accent-text); }
+  @media (pointer: coarse) {
+    #views > .vrow > input[type=range], figure > input[type=range] { height: 28px; }
+    :is(#views > .vrow, figure) > input[type=range]::-webkit-slider-thumb { width: 44px; height: 16px; margin-top: -6px; border-radius: 8px; }
+    :is(#views > .vrow, figure) > input[type=range]::-moz-range-thumb { width: 44px; height: 16px; border-radius: 8px; }
+  }
   /* poignée de la barre de séparation A | B (ligne mix) */
   .splitbar { position: relative; height: 18px; margin: 0 1px 4px; cursor: ew-resize; touch-action: none; }
   .splitbar::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 2px; background: var(--line); border-radius: 1px; }
@@ -426,8 +435,7 @@
   }
   @media (pointer: coarse) {
     th button.sortb { min-height: 44px; min-width: 44px; }
-    input[type=range] { height: 44px; } .zcol input[type=range] { width: 44px; }
-    #views, .miprow { grid-template-columns: 44px repeat(3, max-content); }
+    input[type=range] { height: 44px; }
     .splitbar { height: 44px; } .splitbar::before { top: 21px; } .knob { top: 8px; width: 28px; height: 28px; margin-left: -14px; }
     tr.les td { height: 44px; } td.ok input { width: 24px; height: 24px; }
   }
@@ -504,13 +512,11 @@
     #orisel span { min-width: 0; padding: 0 4px; }
     main:not([data-ori=axial]) [data-v=axial], main:not([data-ori=coronal]) [data-v=coronal], main:not([data-ori=sagittal]) [data-v=sagittal],
       main:not([data-ori=mip]) [data-v=mip], main[data-ori=mip] #views { display: none; }
-    main.side #views input[type=range]:not(.zoomr) { width: 0; min-width: 100%; }   /* le curseur de coupe (129 px par défaut) n'élargit plus sa colonne */
-    main.side .vrow ~ .vrow .zcol { display: none; }   /* A, B et mix côte à côte : un seul curseur de zoom (celui de A, synchronisé) */
+    main.side #views input[type=range] { width: 0; min-width: 100%; }   /* le curseur de coupe (129 px par défaut) n'élargit plus sa colonne */
     .miprow { display: flex; flex-wrap: wrap; margin-top: 12px; }
     main[data-ori=mip] .miprow { margin-top: 0; }
-    .miprow > div:first-child { display: none; }
     .miptools { flex: 1 1 100%; width: auto; min-width: 0; flex-wrap: wrap; gap: 8px 16px; }   /* Lecture et Avatar 3D toujours là */
-    main:not([data-ori=mip]) .miptools .hint { display: none; }
+    main:not([data-ori=mip]) .miptools .hint, main:not([data-ori=mip]) #play { display: none; }   /* Lecture : sur le MIP seulement */
   }
   /* Téléphone en paysage : vues à gauche, panneau à droite (≈ 45 % de la largeur), jamais un panneau sous des images écrasées */
   @media (max-height: 500px) and (min-width: 601px) and (max-width: 1000px) {

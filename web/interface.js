@@ -60,23 +60,24 @@ function layout() {
   const m = document.querySelector("main");
   if (!shape) return;
   const cs = getComputedStyle(m), padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-  const zc = matchMedia("(pointer: coarse)").matches ? 44 : 28;  // colonne du curseur de zoom (44 px au tactile)
+  const sh = matchMedia("(pointer: coarse)").matches ? 28 : 16;  // hauteur du curseur de coupe (28 px au tactile)
   const one = ONEVIEW.matches, n = cmpReady ? 3 : 1;
   let vh, side = false;
   if (!one) {
     const sum = SLICES.reduce((s, v) => { const [W, H] = mmSize(v); return s + W / H; }, 0);
-    vh = (m.clientWidth - padX - zc - 3 * 12 - 3 * 2 - 2) / sum;  // padding, curseur de zoom, 3 écarts, bordures, marge d'arrondi
+    vh = (m.clientWidth - padX - 2 * 12 - 3 * 2 - 2) / sum;  // padding, 2 écarts, bordures, marge d'arrondi
   } else {
-    const [W, H] = mmSize(m.dataset.ori), avail = m.clientWidth - padX - 2 - (m.dataset.ori === "mip" ? 0 : zc + 12);  // MIP : pas de curseur de zoom
+    const [W, H] = mmSize(m.dataset.ori), avail = m.clientWidth - padX - 2;
     const per = (avail - (n - 1) * 12) / n - 2;  // largeur d'une image côte à côte (écarts de 12 px, bordures de 2 px)
     side = n > 1 && per + 2 >= 110;
     vh = (side ? per : avail - 2) / (W / H);
   }
   const fit = COMPACT.matches ? vh : 120;  // écran compact : le plancher de 120 px ne dépasse jamais la hauteur qui remplit la largeur (sinon défilement de côté)
-  if (COMPACT.matches)  // curseur de coupe (28 ou 44 px) + 30 px d'écart, de marge ou de place réservée à la poignée du MIP
-    vh = Math.min(vh, m.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - $("orisel").offsetHeight - 8 - zc - 30);
+  // paysage seulement (en portrait l'image prend toute la largeur, main défile) : curseur de coupe (16 ou 28 px) + 30 px d'écart, de marge ou de place réservée à la poignée du MIP
+  if (COMPACT.matches && innerWidth > 600)
+    vh = Math.min(vh, m.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - $("orisel").offsetHeight - 8 - sh - 30);
   m.classList.toggle("side", side);
-  $("views").style.gridTemplateColumns = one ? `${zc}px ${side ? "repeat(3, max-content)" : "max-content"}` : "";
+  $("views").style.gridTemplateColumns = one && !side ? "max-content" : "";
   m.style.setProperty("--vh", Math.floor(Math.max(Math.min(120, fit), vh)) + "px");
   drawAll();
 }
@@ -133,13 +134,11 @@ async function build(info) {
   rev++;  // autre séance : nouvelles URL d'images (même URL = le navigateur peut resservir l'image de la séance précédente, ex. MIP de face)
   ms.length = 0; pending = null; lastMove = null; marker = null; showRes(); zeroOffsets();
   if (playTimer) { clearInterval(playTimer); playTimer = 0; }
-  // grille : une ligne par séance (curseur vertical de zoom + 3 vues), puis une seule série de curseurs de coupe par colonne
+  // grille : une ligne par séance (3 vues), puis une seule série de curseurs de coupe par colonne ; le zoom est dans la barre d'outils (#zr)
   $("views").innerHTML = ROWS.map(r => `<div class="vrow${r === "a" ? "" : " cmponly"}"${r === "a" ? "" : " hidden"}>` +
-      `<div class="zcol"><input type="range" class="zoomr" id="zr-${r}" min="1" max="16" step="any" value="1" ` +
-      `aria-label="Zoom des vues (ligne ${ROWNAME[r]})" title="Zoom, centré sur le point courant (molette)"></div>` +
       SLICES.map(v => fig(v, r)).join("") + `</div>`).join("") +
-    `<div class="vrow"><div></div>` + SLICES.map(v => `<input type="range" id="s-${v}" data-v="${v}" aria-label="Coupe ${VNAME[v]}">`).join("") + `</div>`;
-  $("miprow").innerHTML = "<div></div>" + ROWS.map(r => fig("mip", r)).join("") + `<div class="miptools"><button id="play" disabled>Lecture</button> <button id="avatarbtn" type="button">Avatar 3D</button>` +
+    `<div class="vrow">` + SLICES.map(v => `<input type="range" id="s-${v}" data-v="${v}" aria-label="Coupe ${VNAME[v]}">`).join("") + `</div>`;
+  $("miprow").innerHTML = ROWS.map(r => fig("mip", r)).join("") + `<div class="miptools"><button id="play" disabled>Lecture</button> <button id="avatarbtn" type="button">Avatar 3D</button>` +
     `<p class="hint">Le curseur d'angle (ou la molette sur le MIP, 10° par cran) fait tourner le MIP de A autour de l'axe vertical ; B et le mix restent de face.</p></div>`;
   $("play").onclick = togglePlay;
   $("avatarbtn").onclick = () => {  // mêmes lésions que la page : seuil, volume mini, zones exclues, choix de validation (clé dans le fragment, non envoyée au serveur)
@@ -148,7 +147,6 @@ async function build(info) {
       `&cmap=${$("cmap").value}&vmax=${$("vmax").value}&mode=${$("mode").value}&alpha=${$("alpha").value}&organs=${$("orgs").checked ? 1 : 0}#${encodeURIComponent(valKey())}`;
     $("avatardlg").showModal();
   };
-  for (const z of document.querySelectorAll(".zoomr")) z.oninput = () => setZoom(+z.value);
   setupSplit();
   // couches CT : « Aucun CT » puis une couche par série du dossier
   curCt = info.ct_uid || "";
@@ -612,6 +610,7 @@ document.addEventListener("wheel", e => {
 $("cmap").onchange = refresh;
 slider($("vmax"), fr, refresh);
 for (const id of ["alpha", "alpha2"]) slider($(id), v => Math.round(v * 100), setAlpha);
+slider($("zr"), z => fx(z, 1), setZoom);
 $("mode").onchange = () => { if ($("mode").value === "ct" && !$("srcbox").hidden) $("src").value = "ct"; syncSrc(); refresh(); };
 $("src").onchange = syncSrc;
 $("orgs").onchange = refresh;
