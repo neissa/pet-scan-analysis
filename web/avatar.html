@@ -537,7 +537,8 @@ function tick(now) {
   else if (held.size || hold || joyMove[0] || joyMove[1]) {
     const v = [0, 0, 0], step = speed * dt * (held.has("ShiftLeft") || held.has("ShiftRight") ? 3 : 1);
     for (const c of held) MOVE[c].forEach((x, i) => v[i] += x);
-    move((v[2] + hold + joyMove[1]) * step, (v[0] + joyMove[0]) * step, v[1] * step);
+    const jf = 1 + 2 * Math.hypot(joyMove[0], joyMove[1]) ** 4;  // joystick poussé à fond : 3 fois plus vite (comme Maj), fin près du centre
+    move((v[2] + hold + joyMove[1] * jf) * step, (v[0] + joyMove[0] * jf) * step, v[1] * step);
   }
   if (joyLook[0] || joyLook[1]) turn(joyLook[0] * 2 * dt, joyLook[1] * 1.5 * dt);
   if (needs && head) {

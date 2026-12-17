@@ -53,15 +53,15 @@ async function loadPatient() {
 }
 
 // Hauteur commune des images (--vh) : les 3 vues d'une ligne (largeur = hauteur × rapport d'aspect physique) remplissent la largeur.
-// Téléphone (ONEVIEW) : une seule orientation (main[data-ori]) ; en comparaison, A, B et mix côte à côte si chacune garde 110 px, sinon empilées.
+// Zone d'images étroite (main.one : téléphone, ou panneau de droite élargi jusqu'à laisser ≤ 600 px) : une seule orientation (main[data-ori]) ; en comparaison, A, B et mix côte à côte si chacune garde 110 px, sinon empilées.
 // Écran compact (COMPACT, aussi le téléphone en paysage) : l'image et son curseur de coupe tiennent dans la hauteur visible de main.
-const COMPACT = matchMedia("(max-width: 600px), (max-height: 500px) and (max-width: 1000px)"), ONEVIEW = COMPACT;
+const COMPACT = matchMedia("(max-width: 600px), (max-height: 500px) and (max-width: 1000px)");
 function layout() {
   const m = document.querySelector("main");
   if (!shape) return;
   const cs = getComputedStyle(m), padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
   const sh = matchMedia("(pointer: coarse)").matches ? 28 : 16;  // hauteur du curseur de coupe (28 px au tactile)
-  const one = ONEVIEW.matches, n = cmpReady ? 3 : 1;
+  const one = COMPACT.matches || m.clientWidth <= 600, n = cmpReady ? 3 : 1;
   let vh, side = false;
   if (!one) {
     const sum = SLICES.reduce((s, v) => { const [W, H] = mmSize(v); return s + W / H; }, 0);
@@ -72,11 +72,11 @@ function layout() {
     side = n > 1 && per + 2 >= 110;
     vh = (side ? per : avail - 2) / (W / H);
   }
-  const fit = COMPACT.matches ? vh : 120;  // écran compact : le plancher de 120 px ne dépasse jamais la hauteur qui remplit la largeur (sinon défilement de côté)
+  const fit = one ? vh : 120;  // écran compact : le plancher de 120 px ne dépasse jamais la hauteur qui remplit la largeur (sinon défilement de côté)
   // paysage seulement (en portrait l'image prend toute la largeur, main défile) : curseur de coupe (16 ou 28 px) + 30 px d'écart, de marge ou de place réservée à la poignée du MIP
   if (COMPACT.matches && innerWidth > 600)
     vh = Math.min(vh, m.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - $("orisel").offsetHeight - 8 - sh - 30);
-  m.classList.toggle("side", side);
+  m.classList.toggle("one", one); m.classList.toggle("side", side);
   $("views").style.gridTemplateColumns = one && !side ? "max-content" : "";
   m.style.setProperty("--vh", Math.floor(Math.max(Math.min(120, fit), vh)) + "px");
   drawAll();
@@ -789,7 +789,7 @@ $("clear").onclick = () => { ms.length = 0; pending = null; marker = null; showR
 $("toolsel").onchange = () => { pending = null; syncTool(); showRes(); drawAll(); updateLoupe(); };
 document.addEventListener("keydown", e => { if (e.key === "Escape") { pending = null; showRes(); drawAll(); } });
 // Panneau de droite redimensionnable : on glisse son bord gauche ; la largeur choisie est mémorisée dans le navigateur.
-const setInsp = w => { document.documentElement.style.setProperty("--insp", clamp(w, 320, 760) + "px"); drawAll(); };
+const setInsp = w => { document.documentElement.style.setProperty("--insp", clamp(w, 320, Math.max(760, innerWidth - 360)) + "px"); drawAll(); };
 if (lsGet("insp")) setInsp(+lsGet("insp"));
 $("grip").onpointerdown = e => drag($("grip"), e, ev => setInsp(innerWidth - ev.clientX),
   () => lsSet("insp", parseInt(getComputedStyle(document.documentElement).getPropertyValue("--insp"))));
@@ -807,13 +807,19 @@ function setInspH(h, save = true) {
 if (lsGet("insph")) setInspH(+lsGet("insph"), false);
 // panneau replié (onglet touché deux fois) : glisser la poignée ou ses touches le déplient
 const unfold = () => { if ($("app").classList.contains("inspmin")) setInspMin(false); };
-$("vgrip").onpointerdown = e => drag($("vgrip"), e, ev => { unfold(); setInspH($("app").getBoundingClientRect().bottom - ev.clientY, false); },
-  () => setInspH($("inspector").offsetHeight));
+// glissée sous 100 px : le panneau se réduit à sa barre d'onglets (setInspMin), la hauteur mémorisée ne change pas
+const folded = () => $("app").classList.contains("inspmin");
+$("vgrip").onpointerdown = e => drag($("vgrip"), e, ev => {
+  const h = $("app").getBoundingClientRect().bottom - ev.clientY;
+  if (h < 100) { if (!folded()) setInspMin(true); } else { unfold(); setInspH(h, false); }
+}, () => { if (!folded()) setInspH($("inspector").offsetHeight); });
 $("vgrip").onfocus = () => setInspH($("inspector").offsetHeight, false);  // valeur lue dès le focus (séparateur focalisable)
 $("vgrip").onkeydown = e => {
   const h = $("inspector").offsetHeight, d = { ArrowUp: 24, ArrowDown: -24, PageUp: 120, PageDown: -120, Home: -1e4, End: 1e4 }[e.key];
   if (d === undefined) return;
-  e.preventDefault(); unfold(); setInspH(h + d);
+  e.preventDefault();
+  if (d < 0 && (h <= 160 || e.key === "Home")) return folded() || setInspMin(true);  // déjà au minimum : réduit aux onglets
+  unfold(); setInspH(h + d);
 };
 // Panneau de droite affiché / masqué (case du menu Réglages, état mémorisé) ; masqué, les images prennent toute la largeur.
 function setInspHidden(h) {
