@@ -53,16 +53,40 @@ async function loadPatient() {
 }
 
 // Hauteur commune des images (--vh) : les 3 vues d'une ligne (largeur = hauteur × rapport d'aspect physique) remplissent la largeur.
+// Téléphone (ONEVIEW) : une seule orientation (main[data-ori]) ; en comparaison, A, B et mix côte à côte si chacune garde 110 px, sinon empilées.
+// Écran compact (COMPACT, aussi le téléphone en paysage) : l'image et son curseur de coupe tiennent dans la hauteur visible de main.
+const ONEVIEW = matchMedia("(max-width: 600px)"), COMPACT = matchMedia("(max-width: 600px), (max-height: 500px) and (max-width: 1000px)");
 function layout() {
   const m = document.querySelector("main");
   if (!shape) return;
-  const sum = SLICES.reduce((s, v) => { const [W, H] = mmSize(v); return s + W / H; }, 0);
+  const cs = getComputedStyle(m), padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
   const zc = matchMedia("(pointer: coarse)").matches ? 44 : 28;  // colonne du curseur de zoom (44 px au tactile)
-  const free = m.clientWidth - 32 - zc - 3 * 12 - 3 * 2 - 2;  // padding, curseur de zoom, 3 écarts, bordures, marge d'arrondi
-  m.style.setProperty("--vh", Math.max(120, Math.floor(free / sum)) + "px");
+  const one = ONEVIEW.matches, n = cmpReady ? 3 : 1;
+  let vh, side = false;
+  if (!one) {
+    const sum = SLICES.reduce((s, v) => { const [W, H] = mmSize(v); return s + W / H; }, 0);
+    vh = (m.clientWidth - padX - zc - 3 * 12 - 3 * 2 - 2) / sum;  // padding, curseur de zoom, 3 écarts, bordures, marge d'arrondi
+  } else {
+    const [W, H] = mmSize(m.dataset.ori), avail = m.clientWidth - padX - 2 - (m.dataset.ori === "mip" ? 0 : zc + 12);  // MIP : pas de curseur de zoom
+    const per = (avail - (n - 1) * 12) / n - 2;  // largeur d'une image côte à côte (écarts de 12 px, bordures de 2 px)
+    side = n > 1 && per + 2 >= 110;
+    vh = (side ? per : avail - 2) / (W / H);
+  }
+  if (COMPACT.matches)  // curseur de coupe (28 ou 44 px) + 30 px d'écart, de marge ou de place réservée à la poignée du MIP
+    vh = Math.min(vh, m.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - $("orisel").offsetHeight - 8 - zc - 30);
+  m.classList.toggle("side", side);
+  $("views").style.gridTemplateColumns = one ? `${zc}px ${side ? "repeat(3, max-content)" : "max-content"}` : "";
+  m.style.setProperty("--vh", Math.max(120, Math.floor(vh)) + "px");
   drawAll();
 }
-
+// Orientation affichée sur téléphone (contrôle segmenté #orisel), mémorisée dans le navigateur (clé « ori »)
+function setOri(v) {
+  const m = document.querySelector("main");
+  m.dataset.ori = ["axial", "coronal", "sagittal", "mip"].includes(v) ? v : "axial";
+  document.querySelector(`input[name=ori][value=${m.dataset.ori}]`).checked = true;
+}
+setOri(lsGet("ori"));
+$("orisel").onchange = e => { setOri(e.target.value); lsSet("ori", e.target.value); layout(); };
 const LOAD_BUSY = "Un chargement est déjà en cours : attendez la fin ou annulez-le.";
 const ROWNAME = { a: "A", b: "B", m: "Mix" };
 const VNAME = { axial: "axiale", coronal: "coronale", sagittal: "sagittale", mip: "MIP" };
@@ -75,7 +99,7 @@ function showDates() {
 const SPLITBAR = `<div class="splitbar"><div class="knob" role="slider" tabindex="0" aria-label="Séparation A | B" ` +
                  `aria-valuemin="0" aria-valuemax="100"></div></div>`;
 // Une image (vue v, ligne r) ; la ligne mix porte la poignée de séparation A | B au-dessus de l'image.
-const fig = (v, r) => `<figure class="${r === "m" ? "mix " : ""}${r === "a" ? "" : "cmponly"}"${r === "a" ? "" : " hidden"}>` +
+const fig = (v, r) => `<figure data-v="${v}" class="${r === "m" ? "mix " : ""}${r === "a" ? "" : "cmponly"}"${r === "a" ? "" : " hidden"}>` +
   (r === "m" ? SPLITBAR : "") +
   `<figcaption><span${r === "m" ? ' data-rn="m"' : ` data-rd="${r}"`}>${ROWNAME[r]}</span> · ${v} ` +
   (v === "mip" && r !== "a" ? "<b>de face</b>" : `<b data-n="${v}"${r === "a" ? ` id="n-${v}"` : ""}></b>`) + `</figcaption>` +
@@ -113,7 +137,7 @@ async function build(info) {
       `<div class="zcol"><input type="range" class="zoomr" id="zr-${r}" min="1" max="16" step="any" value="1" ` +
       `aria-label="Zoom des vues (ligne ${ROWNAME[r]})" title="Zoom, centré sur le point courant (molette)"></div>` +
       SLICES.map(v => fig(v, r)).join("") + `</div>`).join("") +
-    `<div class="vrow"><div></div>` + SLICES.map(v => `<input type="range" id="s-${v}" aria-label="Coupe ${VNAME[v]}">`).join("") + `</div>`;
+    `<div class="vrow"><div></div>` + SLICES.map(v => `<input type="range" id="s-${v}" data-v="${v}" aria-label="Coupe ${VNAME[v]}">`).join("") + `</div>`;
   $("miprow").innerHTML = "<div></div>" + ROWS.map(r => fig("mip", r)).join("") + `<div class="miptools"><button id="play" disabled>Lecture</button> <button id="avatarbtn" type="button">Avatar 3D</button>` +
     `<p class="hint">Le curseur d'angle (ou la molette sur le MIP, 10° par cran) fait tourner le MIP de A autour de l'axe vertical ; B et le mix restent de face.</p></div>`;
   $("play").onclick = togglePlay;
@@ -330,6 +354,7 @@ function setCmpReady(on) {
   $("cmpui").hidden = !on; $("cmphint").hidden = on;
   if (!on) cmpMode = "a";
   syncMix();
+  layout();  // téléphone : 1 ou 3 images par orientation (côte à côte ou empilées)
 }
 
 // MIP rotatif : le serveur calcule les images (tous les 10°) en arrière-plan ; lecture et curseur s'activent quand tout est prêt.
@@ -780,13 +805,15 @@ function setInspH(h, save = true) {
   layout();
 }
 if (lsGet("insph")) setInspH(+lsGet("insph"), false);
-$("vgrip").onpointerdown = e => drag($("vgrip"), e, ev => setInspH($("app").getBoundingClientRect().bottom - ev.clientY, false),
+// panneau replié (onglet touché deux fois) : glisser la poignée ou ses touches le déplient
+const unfold = () => { if ($("app").classList.contains("inspmin")) setInspMin(false); };
+$("vgrip").onpointerdown = e => drag($("vgrip"), e, ev => { unfold(); setInspH($("app").getBoundingClientRect().bottom - ev.clientY, false); },
   () => setInspH($("inspector").offsetHeight));
 $("vgrip").onfocus = () => setInspH($("inspector").offsetHeight, false);  // valeur lue dès le focus (séparateur focalisable)
 $("vgrip").onkeydown = e => {
   const h = $("inspector").offsetHeight, d = { ArrowUp: 24, ArrowDown: -24, PageUp: 120, PageDown: -120, Home: -1e4, End: 1e4 }[e.key];
   if (d === undefined) return;
-  e.preventDefault(); setInspH(h + d);
+  e.preventDefault(); unfold(); setInspH(h + d);
 };
 // Panneau de droite affiché / masqué (case du menu Réglages, état mémorisé) ; masqué, les images prennent toute la largeur.
 function setInspHidden(h) {
@@ -826,15 +853,27 @@ function selectTab(name, focus = false) {
   // sections chargées à l'ouverture : on les charge aussi quand leur onglet devient visible
   if (t.dataset.tab === "lesions" && $("nodesec").open && !nodeList.length) loadNodes();
 }
+// Panneau sous l'image (≤ 1000 px) : toucher l'onglet déjà ouvert replie le panneau à sa barre d'onglets, le toucher encore le déplie ;
+// mémorisé (clé « inspmin »). Les images suivent (ResizeObserver de main -> layout()).
+const PANEL_UNDER = matchMedia("(max-width: 1000px)");
+function setInspMin(on) {
+  $("app").classList.toggle("inspmin", on);
+  for (const x of TABS) x.setAttribute("aria-expanded", String(!on));
+  lsSet("inspmin", on ? "1" : "");
+}
 for (const t of TABS) {
-  t.onclick = () => selectTab(t.dataset.tab);
+  t.onclick = () => {
+    if (t.getAttribute("aria-selected") === "true" && PANEL_UNDER.matches) return setInspMin(!$("app").classList.contains("inspmin"));
+    setInspMin(false); selectTab(t.dataset.tab);
+  };
   t.onkeydown = e => {
     const i = TABS.indexOf(t), n = TABS.length;
     const j = { ArrowRight: i + 1, ArrowLeft: i - 1 + n, Home: 0, End: n - 1 }[e.key];
     if (j === undefined) return;
-    e.preventDefault(); selectTab(TABS[j % n].dataset.tab, true);
+    e.preventDefault(); setInspMin(false); selectTab(TABS[j % n].dataset.tab, true);
   };
 }
+setInspMin(lsGet("inspmin") === "1");
 // Badge de compteur d'un onglet (texte vide = masqué) ; « what » : complément lu par les lecteurs d'écran
 function setBadge(id, n, what, warn = false) {
   const b = $(id);

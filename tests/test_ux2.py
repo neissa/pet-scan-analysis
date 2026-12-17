@@ -26,3 +26,16 @@ def test_next_session_never_records_after_a_failed_follow():
     nxt = PAGE[PAGE.index("async function goNext"):PAGE.index("async function rerunRef")]
     assert nxt.index("applyFollow(false)) return") < nxt.index('refRecord({ reviewed: true })') < nxt.index("nextSess()")
     assert "b.dataset.busy" in nxt and "finally" in nxt
+
+
+def test_telephone_une_orientation_et_zones_sures():
+    """Téléphone : viewport-fit=cover (zoom permis), choix d'orientation au-dessus des images, sessions hors du cadre qui défile, panneau repliable."""
+    assert 'viewport-fit=cover' in PAGE and "user-scalable=no" not in PAGE and "maximum-scale" not in PAGE
+    seg = PAGE[PAGE.index('id="orisel"'):PAGE.index('<div id="views">')]
+    assert [v for v in ("axial", "coronal", "sagittal", "mip") if f'name="ori" value="{v}"' in seg] == ["axial", "coronal", "sagittal", "mip"]
+    nav = PAGE[PAGE.index('<nav class="tools"'):PAGE.index("</nav>")]
+    x = nav[nav.index('<div class="tools-x">'):nav.index('id="sessmenu"')]
+    # outils dans .tools-x, fermé avant le menu des séances (dans le cadre qui défile, sa liste serait rognée)
+    assert 'id="toolsel"' in x and 'id="reset"' in x and x.count("<div") == x.count("</div>") + 1   # + 1 : la div du menu elle-même
+    assert "env(safe-area-inset-bottom)" in PAGE and 'data-v="${v}"' in PAGE
+    assert "setInspMin(!$(\"app\").classList.contains(\"inspmin\"))" in PAGE and 'lsSet("ori"' in PAGE
