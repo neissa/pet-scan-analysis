@@ -299,7 +299,7 @@ function renderFollow() {
       const nref = kn.length > 1 ? dn(ls, ss[iref] ?? ss[kn[0]]) : "", nprec = kn.length > 1 ? dn(ls, ss[kn[kn.length - 2]]) : "";
       const sub = [l.organe, l.ganglion ? (l.ganglion_auto ? "ganglion (auto, à confirmer)" : "ganglion") : "", l.since !== fmap.ref_date ? "depuis " + l.since : ""].filter(Boolean).join(" · ");
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
-        `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, `<span class="lab" title="${TIP_SULPEAK}">SULpeak</span>`, '<span class="lab">Volume</span>', '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
+        `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, `<span class="lab" title="${TIP_SULPEAK}">SULpeak</span>`, '<span class="lab">Volume</span>', l.ganglion ? `<span class="lab" title="${l.ganglion_auto ? "Ganglion détecté automatiquement, à confirmer avec le bouton « Ganglion » de la ligne" : "Marquée ganglion : son petit axe au CT est suivi (ligne CT des colonnes Δ %)"}">CT · ganglion${l.ganglion_auto ? " ?" : ""}</span>` : '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
         vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean), (l.absent || []).includes(cols[j].d))).join("") + dl(k.length > 1 ? pct(last, vs[iref] || vs[k[0]]) : null, nref) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null, nprec) +
         // Ganglion : bascule directe (même op que l'ancien « G » du menu ; le serveur pose ganglion_manuel)
         `<td class="ok"><button type="button" data-op="ganglion" aria-pressed="${!!l.ganglion}" aria-label="Ganglion : ${esc(l.name)}" title="${l.ganglion ? "Marquée ganglion (RECIST : petit axe) : cliquer pour retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">Ganglion</button>` +
@@ -771,9 +771,15 @@ async function evoLesion(l) {
     `Un clic sur une image y amène les trois coupes.`,
     t.dates.map(d => { const v = valOf(d, l.id), have = (t.have[d] || []).includes(l.id);
       return { date: d, src: have ? thumbSrc(l.id, d, view) : null, none: "pas d'image", pos: t.pos?.[d]?.[l.id], sid: t.srs?.[d],
-               sub: [v ? `SUVmax ${n2(v.suv_max)}` : null, revDone(revLes(l.id) || {}, d)].filter(Boolean).join(" · ") }; }));
-  $("evocurve").innerHTML = [["sul_peak", `SULpeak (${fmap.unit || "SUL"})`], ["vol_ml", "Volume (ml)"]].map(([k, titre], n) => {
-    const pts = t.dates.map(d => { const v = valOf(d, l.id)?.[k]; return v == null ? null : { v, tip: `${d} : ${fnum(v)}` }; });
+               sub: [v ? `SUVmax ${n2(v.suv_max)}` : null, v && v.ct && !v.ct.why ? (l.ganglion ? `petit axe ${n1(v.ct.short_mm)} mm` : `CT ${n1(v.ct.long_mm)} × ${n1(v.ct.short_mm)} mm`) : null, revDone(revLes(l.id) || {}, d)].filter(Boolean).join(" · ") }; }));
+  // bascule « Ganglion » après evoShow (qui remet l'aide à zéro) : même op que le bouton du tableau de suivi
+  const gb = el("button", "Ganglion");
+  gb.type = "button"; gb.setAttribute("aria-pressed", !!l.ganglion); gb.setAttribute("aria-label", `Ganglion : ${l.name}`);
+  gb.onclick = async () => { await editLesion(l, "ganglion"); if ($("evodlg").open) evoLesion(fmap && fmap.lesions.find(x => x.id === l.id) || l); };
+  $("evohint").append(el("br"), gb, " ", el("span", l.ganglion ? (l.ganglion_auto ? "Ganglion détecté automatiquement, à confirmer : petit axe au CT suivi (courbe ci-dessous, tableau de suivi, rapport PDF)." : "Marquée ganglion : petit axe au CT suivi (courbe ci-dessous, tableau de suivi, rapport PDF).") : "Lésion non marquée ganglion : cliquez si c'en est un, son petit axe au CT sera suivi."));
+  $("evocurve").innerHTML = [[v => v.sul_peak, `SULpeak (${fmap.unit || "SUL"})`], [v => v.vol_ml, "Volume (ml)"],
+    [v => v.ct && !v.ct.why ? (l.ganglion ? v.ct.short_mm : v.ct.long_mm) : null, l.ganglion ? "Petit axe au CT (mm), ganglion" : "Diamètre CT, plus grand axe (mm)"]].map(([f, titre], n) => {
+    const pts = t.dates.map(d => { const v = valOf(d, l.id), x = v ? f(v) : null; return x == null ? null : { v: x, tip: `${d} : ${fnum(x)}` }; });
     if (!pts.some(Boolean)) return "";
     const s = [{ nom: titre, c: "var(--label)", sh: "circle", lw: 2, pts }];
     return `<p class="hint"><b>${esc(titre)}</b></p>` + curveSvg("evoc" + n, t.dates, s, titre, null,

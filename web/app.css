@@ -231,6 +231,8 @@
   #rowmenu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; background: none; color: var(--label); text-align: left; cursor: pointer; border-radius: 6px; }
   #rowmenu button:hover, #rowmenu button:focus-visible { background: var(--hover); } #rowmenu button.danger { color: var(--down); }
   #ftbl td.ok { white-space: nowrap; text-align: right; } #ftbl td.ok button + button { margin-left: 6px; }   /* icônes alignées à droite, espacées */
+  /* actions d'une lésion (Ganglion, ☰) figées à droite : visibles même quand le tableau défile de côté (beaucoup de dates) */
+  @media (min-width: 601px) { #ftbl th:last-child, #ftbl td.ok { position: sticky; right: 0; background: var(--surface); } #ftbl tr.les:hover td.ok, #ftbl tr.les:focus-visible td.ok { background: var(--surface-2); } }
   .mrow .acts { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }
   #ftbl button { padding: 0; min-width: 28px; }   /* actions d'une lésion suivie : 28 × 28 px */
   #dlist { overflow-wrap: anywhere; }
