@@ -1,6 +1,6 @@
 // ===== srs : liste de N séances (modale « Séances ») et vue « Évolution temporelle » (series.py, routes /srs/*) =====
 // Liste suivie par /srs/status (toutes les 0,7 s tant que le serveur travaille) ; ni identité ni chemin : dates, états, alignements.
-let srsSt = { sessions: [], rev: 0 }, srsTimer = 0, srsWasBusy = false, srsAutoA = false;
+let srsSt = { sessions: [], rev: 0 }, srsTimer = 0, srsWasBusy = false, srsAutoA = false, workBusy = false;
 const srsFmt = s => s.date || "date inconnue";
 const srsSay = (t, err) => sayIn("srs-msg", t, err);
 async function srsPost(path, body = {}) {  // -> réponse JSON ; erreur : phrase du serveur affichée et annoncée
@@ -22,7 +22,8 @@ async function srsPoll() {
   srsRender();
   renderSteps();  // l'étape « Séance ultérieure » dépend du nombre de séances prêtes
   // rien d'affiché et une séance prête : le serveur ouvre la 1re (State._series_ready) ; la page suit ce chargement
-  if (!shape && !srsAutoA && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; srsCloseOnA(true, watch()).finally(() => { srsAutoA = false; }); }
+  // (sauf pendant l'ouverture d'un travail : le serveur attend, la page affiche directement la séance A du travail)
+  if (!shape && !srsAutoA && !workBusy && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; srsCloseOnA(true, watch()).finally(() => { srsAutoA = false; }); }
   if (srsSt.running) srsTimer = setTimeout(srsPoll, 700);
   else if (srsWasBusy) srsSay(`${srsSt.sessions.filter(s => s.status === "ready").length} séance(s) prête(s) sur ${srsSt.sessions.length}.`);
   srsWasBusy = srsSt.running;
@@ -196,13 +197,14 @@ const wsay = (t, err) => sayIn("wmsg", t, err);
 const W_FIELDS = ["thrmode", "thr", "volmin", "cmap", "vmax", "alpha", "mixmode", "pct", "tol"];
 const workPage = () => ({ champs: Object.fromEntries(W_FIELDS.map(id => [id, $(id).value])), pet: $("lpet").checked, ct: ctChosen(),
   split, coupes: SLICES.map(cur), zoom: SLICES.map(v => zoom[v]), off, mesures: ms, val: valMap(), filtre: lesFilter });
+const workFields = p => { for (const id of W_FIELDS) { $(id).value = p.champs[id]; $(id).sync?.(); } };
 async function workApply(p) {
   if (p.ct !== curCt) {
     const b = document.querySelector(`input[name=ctl][value="${CSS.escape(p.ct)}"]`);
     if (b) { b.checked = true; await $("ctlayers").onchange(); }
   }
   $("lpet").checked = p.pet; syncMode();
-  for (const id of W_FIELDS) { $(id).value = p.champs[id]; $(id).sync?.(); }
+  workFields(p);
   $("alpha2").value = p.champs.alpha; $("alpha2").sync();
   for (const s of ["A", "B"]) p.off[s].forEach((v, k) => { off[s][k] = v; $(`o${s}${k}`).value = v; $(`o${s}${k}`).sync(); });
   SLICES.forEach((v, k) => { sliders[v].value = p.coupes[k]; zoom[v] = p.zoom[k]; });
@@ -276,11 +278,13 @@ $("wload").onclick = async () => {
 };
 async function workOpen(body) {  // {} : fichier choisi dans la boîte native ; {folder, file} : travail trouvé dans un dossier ajouté
   $("wload").disabled = true; wsay(""); busy("work", "Ouverture du travail…");
+  workBusy = true;
   try {
     const r = await post("/work/load", body);
     if (r.error) throw new Error(r.error);
     if (r.cancelled) return;
     await workWait(r.a);
+    workFields(r.page);  // seuil et réglages posés avant l'affichage : la détection ne part pas une 1re fois avec ceux par défaut
     if (await srsShowA(r.a) !== "ready") throw new Error("La séance affichée n'a pas pu être chargée.");
     if (r.b) {
       await workWait(r.b);
@@ -290,10 +294,12 @@ async function workOpen(body) {  // {} : fichier choisi dans la boîte native ; 
     }
     if (r.suivi) await workSuivi();
     await workApply(r.page);
+    // suivi d'office : celui de l'ouverture de la séance a pu passer avant que la carte du travail soit rangée, ou être effacé par sa relecture
+    autoFollow(orgOk);
     $("ux2-sessions").close();
     toast(`Travail « ${r.name} » rechargé.`, { ok: true });
   } catch (e) { const t = e instanceof TypeError ? OFFLINE : e.message; wsay(t, true); toast(t); }
-  finally { $("wload").disabled = false; busy("work", ""); }
+  finally { workBusy = false; $("wload").disabled = false; busy("work", ""); }
 }
 $("ux2-sessbtn").addEventListener("click", srsPoll);
 $("eopen").addEventListener("click", srsPoll);

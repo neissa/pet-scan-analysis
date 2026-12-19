@@ -468,10 +468,11 @@ function togglePlay() {
 }
 
 // Après un changement de série CT : mêmes coupes, nouvelle image, organes et mesures CT recalculés.
-function afterCt() { rev++; refresh(); watchOrgans(true); remeasure(); }
+// (suivi d'office : seulement s'il n'a pas encore été appliqué à cette séance, ex. travail rouvert sur une autre série CT)
+function afterCt() { rev++; refresh(); watchOrgans(true).then(tok => tok && autoFollow(tok)); remeasure(); }
 
 // Organes : calculés par le serveur en arrière-plan ; la case s'active quand c'est prêt, avec légende et tableau.
-let orgToken = 0;
+let orgToken = 0, orgOk = 0;  // orgOk : jeton de la séance dont les organes sont prêts (ou indisponibles)
 async function watchOrgans(keep = false) {  // keep : remettre la surcouche si elle était active (changement de CT)
   const my = ++orgToken, box = $("orgs"), was = keep && box.checked;
   box.checked = false; box.disabled = true; $("organs").hidden = true; $("tip").hidden = true;
@@ -480,7 +481,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
   for (let k = 0; k < 180 && my === orgToken; k++) {
     const r = await getJson("/organs");
     if (my !== orgToken) return;
-    if (r.status === "unavailable") { $("orgbox").hidden = true; busy("organs", ""); return my; }
+    if (r.status === "unavailable") { $("orgbox").hidden = true; busy("organs", ""); return orgOk = my; }
     if (r.status === "ready") {
       busy("organs", ""); watchNodesToast(my, r.nodes);
       $("orgmsg").textContent = ""; setBusy($("orgbox"), false);
@@ -491,7 +492,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
       showOrgMethod(r); if (r.job && r.job.running) watchOrgJob(my);
       if (was) { box.checked = true; refresh(); }
       lesions();  // la localisation des points de fixation n'est disponible qu'une fois les organes calculés
-      return my;  // jeton : organes prêts pour cette séance (rien si une autre a pris la place)
+      return orgOk = my;  // jeton : organes prêts pour cette séance (rien si une autre a pris la place)
     }
     $("orgmsg").textContent = "Segmentation des organes…"; setBusy($("orgbox"), true);
     await sleep(1000);

@@ -2,11 +2,16 @@
 
 Extrait de viewer.py. Une seule règle de position, `origin_of` : le voxel exact d'une lésion sur la séance où elle a été
 découverte ; ailleurs, `track` la recentre depuis son voxel de référence (décalage global ou rigide, raffiné sur le squelette)."""
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 
 import relevance
 from compare import refine_shift
 from petscan import VOL_FLOOR_SUV, analyze, ct_diameter, measure_at, ureter_paths
+
+_FILS = max(1, min(os.cpu_count() or 1, 8))  # fils des mesures de `track` (même borne que les lectures de petscan)
 
 
 def origin_of(les, date, is_ref=False):
@@ -91,38 +96,57 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     rows = {}
     k = [a / b for a, b in zip(ref_spacing or spacing, spacing)]
     n = len(m["lesions"])
-    for j, les in enumerate(m["lesions"]):
-        tick(f"Mesure des lésions ({j + 1} sur {n})…", j / max(n, 1))
-        origin = origin_of(les, date, date == m.get("ref_date"))
-        if origin is not None:  # séance d'origine : le point découvert, exactement
-            r = _with_ct(measure_at(suv, spacing, [int(v) for v in origin], factor, labels, ure, floor=floor), ctv, spacing)
+    meas = lambda p: measure_at(suv, spacing, p, factor, labels, ure, floor=floor)
+    at = []  # par lésion : (point de mesure, séance d'origine ?)
+    ori = {les["id"]: origin_of(les, date, date == m.get("ref_date")) for les in m["lesions"]}
+    pos = {les["id"]: [v * s for v, s in zip(les["vox"], k)] for les in m["lesions"] if ori[les["id"]] is None}
+    todo = [i for i in pos if i not in cache]
+    # Recentrages indépendants, sur plusieurs fils (la FFT libère le GIL) : mêmes décalages ; `tick` reste appelé lésion par lésion
+    ex = ThreadPoolExecutor(_FILS)
+    try:
+        got = ex.map(lambda i: local_shift(ct_ref, ctv, rigid_shift(rigid, shift, pos[i]), pos[i], spacing), todo)
+        for j, les in enumerate(m["lesions"]):
+            tick(f"Mesure des lésions ({j + 1} sur {n})…", j / max(n, 1))
+            i = les["id"]
+            if ori[i] is not None:  # séance d'origine : le point découvert, exactement
+                at.append(([int(v) for v in ori[i]], True))
+                continue
+            if i not in cache:
+                cache[i] = next(got)
+            at.append(([v + d for v, d in zip(pos[i], cache[i])], False))
+    finally:
+        ex.shutdown(cancel_futures=True)  # annulation : les recentrages pas encore lancés ne partent pas
+    # Mesures indépendantes, sur plusieurs fils (scipy libère le GIL) : mêmes valeurs, ~3 fois plus vite sur 40 lésions réelles
+    with ThreadPoolExecutor(_FILS) as ex:
+        for les, (p, exact), r in zip(m["lesions"], at, ex.map(lambda a: _with_ct(meas(a[0]), ctv, spacing), at)):
             if r:
-                r["peak"], r["shift"], r["dist_mm"] = [int(v) for v in origin], [0, 0, 0], 0.0
+                if exact:
+                    r["peak"], r["shift"], r["dist_mm"] = p, [0, 0, 0], 0.0
+                else:
+                    r["shift"] = [int(v) for v in cache[les["id"]]]
                 r["flags"] += [w for w in [why(r["peak"])] if w]
             rows[les["id"]] = r
-            continue
-        vox = [v * s for v, s in zip(les["vox"], k)]
-        if les["id"] not in cache:
-            cache[les["id"]] = local_shift(ct_ref, ctv, rigid_shift(rigid, shift, vox), vox, spacing)
-        r = _with_ct(measure_at(suv, spacing, [v + d for v, d in zip(vox, cache[les["id"]])], factor, labels, ure, floor=floor), ctv, spacing)
-        if r:
-            r["shift"] = [int(v) for v in cache[les["id"]]]
-            r["flags"] += [w for w in [why(r["peak"])] if w]
-        rows[les["id"]] = r
     new, total = [], 0
     if thr is not None:
         tick("Recherche des nouvelles fixations…", None)
         sp = np.array(spacing)
         # une lésion suivie couvre au moins 20 mm autour de son pic (davantage si elle est grosse)
         found = [(np.array(r["peak"]), max(20.0, 10 * (3 * (r["vol_ml"] or 0) / (4 * np.pi)) ** (1 / 3) + 10)) for r in rows.values() if r]
-        for les in analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels):
+        near = lambda p: any(np.linalg.norm((p - f) * sp) < rad for f, rad in found)
+        det = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels)
+        # Mesurées d'avance sur plusieurs fils : les NEW_SCAN premières candidates loin des lésions suivies. La boucle garde sa
+        # règle (candidate proche d'une nouvelle déjà retenue : écartée) et reprend ces mesures ; les rares suivantes se mesurent en série.
+        ahead = [i for i, les in enumerate(det) if les["mtv_ml"] >= vmin and not near(np.array(les["peak"]))][:NEW_SCAN]
+        with ThreadPoolExecutor(_FILS) as ex:
+            pre = dict(zip(ahead, ex.map(lambda i: meas(np.array(det[i]["peak"])), ahead)))
+        for i, les in enumerate(det):
             p = np.array(les["peak"])
-            if les["mtv_ml"] < vmin or any(np.linalg.norm((p - f) * sp) < rad for f, rad in found):
+            if les["mtv_ml"] < vmin or near(p):
                 continue
             total += 1
             if len(new) >= NEW_SCAN:  # shortcut: au-delà, comptées sans être mesurées ni dédoublonnées entre elles
                 continue
-            r = measure_at(suv, spacing, p, factor, labels, ure, floor=floor)
+            r = pre[i] if i in pre else meas(p)
             new.append(relevance.annotate({**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}, {**(liver or {}), "hu": _hu_at(ctv, r["peak"])}))
             found.append((np.array(r["peak"]), 20.0))
     return rows, sorted(new, key=lambda n: (bool(n["exclu"]), -n["pertinence"])), total

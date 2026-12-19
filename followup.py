@@ -1,6 +1,7 @@
 """Suivi des lésions, vignettes, avis, rapport PDF et carte patient : fonctions sur l'état du serveur (`state`), sans requête HTTP."""
 
 import base64
+import threading
 
 import numpy as np
 
@@ -84,26 +85,29 @@ def _follow(state, vol, key, thr, vmin, q=None):
     f = state.follow
     sp_ref = tuple(m.get("spacing") or spacing)
     regrid = not same_grid(sp_ref, spacing)
-    # Recalage gardé dans le cache disque de la séance (séance + CT choisi + référence + carte) : à la réouverture, le suivi
-    # se réapplique sans relire le CT de référence. Valable seulement si chaque lésion à recentrer y a son décalage, calculé
-    # depuis le même voxel de référence ; sinon tout est recalculé (sans CT de référence, une lésion ne serait pas raffinée).
+    # Recalage gardé dans le cache disque de la séance (séance + CT choisi + référence) : à la réouverture, le suivi se réapplique
+    # sans relire le CT de référence. La clé ne contient pas le pseudonyme local du patient : un recalage fait sur un autre
+    # appareil est repris avec les séances copiées. Le décalage d'une lésion n'est repris que s'il vient du même voxel de
+    # référence ; une lésion ajoutée ou replacée depuis est seule recentrée (recalage global gardé, CT de référence relu pour elle).
     fp_ref = calc_cache.fingerprint(m.get("folder"))
-    ck = calc_cache.align_key(state.fp(folder, (state.cts or {}).get("uid")), fp_ref and f"{fp_ref}|{key}") if date != m["ref_date"] else None
-    covered = lambda x: all(l["id"] in x["cache"] and x["vox"].get(l["id"]) == l.get("vox")
-                            for l in m["lesions"] if origin_of(l, date, False) is None)
-    if not (f and f["key"] == key and f["vol"] is suv and (not f.get("disk") or covered(f))):
+    ck = calc_cache.align_key(state.fp(folder, (state.cts or {}).get("uid")), fp_ref) if date != m["ref_date"] else None
+    vox = {l["id"]: l.get("vox") for l in m["lesions"]}
+    if not (f and f["key"] == key and f["vol"] is suv):
         hit = calc_cache.load_follow(folder, ck)
-        f = {"key": key, "vol": suv, "ct_ref": None, "disk": True, "saved": len(hit["cache"]), **hit} if hit and covered(hit) else None
+        f = hit and {"key": key, "vol": suv, "ct_ref": None, "disk": True, "saved": dict(hit["cache"]), **hit}
+    if f and "vox" in f:
+        f["cache"] = {i: d for i, d in f["cache"].items() if f["vox"].get(i, vox.get(i)) == vox.get(i)}
+
+    def ref_ct():  # CT de la référence, sur l'espacement de cette séance (même origine)
+        tick("Lecture du CT de la référence…")
+        c = state.ref_ct(m["folder"], lambda p: tick("Lecture du CT de la référence…", p)) if ctv is not None and m.get("folder") else None
+        return resample(c, sp_ref, spacing, order=1, fill=-1000) if c is not None and regrid else c
     if f is None:  # recalage global une seule fois par séance et par référence
         ct_ref = rig = rinfo = None
         if date == m["ref_date"]:
             shift, score, method = (0, 0, 0), None, "séance de référence"
         else:
-            tick("Lecture du CT de la référence…")
-            ct_ref = (state.ref_ct(m["folder"], lambda p: tick("Lecture du CT de la référence…", p))
-                      if ctv is not None and m.get("folder") else None)
-            if ct_ref is not None and regrid:  # CT de référence ramené à l'espacement de cette séance (même origine)
-                ct_ref = resample(ct_ref, sp_ref, spacing, order=1, fill=-1000)
+            ct_ref = ref_ct()
             if ct_ref is not None:
                 tick("Recalage sur le squelette (CT)…")
                 shift, score = estimate_shift(ct_ref, ctv)
@@ -117,13 +121,16 @@ def _follow(state, vol, key, thr, vmin, q=None):
                 method = "coordonnées DICOM (CT de référence indisponible)"
         f = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
              "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
+    elif f["ct_ref"] is None and f.get("disk") and any(origin_of(l, date, False) is None and l["id"] not in f["cache"] for l in m["lesions"]):
+        f["ct_ref"] = ref_ct()
     rows, new, total = track(m, suv, spacing, state.sul["factor"], labels, f["shift"], f["ct_ref"], ctv, thr, vmin, f["cache"],
                              sp_ref if regrid else None, _refs(state, vol, labels), f["rigid"], tick,
                              why=_why(state, vol, labels, q or {}), date=date, floor=_floor(state, vol, labels))
     state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
-    if ck and f.get("saved") != len(f["cache"]):
-        calc_cache.save_follow(folder, ck, f, {l["id"]: l.get("vox") for l in m["lesions"] if l["id"] in f["cache"]})
-        f["saved"] = len(f["cache"])
+    if ck and f.get("saved") != f["cache"]:
+        f["vox"] = {i: vox[i] for i in f["cache"] if i in vox}
+        calc_cache.save_follow(folder, ck, f, f["vox"])
+        f["saved"] = dict(f["cache"])
     skip = [np.array(x["vox"]) * spacing for x in m.get("ignores", []) if x["date"] == date]  # écartées par le lecteur à cette date
     kept = [n for n in new if not any(np.linalg.norm(np.array(n["peak"]) * spacing - p) <= 10 for p in skip)]
     new, total = kept, total - (len(new) - len(kept))
@@ -311,6 +318,7 @@ def _evo(state, vol, p, cmap="hot", vmax=None, view="axial"):
          "png": crop and base64.b64encode(thumb_png(crop, view, vmax, cmap)).decode()} for s, v, crop in got]}
 
 # --- vignettes par lésion : grille (lésions retenues × dates) et planche du PDF ---
+_POOL_LOCK = threading.Lock()
 _POOL_CROPS = {}  # signature -> {date: {id: recadrage}} : dernières grilles de la liste des séances (au plus 4)
 
 def _pool_crops(state, m, key):
@@ -319,20 +327,21 @@ def _pool_crops(state, m, key):
     la carte (lésions, positions, dates vues) et la référence ne changent pas."""
     sig = (key, state.series.rev, m.get("folder"), m.get("ref_date"),
            repr([(l["id"], l.get("status"), l.get("vox"), sorted(l.get("seen", {}).items())) for l in m["lesions"]]))
-    hit = _POOL_CROPS.get(sig)
-    if hit is not None:
-        return hit
-    out = {}
-    for d, (s, reads) in _srs_reads(state, m).items():
-        c = out[d] = {}
-        for i, (v, p, q, exact) in reads.items():
-            if p is not None:  # SUVmax écrit : celui relu par la liste (≤ 12 mm), jamais la valeur du seul voxel centré
-                fc = _full_crop(s, q, 0 if exact else 6)
-                c[i] = {**fc, "suv_max": v} if fc else series_crop(s, p, v)
-    while len(_POOL_CROPS) >= 4:
-        _POOL_CROPS.pop(next(iter(_POOL_CROPS)))
-    _POOL_CROPS[sig] = out
-    return out
+    with _POOL_LOCK:  # deux demandes simultanées (ouverture d'un travail) : la seconde attend le calcul de la première
+        hit = _POOL_CROPS.get(sig)
+        if hit is not None:
+            return hit
+        out = {}
+        for d, (s, reads) in _srs_reads(state, m).items():
+            c = out[d] = {}
+            for i, (v, p, q, exact) in reads.items():
+                if p is not None:  # SUVmax écrit : celui relu par la liste (≤ 12 mm), jamais la valeur du seul voxel centré
+                    fc = _full_crop(s, q, 0 if exact else 6)
+                    c[i] = {**fc, "suv_max": v} if fc else series_crop(s, p, v)
+        while len(_POOL_CROPS) >= 4:
+            _POOL_CROPS.pop(next(iter(_POOL_CROPS)))
+        _POOL_CROPS[sig] = out
+        return out
 
 def _thumb_grid(state, vol, key):
     """Capte les vignettes de la séance affichée si le suivi de `key` y est appliqué, puis renvoie la grille connue :
@@ -586,7 +595,9 @@ def _ref_post(state, path, req, vol):
         if not followed:
             return {"error": "Suivi pas encore appliqué à cette séance : cliquez d'abord sur « Appliquer le suivi »."}
         kept = {k: v for k, v in m["dates"].get(date, {}).items() if k == "pe_non_cible"}  # jugement du lecteur : survit à la remesure
-        m["dates"][date] = {**kept, "shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing), "values": {k: _vals(r) for k, r in f["rows"].items()},
+        m["dates"][date] = {**kept, "shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing),
+                         # peak, shift : position de la lésion à cette date, affichée à la réouverture avant tout calcul
+                         "values": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"]} for k, r in f["rows"].items()},
                          **_cond(state, vol, labels)}
         if req.get("reviewed"):  # « Valider la séance » : sa revue est terminée
             m["seances_revues"] = sorted(set(m.get("seances_revues", [])) | {date}, key=store.date_key)

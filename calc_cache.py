@@ -322,6 +322,17 @@ def load_full(folder, fp):
     return None
 
 
+def full_ct(folder, fp):
+    """CT seul du volume complet enregistré sous `fp` (CT de la référence du suivi : ~0,1 s au lieu de relire le DICOM), sinon None."""
+    for d in (_inside(folder), _outside(folder)) if fp else ():
+        if _manifest(d).get("full") == fp:
+            try:
+                return np.load(d / "full_ct.npy") if json.loads((d / "full.json").read_text(encoding="utf-8"))["has_ct"] else None
+            except (OSError, ValueError, KeyError):
+                return None
+    return None
+
+
 # --- les trois résultats ---
 
 def _k(kind, uid=None):

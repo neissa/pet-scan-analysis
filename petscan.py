@@ -638,16 +638,21 @@ def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm
             out["flags"].append(WINDOW)
     ker = _sphere(PEAK_R_MM, spacing, sub=5).astype(np.float32)
     ker /= ker.sum()
-    box = tuple(slice(max(0, b.start - k // 2), b.stop + k // 2) for b, k in zip(ndimage.find_objects(region.astype(np.uint8))[0], ker.shape))
+    bb = ndimage.find_objects(region.astype(np.uint8))[0]
+    box = tuple(slice(max(0, b.start - k // 2), b.stop + k // 2) for b, k in zip(bb, ker.shape))
     out["sul_peak"] = float(ndimage.correlate(w[box], ker, mode="nearest")[region[box]].max()) * factor
     if lab is not None:
         core = region
         if BELOW in out["flags"]:  # pas de contour : contact autour du pic seul
             core = np.zeros_like(region)
             core[pk] = True
-        # « au contact » : ≤ 5 mm en distance réelle (coupes épaisses), et toujours les voxels voisins
-        ring = (ndimage.binary_dilation(core) | (ndimage.distance_transform_edt(~core, sampling=spacing) <= 5)) & ~core
-        out["contact"] = [ORGANS[int(k)][0] for k in np.unique(lab[ring]) if int(k) in ORGANS and int(k) not in BONES]
+            bb = tuple(slice(p, p + 1) for p in pk)
+        # « au contact » : ≤ 5 mm en distance réelle (coupes épaisses), et toujours les voxels voisins ; l'anneau tient dans la
+        # boîte du contour élargie de 5 mm + 1 voxel : les distances de toute la fenêtre (±60 mm) coûtaient ~25 ms par mesure
+        cb = tuple(slice(max(0, b.start - p), b.stop + p) for b, p in zip(bb, (int(np.ceil(5 / s)) + 1 for s in spacing)))
+        cc = core[cb]
+        ring = (ndimage.binary_dilation(cc) | (ndimage.distance_transform_edt(~cc, sampling=spacing) <= 5)) & ~cc
+        out["contact"] = [ORGANS[int(k)][0] for k in np.unique(lab[cb][ring]) if int(k) in ORGANS and int(k) not in BONES]
         pmm = np.array(out["peak"], float) * spacing
         uri = np.argwhere(np.isin(lab, URINARY))
         du = float(np.sqrt((((uri - pk) * spacing) ** 2).sum(axis=1).min())) if uri.size else np.inf

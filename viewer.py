@@ -385,7 +385,7 @@ class State:
     def _series_ready(self, s):
         """Première séance du pool prête alors que rien n'est affiché : elle devient la séance affichée (volume complet du
         pool s'il est gardé, sinon relu)."""
-        if self.vol is None and s["folder"] and self.status != "loading":
+        if self.vol is None and s["folder"] and self.status != "loading" and not getattr(self, "work_wait", False):  # travail en cours d'ouverture : la page affiche sa séance A, pas la 1re lue
             self.open(s["folder"], s.get("full"), root=True)
 
     def check(self, what):
@@ -420,8 +420,11 @@ class State:
         progress(f) : avancement 0..1 (peut lever Cancelled : rien n'est alors gardé)."""
         if self._refct[0] != folder:
             try:
-                suv, sp, origin = load_suv(folder, _scaled(progress, 0, 0.5))
-                self._refct = (folder, load_ct(folder, suv.shape, sp, origin, progress=_scaled(progress, 0.5, 1)))
+                ct = calc_cache.full_ct(folder, calc_cache.fingerprint(folder))  # déjà lu une fois : pas de relecture du DICOM (86 s sur tablette)
+                if ct is None:
+                    suv, sp, origin = load_suv(folder, _scaled(progress, 0, 0.5))
+                    ct = load_ct(folder, suv.shape, sp, origin, progress=_scaled(progress, 0.5, 1))
+                self._refct = (folder, ct)
             except Cancelled:
                 raise
             except (Exception, SystemExit):  # dossier déplacé ou sans TEP : suivi sans CT de référence
@@ -724,6 +727,7 @@ class State:
         with self._lock:
             if self.status == "loading":
                 return False
+            self.work_wait = False
             self.status, self.message = "loading", f"Chargement de {folder}…"
             self.progress = None  # sinon la barre repartirait de la valeur finale du chargement précédent (100 %)
             self.cancel["load"].clear()
@@ -987,6 +991,7 @@ def make_handler(state):
                 if w["recon"] != _pet_pref():
                     store.set_config(pet_recon=w["recon"])  # mêmes SUV qu'à l'enregistrement
                 se.reset()
+                state.work_wait = True  # jusqu'au prochain `open` (la séance A du travail, ou un choix à la main)
                 ids = [se.add(f) for f in folders]
                 if w["ref"] is not None:
                     se.set_ref(ids[w["ref"]])

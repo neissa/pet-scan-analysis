@@ -186,9 +186,10 @@ def test_alignments_against_two_references_both_kept(env):
     assert calc_cache.load_align(env, k1) is None and not list((env / calc_cache.NAME).glob("align*"))
 
 
-def test_follow_alignment_kept_on_disk_and_reused_without_reference_ct(env, tmp_path):
+def test_follow_alignment_kept_on_disk_and_reused_without_reference_ct(env, tmp_path, monkeypatch):
     """Suivi : le recalage d'une séance sur la référence est gardé dans le cache de la séance ; à la réouverture il sert sans
-    le CT de référence, sauf si une lésion a changé de voxel de référence (tout est alors recalculé)."""
+    le CT de référence ; une lésion qui a changé de voxel de référence est seule recentrée. La clé ne dépend pas du patient local."""
+    import followup
     from test_viewer import _get, _post, _server, _session
     store.set_config(calc_cache=True)
     ref, sp = tmp_path / "ref", (2.0, 2.0, 2.0)
@@ -213,10 +214,16 @@ def test_follow_alignment_kept_on_disk_and_reused_without_reference_ct(env, tmp_
         b = reopen(None)  # CT de référence indisponible : sans le cache, le recalage retomberait sur les coordonnées DICOM
         assert b == a and b["rows"]["L1"]["peak"] == [43, 41, 35]
         assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}  # suivi relu du cache : enregistrable comme un autre
+        # la date enregistrée garde la position de la lésion : la page l'affiche à la réouverture, avant tout calcul
+        assert store.load_map(key)["dates"]["01/07/2026"]["values"]["L1"]["peak"] == [43, 41, 35]
         m = store.load_map(key)
         m["lesions"][0]["vox"] = [41, 45, 30]
         store.save_map(key, m)
-        assert reopen(None)["method"].startswith("coordonnées")
+        # lésion replacée : elle seule est recentrée (CT de référence relu pour elle), le recalage global du cache est gardé
+        monkeypatch.setattr(followup, "estimate_shift", lambda *a: pytest.fail("recalage global refait"))
+        c = reopen(ct)
+        assert c["method"] == a["method"] and c["shift_mm"] == a["shift_mm"] and c["rows"]["L1"]["peak"] == [43, 41, 35]
+        assert calc_cache.load_follow(str(env), calc_cache.align_key(state.fp(str(env)), calc_cache.fingerprint(str(ref))))["vox"] == {"L1": [41, 45, 30]}
         assert calc_cache.delete(env, "pool") and not list((env / calc_cache.NAME).glob("follow@*"))
     finally:
         srv.shutdown()
@@ -301,3 +308,20 @@ def test_copy_to_exfat_card_keeps_fingerprint(env, tmp_path):
     assert calc_cache.fingerprint(str(env)) == calc_cache.fingerprint(str(copy))
     os.utime(copy / "tep" / f.name, ns=(0, 1_795_627_310 * 10**9))  # fichier vraiment modifié : autre empreinte
     assert calc_cache.fingerprint(str(env)) != calc_cache.fingerprint(str(copy))
+
+
+def test_reference_ct_read_from_full_volume_cache_and_no_auto_show_while_a_work_opens(env, monkeypatch):
+    """CT de la référence du suivi : pris dans le volume complet du cache, sans relire le DICOM. Travail en cours d'ouverture :
+    la première séance lue n'est pas affichée d'office (la page affiche la séance A du travail)."""
+    ct = np.arange(24, dtype=np.int16).reshape(2, 3, 4)
+    calc_cache.save_full(env, calc_cache.fingerprint(env), np.zeros(ct.shape, np.float32), ct, (2.0, 1.0, 1.0), (np.zeros(2), 0.0, 0.0), "u", [])
+    monkeypatch.setattr(viewer, "load_suv", lambda *a, **k: pytest.fail("DICOM relu"))
+    state, opened = State(), []
+    assert np.array_equal(state.ref_ct(str(env)), ct)
+    monkeypatch.setattr(state, "open", lambda *a, **k: opened.append(a))
+    state.work_wait = True
+    state._series_ready({"folder": "x"})
+    assert not opened
+    state.work_wait = False
+    state._series_ready({"folder": "x"})
+    assert opened

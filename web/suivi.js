@@ -359,8 +359,8 @@ function rowMenu(l, btn) {
 }
 // Position de la lésion sur la séance affichée : pic mesuré par le suivi, sinon la position de référence (séance de référence)
 function goFollow(l) {
-  const r = fres && fres.rows[l.id];
-  if (r) gotoLesion(r); else if (!fres || fres.date === fmap.ref_date) gotoLesion({ peak: l.vox });
+  const r = fres && fres.rows[l.id], p = !r && refPeaks().find(x => x.l.id === l.id);  // p : position enregistrée à cette date (suivi pas encore recalculé)
+  if (r) gotoLesion(r); else if (p && p.peak && !p.approx) gotoLesion({ peak: p.peak }); else if (!fres || fres.date === fmap.ref_date) gotoLesion({ peak: l.vox });
 }
 let followRun = null;  // un seul suivi à la fois : l'ouverture d'une séance le lance d'office, un bouton cliqué pendant ce temps s'y joint
 function applyFollow(ask = true) { return followRun || (followRun = applyFollow1(ask).finally(() => { followRun = null; })); }

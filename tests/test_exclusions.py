@@ -74,6 +74,17 @@ def test_track_flags_followed_and_new_fixations_in_excluded_zone():
     assert rows["L1"]["flags"] == [] and all(n["exclu"] is None for n in new)
 
 
+def test_track_new_fixations_measured_ahead_keep_the_serial_rule(monkeypatch):
+    """Nouvelles fixations mesurées d'avance sur plusieurs fils : même liste qu'en série. Une candidate proche d'une nouvelle
+    déjà retenue reste écartée, et la suivante, hors du lot mesuré d'avance, est mesurée quand même."""
+    import tracking
+    suv = np.ones((40, 40, 40), np.float32)
+    suv[20, 20, 20], suv[20, 20, 24], suv[5, 5, 5] = 9.0, 8.0, 7.0   # A ; B à 8 mm de A (doublon) ; C loin
+    monkeypatch.setattr(tracking, "NEW_SCAN", 2)                     # lot d'avance : A et B ; C se mesure en série
+    _, new, total = track({"lesions": []}, suv, (2.0, 2.0, 2.0), thr=3, vmin=0)
+    assert sorted(n["peak"] for n in new) == [[5, 5, 5], [20, 20, 20]] and total == 2
+
+
 def test_head_auto_finds_neck_without_brain():
     shape, sp = (100, 40, 40), (4.0, 4.0, 4.0)
     lab = np.zeros(shape, np.uint8)
