@@ -53,35 +53,56 @@ export class Dragon {
     const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(1, 2, 1.5);
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x302040, 2), sun);
     const mat = c => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide });
-    const purple = mat(0x7a3fc4), cream = mat(0xf3e2b0), ivory = mat(0xfff4dc), orange = mat(0xff8c1a), gold = mat(0xffc933), dark = mat(0x111111);
-    const ball = (m, r, x, y, z, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); return o; };
-    const cone = (m, r, h, x, y, z, rx) => { const o = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), m); o.position.set(x, y, z); o.rotation.x = rx; return o; };
-    // modèle tourné vers +Z : corps, ventre, tête, museau, yeux, cornes, crête, pattes
+    const teal = mat(0x1f9e8f), deep = mat(0x14665e), sand = mat(0xf2e6c2), rose = mat(0xd6455a), ivory = mat(0xfff4dc), dark = mat(0x111111), throat = mat(0x7a1420);
+    // briques, cotes en u : boule étirée, cône, articulation (groupe pivot), membrane plate (x, z) et son os
+    const ball = (m, r, x, y, z, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r * u, 16, 12), m); o.position.set(x * u, y * u, z * u); o.scale.set(sx, sy, sz); return o; };
+    const cone = (m, r, h, x, y, z, rx, rz = 0, sx = 1) => { const o = new THREE.Mesh(new THREE.ConeGeometry(r * u, h * u, 10), m); o.position.set(x * u, y * u, z * u); o.rotation.set(rx, 0, rz); o.scale.x = sx; return o; };
+    const joint = (parent, x, y, z, ...kids) => { const o = new THREE.Group(); o.position.set(x * u, y * u, z * u); o.add(...kids); parent.add(o); return o; };
+    const flat = pts => { const geo = new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x * u, z * u)))); geo.rotateX(Math.PI / 2); return new THREE.Mesh(geo, rose); };
+    const bone = (x0, z0, x1, z1) => {
+      const d = new V(x1 - x0, 0, z1 - z0), o = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * u, 0.08 * u, d.length() * u, 6), deep);
+      o.position.set((x0 + x1) / 2 * u, 0, (z0 + z1) / 2 * u); o.quaternion.setFromUnitVectors(new V(0, 1, 0), d.normalize()); return o;
+    };
+    // dragon original tourné vers +Z : corps, ventre, épines du dos, cou, tête (museau, mâchoire, naseaux, cornes, ouïes)
     const g = this.dragon = new THREE.Group();
-    g.add(ball(purple, 1.5 * u, 0, 0, 0, 1, 0.9, 1.5), ball(cream, 1.2 * u, 0, -0.45 * u, 0.3 * u, 0.9, 0.7, 1.4),
-          ball(purple, 1.1 * u, 0, 1.3 * u, 2.6 * u), ball(purple, 0.7 * u, 0, 1.0 * u, 3.6 * u, 1, 0.8, 1.3),
-          ball(ivory, 0.28 * u, 0.5 * u, 1.65 * u, 3.3 * u), ball(ivory, 0.28 * u, -0.5 * u, 1.65 * u, 3.3 * u),
-          ball(dark, 0.14 * u, 0.6 * u, 1.7 * u, 3.5 * u), ball(dark, 0.14 * u, -0.6 * u, 1.7 * u, 3.5 * u));
-    for (const s of [1, -1]) {
-      const h = cone(gold, 0.25 * u, 1.4 * u, s * 0.45 * u, 2.3 * u, 2.1 * u, -1.0); h.rotation.z = -s * 0.3; g.add(h);
-      for (const z of [1, -1]) g.add(ball(purple, 0.4 * u, s * 0.9 * u, -1.1 * u, z * 0.9 * u, 0.8, 1, 1.3));
-    }
-    for (let i = 0; i < 5; i++) g.add(cone(orange, 0.22 * u, 0.6 * u, 0, (1.9 - 0.25 * i) * u, (1.8 - 0.8 * i) * u, -0.6));
-    // ailes : membrane plate articulée à l'épaule
-    const shape = new THREE.Shape([[0, 0], [3, 1.2], [5, 0.6], [4, -0.4], [2.8, -1.4], [1.5, -0.8], [0.4, -1.4]].map(([x, y]) => new THREE.Vector2(x * u, y * u)));
-    this.wings = [1, -1].map(s => {
-      const pivot = new THREE.Group(), w = new THREE.Mesh(new THREE.ShapeGeometry(shape), orange);
-      w.rotation.x = -Math.PI / 2; w.scale.x = s; pivot.position.set(s * 0.8 * u, 0.9 * u, 0.6 * u); pivot.add(w); g.add(pivot);
-      return [pivot, s];
+    g.add(ball(teal, 1.5, 0, 0, 0, 0.95, 0.9, 1.6), ball(sand, 1.25, 0, -0.55, 0.2, 0.85, 0.75, 1.5));
+    for (const z of [1, 0.2, -0.6, -1.4]) g.add(cone(rose, 0.3, 0.8, 0, 1.35 * Math.sqrt(1 - (z / 2.4) ** 2) + 0.2, z, -0.5, 0, 0.3));
+    const neck = joint(g, 0, 0.5, 1.6, ball(teal, 0.8, 0, 0.3, 0.4), ball(teal, 0.68, 0, 0.95, 0.9), cone(rose, 0.25, 0.7, 0, 1.3, 0.25, -0.9, 0, 0.3));
+    const head = joint(neck, 0, 1.6, 1.45, ball(teal, 0.95, 0, 0, 0, 1, 0.9, 1.1), ball(teal, 0.6, 0, -0.05, 1.1, 0.95, 0.6, 1.4), ball(throat, 0.3, 0, -0.25, 0.9));
+    const jaw = joint(head, 0, -0.3, 0.3, ball(sand, 0.5, 0, -0.05, 0.75, 0.9, 0.4, 1.4));
+    // yeux : la paupière est une demi-sphère qui bascule devant l'œil (repère de l'œil : +Z vers l'extérieur)
+    this.lids = [1, -1].map(s => {
+      const dir = new V(s * 0.55, 0.35, 0.6), eye = joint(head, dir.x, dir.y, dir.z, ball(ivory, 0.27, 0, 0, 0), ball(dark, 0.13, 0, 0, 0.17));
+      eye.quaternion.setFromUnitVectors(new V(0, 0, 1), dir.normalize());
+      const lid = new THREE.Mesh(new THREE.SphereGeometry(0.32 * u, 12, 6, 0, 2 * Math.PI, 0, Math.PI / 2), teal), gill = ball(rose, 0.45, s * 0.85, 0, -0.35, 0.12, 0.7, 1);
+      eye.add(lid); gill.rotation.y = -s * 0.6;
+      head.add(cone(ivory, 0.22, 1.5, s * 0.45, 0.9, -0.6, -1.1, -s * 0.25), gill, ball(dark, 0.07, s * 0.2, 0.17, 1.68));
+      return lid;
     });
-    // queue : segments emboîtés qui ondulent, pointe en flèche
+    // ailes en deux volets : épaule (battement, flèche en vol) puis coude ; le côté gauche est le miroir du droit
+    this.wings = [1, -1].map(s => {
+      const sh = joint(g, s * 0.9, 0.95, 0.5, flat([[0, 0.3], [2.2, 0.7], [2.2, -1.9], [1.1, -1.2], [0, -1.5]]), bone(0, 0.3, 2.2, 0.7));
+      const el = joint(sh, 2.2, 0, 0, flat([[0, 0.7], [3, 0.3], [2, -0.5], [2.2, -1.8], [1, -1.2], [0, -1.9]]), bone(0, 0.7, 3, 0.3), bone(0, 0.7, 2.2, -1.8), bone(0, 0.7, 0, -1.9));
+      sh.scale.x = s;
+      return [sh, s, el];
+    });
+    // pattes : hanche puis genou, pied griffu ; f = 1 à l'avant (plus petites), -1 à l'arrière
+    this.legs = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([s, f]) => {
+      const hip = joint(g, s * (f > 0 ? 0.8 : 0.95), f > 0 ? -0.75 : -0.6, f * 1.1, ball(teal, 0.45, 0, -0.35, 0, 0.8, 1.3, 0.9));
+      const knee = joint(hip, 0, -0.8, 0, ball(teal, 0.3, 0, -0.35, 0, 0.8, 1.4, 0.8), ball(teal, 0.3, 0, -0.75, 0.2, 0.9, 0.5, 1.4),
+                         ...[-0.15, 0, 0.15].map(x => cone(ivory, 0.07, 0.3, x, -0.8, 0.65, Math.PI / 2)));
+      if (f > 0) hip.scale.setScalar(0.8);
+      return [hip, knee, f];
+    });
+    // queue : segments emboîtés qui ondulent, petites épines, nageoire au bout
     this.tail = []; let parent = g;
     for (let i = 0; i < 6; i++) {
-      const seg = new THREE.Group(); seg.position.z = i ? -0.8 * u : -2.0 * u;
-      seg.add(ball(purple, (0.55 - 0.07 * i) * u, 0, 0, -0.4 * u)); parent.add(seg); this.tail.push(seg); parent = seg;
+      parent = joint(parent, 0, 0, i ? -0.8 : -2, ball(teal, 0.6 - 0.07 * i, 0, 0, -0.4));
+      if (i < 4) parent.add(cone(rose, 0.2, 0.5, 0, 0.55 - 0.07 * i, -0.4, -0.5, 0, 0.3));
+      this.tail.push(parent);
     }
-    parent.add(cone(orange, 0.5 * u, 1.2 * u, 0, 0, -1.2 * u, -Math.PI / 2));
-    this.mouth = new V(0, 0.9 * u, 4.5 * u);
+    parent.add(ball(rose, 0.7, 0, 0, -1.1, 0.1, 0.9, 1.3));
+    Object.assign(this, { neck, head, jaw, mouthIn: head, mouth: new V(0, -0.3 * u, 1.8 * u), fire: 0, phase: 0, blinkAt: 2 });  // gueule dans le repère de la tête
     this.scene.add(g);
     this.loadModel(u);
     // apparition devant la caméra, à quelques longueurs
@@ -143,8 +164,8 @@ export class Dragon {
       pivot.position.copy(root); pivot.add(mesh(model.parts[n + 1], root)); g.add(pivot);
       return [pivot, s];
     });
-    this.tail = [];
-    this.mouth = at(MID, 32, 105);
+    this.tail = this.legs = this.lids = [];  // le modèle déposé n'a ni pattes ni paupières articulées
+    this.mouthIn = g; this.mouth = at(MID, 32, 105);
   }
 
   update(dt, held, hold, speed, joy = [0, 0]) {  // joy : joystick tactile [droite, haut]
@@ -167,8 +188,25 @@ export class Dragon {
     } else this.pitchD *= 1 - ease;
     this.bank += (Math.max(-0.8, Math.min(0.8, -dYaw / Math.max(dt, 1e-3) * 0.25)) - this.bank) * ease;
     g.rotation.set(this.pitchD, this.yawD, this.bank, "YXZ");
-    const flap = this.t * (s > 0.1 * speed ? 12 : 6);
-    for (const [w, sd] of this.wings) w.rotation.z = sd * (0.15 + 0.55 * Math.sin(flap));
+    // ailes (le bout suit avec retard), pattes ramenées en vol et pédalant sur place, gueule et cou pendant le feu
+    const flap = this.phase += dt * (s > 0.1 * speed ? 12 : 6), fly = Math.min(1, s / speed);
+    for (const [w, sd, el] of this.wings) {
+      w.rotation.z = sd * (0.15 + 0.55 * Math.sin(flap));
+      if (el) { w.rotation.y = sd * 0.3 * fly; el.rotation.z = 0.5 * Math.sin(flap - 1) - 0.1; }
+    }
+    this.legs.forEach(([hip, knee, f], i) => {
+      const sw = 0.2 * Math.sin(flap / 2 + i * 1.7) * (1 - 0.6 * fly);
+      hip.rotation.x = 0.15 + (f > 0 ? 0.75 : 1.05) * fly + sw;
+      knee.rotation.x = -0.5 + (f > 0 ? -1.1 : 0.65) * fly - sw;
+    });
+    const firing = this.firing || this.t < this.burst || k("KeyF");
+    this.fire += (firing - this.fire) * (1 - Math.exp(-12 * dt));
+    this.jaw.rotation.x = 0.6 * this.fire; this.head.rotation.x = -0.25 * this.fire;
+    this.neck.rotation.x = 0.2 * this.fire + 0.04 * Math.sin(this.t * 2);
+    const b = this.t - this.blinkAt;  // clignement de 0,18 s toutes les 2 à 6 s ; yeux plissés pendant le feu
+    if (b > 0.18) this.blinkAt = this.t + 2 + 4 * Math.random();
+    const shut = Math.max(b > 0 && b < 0.18 ? Math.sin(Math.PI * b / 0.18) : 0, 0.45 * this.fire);
+    for (const lid of this.lids) lid.rotation.x = -0.9 + 2.47 * shut;
     this.tail.forEach((seg, i) => { seg.rotation.y = 0.25 * Math.sin(this.t * 3 - i * 0.7); seg.rotation.x = 0.05 * i; });
     // caméra derrière et au-dessus, avec lissage (aucune secousse)
     const target = g.position.clone().addScaledVector(fw, -3.2 * L).addScaledVector(new V(0, 1, 0).applyQuaternion(camera.quaternion), 0.9 * L);
@@ -176,8 +214,8 @@ export class Dragon {
     // flammes
     const p = this.p, dir = new V(0, 0, 1).applyQuaternion(g.quaternion);
     g.updateMatrixWorld(true);
-    const mouth = g.localToWorld(this.mouth.clone());
-    p.acc += (this.firing || this.t < this.burst || k("KeyF")) ? 260 * dt : 0;
+    const mouth = this.mouthIn.localToWorld(this.mouth.clone());
+    p.acc += firing ? 260 * dt : 0;
     for (; p.acc >= 1; p.acc--) {
       const i = p.next; p.next = (i + 1) % N; p.life[i] = 0;
       for (let a = 0; a < 3; a++) {
