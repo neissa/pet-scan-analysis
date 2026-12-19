@@ -208,10 +208,19 @@ void main() {
     vec3 g = vec3(texture(uTex, p + vec3(d.x, 0, 0)).r - texture(uTex, p - vec3(d.x, 0, 0)).r,
                   texture(uTex, p + vec3(0, d.y, 0)).r - texture(uTex, p - vec3(0, d.y, 0)).r,
                   texture(uTex, p + vec3(0, 0, d.z)).r - texture(uTex, p - vec3(0, 0, d.z)).r) / uSp;
-    outColor = vec4(uColor * (0.55 + 0.45 * abs(dot(normalize(g + 1e-6), rd))), uA);
+    outColor = vec4(uColor * (0.3 + 0.7 * abs(dot(normalize(g + 1e-6), rd))), uA);
     return;
   }
   discard;
+}`;
+// Lésion non délimitable : cube repère, faces ombrées selon leur orientation, arêtes assombries
+const CVS = `out vec3 vN; out vec2 vUv;
+void main() { vN = normalMatrix * normal; vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const CFS = `precision highp float;
+uniform vec3 uColor; uniform float uA; in vec3 vN; in vec2 vUv; out vec4 outColor;
+void main() {
+  vec2 e = abs(vUv - 0.5);
+  outColor = vec4(uColor * (0.4 + 0.6 * abs(normalize(vN).z)) * (max(e.x, e.y) > 0.42 ? 0.5 : 1.0), uA);
 }`;
 
 const cv = $("cv"), gl = cv.getContext("webgl2");
@@ -431,7 +440,7 @@ for (const [id, d] of [["fwd", 1], ["back", -1]]) {
 }
 
 // --- lésions de la séance affichée : les suivies, et sur demande les points détectés (seuil et zones exclues de la page) ---
-// Forme, SUVmax et couleur : /avatar/shapes (50 % du max local, pleine résolution) ; non délimitable : petit repère rond.
+// Forme, SUVmax et couleur : /avatar/shapes (50 % du max local, seuil relevé jusqu'à 90 % si le contour fuit, pleine résolution) ; non délimitable : cube ombré.
 const SHAPES_MAX = 200;
 async function fetchShapes(pts) {
   if (!pts.length) return [];
@@ -445,18 +454,20 @@ async function fetchShapes(pts) {
   });
 }
 function lesMesh(s, p) {  // p : pic (mm de la grille) ; renvoie { mesh, centre, rad }
+  const color = new THREE.Vector3(...[1, 3, 5].map(i => parseInt((s.couleur || "#888888").slice(i, i + 2), 16) / 255));
   if (!s.data) {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 12), new THREE.MeshBasicMaterial({ color: s.couleur || "#888888", transparent: true, depthTest: false }));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: CVS, fragmentShader: CFS, transparent: true, depthTest: false, depthWrite: false,
+      uniforms: { uColor: { value: color }, uA: { value: 1 } } }));
     mesh.position.copy(p);
-    return { mesh, centre: p, rad: 4 };
+    return { mesh, centre: p, rad: 5 };
   }
   const [nz, ny, nx] = s.shape, dim = new THREE.Vector3(nx * full.x, ny * full.y, nz * full.z);
   const lo = new THREE.Vector3(s.lo[2] * full.x, s.lo[1] * full.y, s.lo[0] * full.z), centre = lo.clone().addScaledVector(dim, 0.5);
-  const color = [1, 3, 5].map(i => parseInt(s.couleur.slice(i, i + 2), 16) / 255);
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(dim.x, dim.y, dim.z), new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: LVS, fragmentShader: LFS, side: THREE.BackSide, transparent: true, depthTest: false, depthWrite: false,
     uniforms: { uTex: { value: tex3(s.data, s.shape) }, uCam: U.uCam, uLo: { value: lo }, uDim: { value: dim }, uSp: { value: full },
-                uColor: { value: new THREE.Vector3(...color) }, uCenter: { value: centre }, uA: { value: 1 } } }));
+                uColor: { value: color }, uCenter: { value: centre }, uA: { value: 1 } } }));
   mesh.position.copy(centre);
   return { mesh, centre, rad: Math.max(dim.x, dim.y, dim.z) / 2 };
 }
@@ -483,7 +494,7 @@ async function loadLesions() {
                                 ...les.map(l => [...l.peak, 0].join(","))].slice(0, SHAPES_MAX));
   } catch (e) { err = "Lésions indisponibles : " + (e.message || "serveur local injoignable."); }
   if (my !== lesTok) return;  // une demande plus récente est en cours
-  for (const m of lesG.children) { m.geometry.dispose(); m.material.uniforms?.uTex.value.dispose(); m.material.dispose(); }
+  for (const m of lesG.children) { m.geometry.dispose(); m.material.uniforms.uTex?.value.dispose(); m.material.dispose(); }
   lesG.clear(); $("les").replaceChildren();
   for (const k of refMarks) k.el.remove();
   refMarks = [];
@@ -493,7 +504,7 @@ async function loadLesions() {
     mesh.renderOrder = x ? 2 : 1; mesh.userData.k = x?.approx ? 0.6 : 1; lesG.add(mesh);  // après le volume, toujours visibles
     const name = x ? x.l.name : `${i - refs.length + 1}`;
     const text = (x ? name : `${name}.`) + (s.suv_max != null ? ` · SUVmax ${f1(s.suv_max)}` : "") + (l ? ` · ${f1(l.mtv_ml)} mL` : "") +
-                 (l?.organe ? ` · ${l.organe}` : "") + (x?.approx ? " · position alignée" : "") + (s.data ? "" : " · contour non délimitable");
+                 (l?.organe ? ` · ${l.organe}` : "") + (x?.approx ? " · position alignée" : "") + (!s.data ? " · contour non délimitable (cube)" : s.pct > 50 ? ` · contour à ${s.pct} % du max` : "");
     $("les").append(lesRow(s.couleur || "#888888", text, name, centre, rad));
     if (!x) return;
     const el = document.createElement("span");

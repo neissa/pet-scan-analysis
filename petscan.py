@@ -663,12 +663,13 @@ def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm
 
 def lesion_shape(suv, spacing, pos, labels=None, radius_mm=0, grow_mm=60, pct=50):
     """Forme d'une lésion pour l'avatar 3D : max local (boule de radius_mm autour de pos ; 0 = le voxel pos), puis voxels
-    connexes >= pct % de ce max, sans plancher (PHYSIO exclus et fenêtre ±grow_mm comme `measure_at`).
-    Renvoie (max, coin (z, y, x), cube uint8 : SUV / max × 255, surface à pct %, régions voisines effacées) ;
-    coin et cube None si non délimitable (hors volume, max nul, région qui touche la fenêtre)."""
+    connexes >= pct % de ce max, sans plancher (PHYSIO exclus et fenêtre ±grow_mm comme `measure_at`). Si la région
+    fuit jusqu'au bord de la fenêtre (max proche du bruit de fond), le seuil monte par paliers de 10 jusqu'à 90 %.
+    Renvoie (max, coin (z, y, x), cube uint8 : surface à 128, régions voisines effacées, seuil retenu en %) ;
+    coin, cube et seuil None si non délimitable (hors volume, max nul, région qui touche encore la fenêtre à 90 %)."""
     pos = [int(round(p)) for p in pos]
     if not all(0 <= p < n for p, n in zip(pos, suv.shape)):
-        return None, None, None
+        return None, None, None, None
     h = [int(np.ceil(grow_mm / s)) for s in spacing]
     lo = [max(0, p - k) for p, k in zip(pos, h)]
     sl = tuple(slice(l, p + k + 1) for l, p, k in zip(lo, pos, h))
@@ -680,15 +681,18 @@ def lesion_shape(suv, spacing, pos, labels=None, radius_mm=0, grow_mm=60, pct=50
     pk = np.unravel_index(int(np.argmax(np.where(near, w, -np.inf))), w.shape)
     vmax = float(w[pk])
     if vmax <= 0:
-        return vmax, None, None
-    rl, _ = ndimage.label(w >= pct / 100 * vmax)
-    region = rl == rl[pk]
-    if any(np.take(region, [0, -1], axis=a).any() for a in range(3)):
-        return vmax, None, None
+        return vmax, None, None, None
+    for pct in range(pct, 91, 10):
+        rl, _ = ndimage.label(w >= pct / 100 * vmax)
+        region = rl == rl[pk]
+        if not any(np.take(region, [0, -1], axis=a).any() for a in range(3)):
+            break
+    else:
+        return vmax, None, None, None
     w[(rl > 0) & ~region] = 0
     box = tuple(slice(b.start - 1, b.stop + 1) for b in ndimage.find_objects(region.astype(np.uint8))[0])  # 1 voxel de bord
-    cube = np.rint(np.clip(w[box] / vmax, 0, 1) * 255).astype(np.uint8)
-    return vmax, [int(b.start + l) for b, l in zip(box, lo)], cube
+    cube = np.rint(np.clip(w[box] / vmax * 50 / pct, 0, 1) * 255).astype(np.uint8)  # seuil retenu ramené à 128
+    return vmax, [int(b.start + l) for b, l in zip(box, lo)], cube, pct
 
 
 def measure_tolerance(img, sr, sc, r, c, tol=50):

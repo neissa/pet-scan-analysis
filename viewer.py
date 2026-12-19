@@ -183,7 +183,8 @@ def avatar_data(state, vol):
 def avatar_shapes(state, vol, q):
     """Formes des lésions de l'avatar 3D. p = « z,y,x,r;… » (voxels pleine résolution, r : rayon du max local en mm), au plus
     200 ; en-tête JSON comme `avatar_data` (par point : SUVmax, couleur de ce SUVmax dans la palette et la fenêtre de la page,
-    coin et forme du cube de `lesion_shape`, None si non délimitable) puis les cubes uint8. ValueError si p est invalide."""
+    coin et forme du cube de `lesion_shape`, seuil retenu `pct`, None si non délimitable) puis les cubes uint8.
+    ValueError si p est invalide."""
     suv, spacing = vol[:2]
     pts = [[int(c) for c in p.split(",")] for p in q.get("p", "").split(";") if p]
     if len(pts) > 200 or any(len(p) != 4 or not 0 <= p[3] <= 30 for p in pts):
@@ -193,9 +194,11 @@ def avatar_shapes(state, vol, q):
     lut, vmax = _lut(_cmap(q, "jet")), _vmax(q) or 10.0
     heads, cubes = [], []
     for *pos, r in pts:
-        top, lo, cube = lesion_shape(suv, spacing, pos, labels, r)
+        top, lo, cube, pct = lesion_shape(suv, spacing, pos, labels, r)
+        if top is not None and top <= 0 and labels is not None:  # point posé dans un organe physiologique : mesuré quand même
+            top, lo, cube, pct = lesion_shape(suv, spacing, pos, None, r)
         color = None if top is None else "#%02x%02x%02x" % tuple(lut[int(min(max(top / vmax, 0), 1) * 255)])
-        heads.append({"suv_max": top, "couleur": color, "lo": lo, "shape": None if cube is None else list(cube.shape)})
+        heads.append({"suv_max": top, "couleur": color, "lo": lo, "shape": None if cube is None else list(cube.shape), "pct": pct})
         if cube is not None:
             cubes.append(cube.tobytes())
     head = json.dumps(heads).encode()

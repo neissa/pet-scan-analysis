@@ -1228,7 +1228,15 @@ def test_avatar_shapes_half_local_max():
         got[tuple(slice(l, l + m) for l, m in zip(a["lo"], a["shape"]))] = cube >= 128
         want = suv >= 4
         want[:, 22:24] = False
-        assert (got == want).all()
+        assert (got == want).all() and a["pct"] == 50
+        suv[suv == 0] = 4.2  # bruit de fond au-dessus de 50 % du max : la région fuit, le seuil monte à 60 % (4,8)
+        state.set(suv, (2.0, 2.0, 2.0), None)
+        body = _get(srv, "/avatar/shapes?p=11,11,11,0")[1]
+        n = int.from_bytes(body[:4], "little")
+        (c,) = json.loads(body[4:4 + n])
+        got[:] = False
+        got[tuple(slice(l, l + m) for l, m in zip(c["lo"], c["shape"]))] = np.frombuffer(body[4 + n:], np.uint8).reshape(c["shape"]) >= 128
+        assert c["pct"] == 60 and (got == want).all()  # surface au seuil retenu, toujours à 128 dans le cube
         for bad in ("1,2,3", "1,2,3,99", "x", ";".join(["1,1,1,0"] * 201)):
             assert _get(srv, "/avatar/shapes?p=" + bad)[0] == 400, bad
     finally:
