@@ -180,8 +180,8 @@ async function build(info) {
   lesions();
   loadPatient();
   loadPetSeries();
-  loadRefs();
-  watchOrgans();
+  const refs = loadRefs();
+  watchOrgans().then(async tok => { if (tok) { await refs; autoFollow(tok); } });  // le suivi attend les organes (urine écartée)
   watchMips();
   watchCompare();
 }
@@ -480,7 +480,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
   for (let k = 0; k < 180 && my === orgToken; k++) {
     const r = await getJson("/organs");
     if (my !== orgToken) return;
-    if (r.status === "unavailable") { $("orgbox").hidden = true; busy("organs", ""); return; }
+    if (r.status === "unavailable") { $("orgbox").hidden = true; busy("organs", ""); return my; }
     if (r.status === "ready") {
       busy("organs", ""); watchNodesToast(my, r.nodes);
       $("orgmsg").textContent = ""; setBusy($("orgbox"), false);
@@ -491,7 +491,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
       showOrgMethod(r); if (r.job && r.job.running) watchOrgJob(my);
       if (was) { box.checked = true; refresh(); }
       lesions();  // la localisation des points de fixation n'est disponible qu'une fois les organes calculés
-      return;
+      return my;  // jeton : organes prêts pour cette séance (rien si une autre a pris la place)
     }
     $("orgmsg").textContent = "Segmentation des organes…"; setBusy($("orgbox"), true);
     await sleep(1000);

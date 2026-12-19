@@ -475,9 +475,29 @@ def load_align(folder, key):
     return z and (z["A"], z["b"], json.loads(str(z["info"])))
 
 
+def save_follow(folder, key, f, vox):
+    """Recalage du suivi d'une séance sur une référence (`followup._follow`) : décalage global, rotation rigide et décalage
+    raffiné par lésion, avec le voxel de référence `vox` {id: voxel} qui l'a produit. Aucune mesure, aucune identité."""
+    if key:
+        M, off = f["rigid"] if f["rigid"] is not None else ((), ())
+        info = {**{k: f[k] for k in ("shift", "score", "method", "rigid_info", "cache")}, "vox": vox}
+        save(folder, f"follow@{key[:16]}", key, M=np.asarray(M, float), off=np.asarray(off, float),
+             info=np.array(json.dumps(info, default=lambda o: o.tolist())))  # nombres et tableaux numpy
+
+
+def load_follow(folder, key):
+    """{shift, score, method, rigid, rigid_info, cache, vox} ou None."""
+    z = load(folder, f"follow@{key[:16]}", key) if key else None
+    if z is None:
+        return None
+    info = json.loads(str(z["info"]))
+    return {**info, "shift": tuple(info["shift"]), "cache": {k: tuple(v) for k, v in info["cache"].items()},
+            "rigid": (z["M"], z["off"]) if z["M"].size else None}
+
+
 # --- gestion (panneau « Données ») : les dossiers viennent du serveur (séances ouvertes), jamais de la page ---
 
-GROUPS = {"volume": ("full",), "pool": ("reduced", "align"), "mip": ("mips",), "regles": ("organs_regles", "nodes_regles"),
+GROUPS = {"volume": ("full",), "pool": ("reduced", "align", "follow"), "mip": ("mips",), "regles": ("organs_regles", "nodes_regles"),
           "totalseg": ("organs_totalseg", "nodes_totalseg")}
 
 

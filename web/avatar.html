@@ -76,6 +76,7 @@
       <input type="range" id="org-a" min="5" max="100" value="45" aria-label="Opacité : organes"></div>
     <div class="layer"><label class="check"><input type="checkbox" id="lesv" checked> Lésions</label>
       <input type="range" id="lesv-a" min="5" max="100" value="55" aria-label="Opacité : lésions"></div>
+    <label class="check"><input type="checkbox" id="nd"> Suivies non détectées au seuil</label>
     <label class="check"><input type="checkbox" id="others"> Autres lésions détectées</label>
     <label class="check"><input type="checkbox" id="volr"> Volume TEP/CT</label>
     <details id="partsbox" hidden><summary>Structures</summary><div id="parts"></div></details>
@@ -122,7 +123,7 @@ const VS = `out vec3 vPos;
 void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 // Lancer de rayons dans les textures 3D, coordonnées objet = mm de la grille (x, y, z) ; la caméra peut être dans le volume
 const FS = `precision highp float; precision highp sampler3D;
-uniform sampler3D uPet, uCt, uBody, uLab; uniform sampler2D uPal, uLut, uSlice;
+uniform sampler3D uPet, uCt, uBody, uLab, uLabL; uniform sampler2D uPal, uLut, uSlice;
 uniform vec3 uSize, uCam, uSp, uFull; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
 uniform bool uSkin, uBone, uVol, uHasCt, uHasLab;
 uniform float uSkinA, uBoneA, uPos; uniform int uAxis;
@@ -134,12 +135,43 @@ vec3 grad(sampler3D t, vec3 p) {  // gradient en mm (espacement anisotrope pris 
               texture(t, p + vec3(0, 0, d.z)).r - texture(t, p - vec3(0, 0, d.z)).r) / uSp;
 }
 void add(inout vec4 acc, vec3 c, float a) { acc.rgb += (1.0 - acc.a) * a * c; acc.a += (1.0 - acc.a) * a; }
-int labAt(vec3 p) { return int(texture(uLab, p).r * 255.0 + 0.5); }
-vec3 labNormal(vec3 p, int id) {  // surface d'une structure : direction opposée aux voisins (3×3×3) de même étiquette
-  vec3 d = 1.5 * uSp / uSize, n = vec3(0.0);
-  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++)
-    if (labAt(p + vec3(x, y, z) * d) == id) n -= vec3(x, y, z);
-  return normalize(n / uSp + 1e-6);
+// Étiquettes lissées : les 8 voxels autour de p votent avec leur poids trilinéaire. La frontière d'une structure passe ainsi
+// entre les centres des voxels (surface continue) au lieu de suivre leurs faces (marches d'escalier), à moins d'un demi-voxel
+// de la segmentation, sans gonfler ni éroder : aucun flou appliqué aux données, une structure fine d'un voxel reste visible.
+void corners(vec3 p, out int ids[8], out float w[8]) {
+  ivec3 n = textureSize(uLab, 0);
+  vec3 q = p * vec3(n) - 0.5, f = fract(q);
+  ivec3 i0 = ivec3(floor(q));
+  for (int c = 0; c < 8; c++) {
+    ivec3 o = ivec3(c & 1, (c >> 1) & 1, (c >> 2) & 1);
+    ids[c] = int(texelFetch(uLab, clamp(i0 + o, ivec3(0), n - 1), 0).r * 255.0 + 0.5);
+    vec3 k = mix(1.0 - f, f, vec3(o));
+    w[c] = k.x * k.y * k.z;
+  }
+}
+int labAt(vec3 p) {  // structure majoritaire en p (0 : aucune)
+  if (texture(uLabL, p).r == 0.0) return 0;  // les 8 voisins sont vides : une seule lecture
+  int ids[8]; float w[8];
+  corners(p, ids, w);
+  int best = 0; float top = 0.0;
+  for (int a = 0; a < 8; a++) {
+    float s = 0.0;
+    for (int b = 0; b < 8; b++) if (ids[b] == ids[a]) s += w[b];
+    if (s > top) { top = s; best = ids[a]; }
+  }
+  return best;
+}
+float occ(vec3 p, int id) {  // part de la structure id en p, de 0 à 1, continue
+  int ids[8]; float w[8], s = 0.0;
+  corners(p, ids, w);
+  for (int c = 0; c < 8; c++) if (ids[c] == id) s += w[c];
+  return s;
+}
+vec3 labNormal(vec3 p, int id) {  // normale d'une structure : gradient (en mm) de sa part, continu lui aussi
+  vec3 d = uSp / uSize;
+  return normalize(vec3(occ(p + vec3(d.x, 0, 0), id) - occ(p - vec3(d.x, 0, 0), id),
+                        occ(p + vec3(0, d.y, 0), id) - occ(p - vec3(0, d.y, 0), id),
+                        occ(p + vec3(0, 0, d.z), id) - occ(p - vec3(0, 0, d.z), id)) / uSp + 1e-6);
 }
 vec3 pal(float v) { return texture(uLut, vec2((clamp(v, 0.0, 1.0) * 255.0 + 0.5) / 256.0, 0.5)).rgb; }  // palette de la page
 vec3 slice(vec3 mm) {  // pixel de la coupe : image /img de la page, en pleine résolution (ligne 0 en haut)
@@ -178,7 +210,11 @@ void main() {
         int id = labAt(p);
         if (id != prev && id > 0) {  // entrée dans une structure : surface éclairée (opacité dans l'alpha de la palette)
           vec4 c = texture(uPal, vec2((float(id) + 0.5) / 256.0, 0.5));
-          if (c.a > 0.0) add(acc, c.rgb * (0.25 + 0.75 * abs(dot(labNormal(p, id), rd))), c.a);
+          if (c.a > 0.0) {
+            float a = t - uStep, b = t;  // surface entre le pas précédent et celui-ci : dichotomie, éclairage sans grain
+            for (int j = 0; j < 4; j++) { float m = 0.5 * (a + b); if (labAt((uCam + rd * m) / uSize) == id) b = m; else a = m; }
+            add(acc, c.rgb * (0.25 + 0.75 * abs(dot(labNormal((uCam + rd * b) / uSize, id), rd))), c.a);
+          }
         }
         prev = id;
       }
@@ -243,7 +279,7 @@ const tex3 = (data, n, nearest) => {
   t.minFilter = t.magFilter = nearest ? THREE.NearestFilter : THREE.LinearFilter; t.needsUpdate = true;
   return t;
 };
-const U = { uPet: { value: tex3() }, uCt: { value: tex3() }, uBody: { value: tex3() }, uLab: { value: tex3(null, 0, true) },
+const U = { uPet: { value: tex3() }, uCt: { value: tex3() }, uBody: { value: tex3() }, uLab: { value: tex3(null, 0, true) }, uLabL: { value: tex3() },
             uPal: { value: new THREE.DataTexture(new Uint8Array(1024), 256, 1) }, uSize: { value: size }, uCam: { value: new THREE.Vector3() },
             uSp: { value: new THREE.Vector3() }, uStep: { value: 1 }, uCtLo: { value: 0 }, uCtStep: { value: 1 }, uSuvStep: { value: 0.1 },
             uVmax: { value: 10 }, uSkin: { value: true }, uBone: { value: true }, uVol: { value: false },
@@ -266,12 +302,13 @@ function setVolume(h, buf) {
   const [nz, ny, nx] = h.shape, N = nz * ny * nx, sp = h.spacing;  // spacing (z, y, x) en mm, voxels réduits
   let off = 4 + new DataView(buf).getUint32(0, true);
   const next = () => { const a = new Uint8Array(buf, off, N); off += N; return a; };
-  for (const k of ["uPet", "uCt", "uBody", "uLab"]) U[k].value.dispose();
+  for (const k of ["uPet", "uCt", "uBody", "uLab", "uLabL"]) U[k].value.dispose();
   U.uPet.value = tex3(next(), h.shape);
   U.uCt.value = h.ct ? tex3(next(), h.shape) : tex3();
   U.uBody.value = h.ct ? tex3(next(), h.shape) : tex3();
   const lab = h.organs === "ready" ? next() : null;
   U.uLab.value = tex3(lab, h.shape, true);
+  U.uLabL.value = tex3(lab, h.shape);  // mêmes étiquettes, lecture interpolée : nulle seulement si les 8 voxels voisins sont vides
   listParts(h, lab);
   const pal = U.uPal.value.image.data;
   for (const [id, o] of Object.entries(h.organes)) pal.set([...[1, 3, 5].map(i => parseInt(o.couleur.slice(i, i + 2), 16)), 0], 4 * id);  // alpha posé par sync
@@ -476,8 +513,12 @@ async function loadLesions() {
   const my = ++lesTok, others = $("others").checked;
   const mm = z => new THREE.Vector3((z[2] + 0.5) * full.x, (z[1] + 0.5) * full.y, (z[0] + 0.5) * full.z);
   const f1 = v => v.toFixed(1).replace(".", ",");  // nombres à la française, comme la page (module : pas de commun.js)
-  let refs = [], les = [], shapes = [], err = "";
+  let refs = [], les = [], shapes = [], err = "", hid = 0;
   try { refs = parent !== window && parent.refPeaks ? parent.refPeaks().filter(x => x.peak && x.l.status !== "exclu") : []; } catch {}  // carte du patient de la page (même origine)
+  if (!$("nd").checked) {  // suivies « non détectées au seuil » de la page (suivi appliqué) : masquées par défaut
+    const n = refs.length;
+    refs = refs.filter(x => parent.refState(x)[1] !== "nd"); hid = n - refs.length;
+  }
   try {
     if (others) {
       const qs = new URLSearchParams(location.search);
@@ -515,9 +556,10 @@ async function loadLesions() {
   const n = shapes.length;
   $("lesmsg").textContent = err || (n ? `${n} lésion${n > 1 ? "s" : ""} : ${Math.min(n, refs.length)} suivie(s)` + (others ? `, ${n - Math.min(n, refs.length)} autre(s)` : "")
     : others ? "Aucune lésion retenue dans la page principale." : "Aucune lésion suivie sur cette séance : cochez « Autres lésions détectées ».");
+  if (hid && !err) $("lesmsg").textContent += ` · ${hid} lésion${hid > 1 ? "s" : ""} suivie${hid > 1 ? "s" : ""} non détectée${hid > 1 ? "s" : ""} au seuil masquée${hid > 1 ? "s" : ""}.`;
   sync();  // opacité
 }
-$("others").onchange = loadLesions;
+$("others").onchange = $("nd").onchange = loadLesions;
 let refMarks = [];  // étiquettes des lésions suivies : { el, p (mm de la grille) }
 function lesRow(col, text, name, p, rad) {
   const li = document.createElement("li"), dot = document.createElement("i"), txt = document.createElement("span"), go = document.createElement("button");

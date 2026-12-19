@@ -186,6 +186,42 @@ def test_alignments_against_two_references_both_kept(env):
     assert calc_cache.load_align(env, k1) is None and not list((env / calc_cache.NAME).glob("align*"))
 
 
+def test_follow_alignment_kept_on_disk_and_reused_without_reference_ct(env, tmp_path):
+    """Suivi : le recalage d'une séance sur la référence est gardé dans le cache de la séance ; à la réouverture il sert sans
+    le CT de référence, sauf si une lésion a changé de voxel de référence (tout est alors recalculé)."""
+    from test_viewer import _get, _post, _server, _session
+    store.set_config(calc_cache=True)
+    ref, sp = tmp_path / "ref", (2.0, 2.0, 2.0)
+    ref.mkdir()
+    (ref / "f").write_bytes(b"x")
+    pat = lambda date: {"Identifiant": "PH-0001", "Naissance": "01/01/1950", "Date de l'examen": date}
+    state = State()
+    srv = _server(state)
+    try:
+        suv, ct, lab = _session((0, 0, 0), 8.0)
+        state.set(suv, sp, ct, pat("01/04/2026"), str(ref))
+        state.organs = (lab, {})
+        key = _post(srv, "/ref/define", {"lesions": [{"vox": [40, 45, 30]}]})["key"]
+        suv2, ct2, lab2 = _session((3, -4, 5), 6.0)
+
+        def reopen(ref_ct):
+            state.set(suv2.copy(), sp, ct2, pat("01/07/2026"), str(env))
+            state.organs, state._refct = (lab2, {}), (str(ref), ref_ct)
+            return json.loads(_get(srv, f"/follow?key={key}&thr=3")[1])
+        a = reopen(ct)
+        assert a["method"].startswith("squelette") and list((env / calc_cache.NAME).glob("follow@*.npz"))
+        b = reopen(None)  # CT de référence indisponible : sans le cache, le recalage retomberait sur les coordonnées DICOM
+        assert b == a and b["rows"]["L1"]["peak"] == [43, 41, 35]
+        assert _post(srv, "/ref/record", {"key": key}) == {"ok": True}  # suivi relu du cache : enregistrable comme un autre
+        m = store.load_map(key)
+        m["lesions"][0]["vox"] = [41, 45, 30]
+        store.save_map(key, m)
+        assert reopen(None)["method"].startswith("coordonnées")
+        assert calc_cache.delete(env, "pool") and not list((env / calc_cache.NAME).glob("follow@*"))
+    finally:
+        srv.shutdown()
+
+
 def test_old_full_volume_gets_its_recon_noted_on_pc(env, monkeypatch):
     """Volume complet écrit par une version sans le champ recon : le PC (réglage posé) le note d'après l'en-tête du fichier PET
     de référence ; la tablette sans réglage retrouve ensuite la même empreinte."""

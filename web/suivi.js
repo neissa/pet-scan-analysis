@@ -48,6 +48,15 @@ function refPeaks() {
     return { l, v, peak: exact || al[l.id] || null, approx: !exact && !!al[l.id] };  // approx : alignement de la liste, à confirmer
   });
 }
+// état d'une ligne de refPeaks() sur la séance affichée : [texte, classe] ; « nd » = non détectée au seuil de la page
+// (aussi lu par l'avatar 3D, qui masque ces lésions par défaut)
+function refState(r) {
+  const thr = parseFloat($("thr").value) || 0;
+  return lesStatus(r.l) === "exclu" ? ["exclue", ""]
+    : !r.peak ? ["non mesurée sur cette séance", ""]
+    : r.approx ? ["≈ position alignée", ""]
+    : lesionList.some(x => mmBetween(x.peak, r.peak) <= REF_MM) || (r.v && r.v.suv_max >= thr) ? ["détectée", ""] : ["non détectée au seuil", "nd"];
+}
 // infobulles des en-têtes de mesure (aussi dans index.html, texte d'aide du Suivi)
 const TIP_SULPEAK = "SULpeak : moyenne du SUL (SUV normalisé sur la masse maigre) dans la sphère de 1 cm³ la plus intense, mesure cible de PERCIST";
 const TIP_DREF = "Variation du SUVmax en % entre la dernière mesure et la séance de référence ; ligne CT d'une lésion marquée ganglion : variation de son petit axe";
@@ -57,12 +66,8 @@ function renderRefCard() {
   card.hidden = !fmap;
   $("refrerun").hidden = !frefsN;
   if (!fmap) return;
-  const thr = parseFloat($("thr").value) || 0;
   $("refn").textContent = `(${rp.length})`;
-  const state = r => lesStatus(r.l) === "exclu" ? ["exclue", ""]
-    : !r.peak ? ["non mesurée sur cette séance", ""]
-    : r.approx ? ["≈ position alignée", ""]
-    : lesionList.some(x => mmBetween(x.peak, r.peak) <= REF_MM) || (r.v && r.v.suv_max >= thr) ? ["détectée", ""] : ["non détectée au seuil", "nd"];
+  const state = refState;
   // en tête de la liste : non détectées d'abord (c'est ce qu'on ne verrait pas autrement), puis par nom
   const rows = rp.map(r => ({ ...r, s: state(r) })).sort((a, b) => (b.s[1] === "nd") - (a.s[1] === "nd") || a.l.name.localeCompare(b.l.name, "fr", { numeric: true }));
   $("reftbl").innerHTML = `<tr><th>Lésion</th><th>SUVmax</th><th title="${TIP_SULPEAK}">SULpeak</th><th>État</th><th><span class="vh">Actions</span></th></tr>` + rows.map(r =>
@@ -357,7 +362,15 @@ function goFollow(l) {
   const r = fres && fres.rows[l.id];
   if (r) gotoLesion(r); else if (!fres || fres.date === fmap.ref_date) gotoLesion({ peak: l.vox });
 }
-async function applyFollow(ask = true) {
+let followRun = null;  // un seul suivi à la fois : l'ouverture d'une séance le lance d'office, un bouton cliqué pendant ce temps s'y joint
+function applyFollow(ask = true) { return followRun || (followRun = applyFollow1(ask).finally(() => { followRun = null; })); }
+// Ouverture d'une séance d'un patient reconnu (organes prêts, jeton tok de watchOrgans) : suivi appliqué d'office, pour avoir
+// positions, mesures et état « détectée / non détectée au seuil » sans clic ; rien n'est enregistré dans la carte.
+async function autoFollow(tok) {
+  while (followRun) await followRun.catch(() => {});  // suivi de la séance précédente encore en cours
+  if (tok === orgToken && fkey && fmap && fmap.lesions.length && !fres) applyFollow(false);
+}
+async function applyFollow1(ask) {
   const key = $("frefs").value;
   if (!key || ask && !await ux2dConfirm(`Appliquer le suivi à cette séance ? Elle sera recalée sur les autres séances du patient, puis chaque lésion suivie y sera mesurée (au point où elle a été découverte si c'est cette séance, recentrée sinon).`,
                                         APPLY_DLG)) return;
@@ -382,6 +395,7 @@ async function applyFollow(ask = true) {
   }
   {
     if (r.error) { fsay(r.error, !r.cancelled); return; }
+    if (examDate() && r.date !== examDate()) return;  // une autre séance s'est ouverte pendant le calcul : résultat périmé
     fkey = key; fres = r;
     $("frecord").disabled = r.date === r.ref_date;
     fsay(`Recalage : ${r.method}, décalage (z ; y ; x) = ${r.shift_mm.map(fr).join(" ; ")} mm` +

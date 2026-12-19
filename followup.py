@@ -4,6 +4,7 @@ import base64
 
 import numpy as np
 
+import calc_cache
 import methods
 import relevance
 import store
@@ -83,7 +84,17 @@ def _follow(state, vol, key, thr, vmin, q=None):
     f = state.follow
     sp_ref = tuple(m.get("spacing") or spacing)
     regrid = not same_grid(sp_ref, spacing)
-    if not (f and f["key"] == key and f["vol"] is suv):  # recalage global une seule fois par séance et par référence
+    # Recalage gardé dans le cache disque de la séance (séance + CT choisi + référence + carte) : à la réouverture, le suivi
+    # se réapplique sans relire le CT de référence. Valable seulement si chaque lésion à recentrer y a son décalage, calculé
+    # depuis le même voxel de référence ; sinon tout est recalculé (sans CT de référence, une lésion ne serait pas raffinée).
+    fp_ref = calc_cache.fingerprint(m.get("folder"))
+    ck = calc_cache.align_key(state.fp(folder, (state.cts or {}).get("uid")), fp_ref and f"{fp_ref}|{key}") if date != m["ref_date"] else None
+    covered = lambda x: all(l["id"] in x["cache"] and x["vox"].get(l["id"]) == l.get("vox")
+                            for l in m["lesions"] if origin_of(l, date, False) is None)
+    if not (f and f["key"] == key and f["vol"] is suv and (not f.get("disk") or covered(f))):
+        hit = calc_cache.load_follow(folder, ck)
+        f = {"key": key, "vol": suv, "ct_ref": None, "disk": True, "saved": len(hit["cache"]), **hit} if hit and covered(hit) else None
+    if f is None:  # recalage global une seule fois par séance et par référence
         ct_ref = rig = rinfo = None
         if date == m["ref_date"]:
             shift, score, method = (0, 0, 0), None, "séance de référence"
@@ -110,6 +121,9 @@ def _follow(state, vol, key, thr, vmin, q=None):
                              sp_ref if regrid else None, _refs(state, vol, labels), f["rigid"], tick,
                              why=_why(state, vol, labels, q or {}), date=date, floor=_floor(state, vol, labels))
     state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
+    if ck and f.get("saved") != len(f["cache"]):
+        calc_cache.save_follow(folder, ck, f, {l["id"]: l.get("vox") for l in m["lesions"] if l["id"] in f["cache"]})
+        f["saved"] = len(f["cache"])
     skip = [np.array(x["vox"]) * spacing for x in m.get("ignores", []) if x["date"] == date]  # écartées par le lecteur à cette date
     kept = [n for n in new if not any(np.linalg.norm(np.array(n["peak"]) * spacing - p) <= 10 for p in skip)]
     new, total = kept, total - (len(new) - len(kept))
