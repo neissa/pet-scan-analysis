@@ -50,8 +50,8 @@ function refPeaks() {
 }
 // infobulles des en-têtes de mesure (aussi dans index.html, texte d'aide du Suivi)
 const TIP_SULPEAK = "SULpeak : moyenne du SUL (SUV normalisé sur la masse maigre) dans la sphère de 1 cm³ la plus intense, mesure cible de PERCIST";
-const TIP_DREF = "Variation du SUVmax en % entre la dernière mesure et la séance de référence";
-const TIP_DPREC = "Variation du SUVmax en % entre la dernière mesure et la précédente";
+const TIP_DREF = "Variation du SUVmax en % entre la dernière mesure et la séance de référence ; ligne CT d'une lésion marquée ganglion : variation de son petit axe";
+const TIP_DPREC = "Variation du SUVmax en % entre la dernière mesure et la précédente ; ligne CT d'une lésion marquée ganglion : variation de son petit axe";
 function renderRefCard() {
   const rp = refPeaks(), card = $("card-ref");
   card.hidden = !fmap;
@@ -283,15 +283,24 @@ function renderFollow() {
     `<span title="SUVmax${sul ? " / SULmax" : ""}">${n2(v.suv_max)}${sul ? " / " + n2(v.sul_max) : ""}</span>`, `${n2(v.sul_peak)}`,
     `<span title="Volume à 50 % du max local, au moins foie + 2 écarts-types (2,5 SUV sans foie)">${vol(v)}</span>${trend(v, p)}`, ctl(v), (gone ? "<b>absente</b> " : "") + alerts(v))}</td>`;
   const pct = (a, b) => a && b && b.suv_max >= 0.5 ? (a.suv_max - b.suv_max) / b.suv_max * 100 : null;
-  const dl = v => v == null ? `<td>${L5("—", "", "", "", "")}</td>` : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${L5(`${v > 0 ? "+" : ""}${v.toFixed(0)}`, "", "", "", "")}</td>`;
+  // Ganglion : évolution du petit axe au CT, seulement pour une lésion marquée ganglion et des mesures fiables aux deux dates
+  const sa = v => v && v.ct && !v.ct.why ? v.ct.short_mm : null;
+  const dn = (a, b) => {  // a : dernier petit axe mesuré, b : celui de la base ; couleur = repère visuel (≥ 5 mm et ≥ 20 %), pas un statut
+    if (a == null || b == null || !(b > 0)) return "";
+    const g = a - b, p = g / b * 100, big = Math.abs(g) >= 5 && Math.abs(p) >= 20, sg = g > 0 ? "+" : "";
+    return `<span${big ? ` class="${g > 0 ? "tr-up" : "tr-down"}"` : ' style="color:var(--label)"'} title="Petit axe du ganglion au CT : ${n1(b)} → ${n1(a)} mm (${sg}${fx(g, 1)} mm, ${sg}${p.toFixed(0)} %). Couleur et flèche si l'écart atteint 5 mm et 20 %.">${big ? (g > 0 ? "▲ " : "▼ ") : ""}${sg}${p.toFixed(0)} %</span>`;
+  };
+  const dl = (v, ct = "") => v == null ? `<td>${L5("—", "", "", ct, "")}</td>` : `<td class="${v > 25 ? "up" : v < -25 ? "down" : ""}">${L5(`${v > 0 ? "+" : ""}${v.toFixed(0)}`, "", "", ct, "")}</td>`;
   const iref = cols.findIndex(c => c.d === fmap.ref_date);  // dates triées : la référence n'est pas forcément la 1re
   $("ftbl").innerHTML = `<tr><th>Lésion</th>${cols.map(c => `<th>${esc(c.d)}</th>`).join("")}<th title="${TIP_DREF}">Δ % réf.</th><th title="${TIP_DPREC}">Δ % préc.</th><th><span class="vh">Actions</span></th></tr>` +
     fmap.lesions.map((l, i) => {
       const vs = cols.map(c => c.vals[l.id]), k = vs.map((v, j) => v ? j : -1).filter(j => j >= 0), last = vs[k[k.length - 1]];
+      const ss = l.ganglion ? vs.map(sa) : [], kn = ss.map((s, j) => s == null ? -1 : j).filter(j => j >= 0), ls = ss[kn[kn.length - 1]];
+      const nref = kn.length > 1 ? dn(ls, ss[iref] ?? ss[kn[0]]) : "", nprec = kn.length > 1 ? dn(ls, ss[kn[kn.length - 2]]) : "";
       const sub = [l.organe, l.ganglion ? (l.ganglion_auto ? "ganglion (auto, à confirmer)" : "ganglion") : "", l.since !== fmap.ref_date ? "depuis " + l.since : ""].filter(Boolean).join(" · ");
       return `<tr class="les${l.status === "exclu" ? " excl" : ""}" data-i="${i}" tabindex="0" title="${esc(l.note || "Aller à cette lésion")}">` +
         `<td>${L5(`<span class="nm" title="${esc(sub)}">${esc(l.name)}</span>`, `<span class="lab" title="${TIP_SULPEAK}">SULpeak</span>`, '<span class="lab">Volume</span>', '<span class="lab">CT</span>', '<span class="lab">Alertes</span>')}</td>` +
-        vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean), (l.absent || []).includes(cols[j].d))).join("") + dl(k.length > 1 ? pct(last, vs[iref] || vs[k[0]]) : null) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null) +
+        vs.map((v, j) => cell(v, vs.slice(0, j).reverse().find(Boolean), (l.absent || []).includes(cols[j].d))).join("") + dl(k.length > 1 ? pct(last, vs[iref] || vs[k[0]]) : null, nref) + dl(k.length > 1 ? pct(last, vs[k[k.length - 2]]) : null, nprec) +
         // Ganglion : bascule directe (même op que l'ancien « G » du menu ; le serveur pose ganglion_manuel)
         `<td class="ok"><button type="button" data-op="ganglion" aria-pressed="${!!l.ganglion}" aria-label="Ganglion : ${esc(l.name)}" title="${l.ganglion ? "Marquée ganglion (RECIST : petit axe) : cliquer pour retirer" : "Marquer comme ganglion (RECIST : petit axe)"}">Ganglion</button>` +
         `<button data-op="menu" class="ib" aria-haspopup="menu" title="Actions" aria-label="Actions de ${esc(l.name)}">☰</button></td></tr>`;
@@ -613,8 +622,8 @@ function renderCurves(a) {
     : `<p class="hint">Pas encore de date suivie : la courbe PERCIST apparaît à partir de la première date suivie (avis de statut).</p>`;
   // Lésions suivies : mesure choisie ; exclues (excrétion, contact) selon l'avis, ou retirées de la carte
   const met = fcurveMet, u2 = met === "ct" ? "mm" : met === "suv" ? "SUV" : fmap.unit;
-  const what = { sul: "SULpeak (repli SULmax)", suv: "SUVmax", ct: "diamètre CT, plus grand axe" }[met];
-  const val = p => !p ? null : met === "sul" ? (p.sul_peak ?? p.sul_max ?? null) : met === "suv" ? (p.suv_max ?? null) : (p.ct && !p.ct.why ? p.ct.long_mm : null);
+  const what = { sul: "SULpeak (repli SULmax)", suv: "SUVmax", ct: "diamètre CT, plus grand axe (petit axe pour un ganglion)" }[met];
+  const val = (p, l) => !p ? null : met === "sul" ? (p.sul_peak ?? p.sul_max ?? null) : met === "suv" ? (p.suv_max ?? null) : (p.ct && !p.ct.why ? (l.ganglion ? p.ct.short_mm : p.ct.long_mm) : null);
   const exc = l => {
     if (l.status === "exclu") return "exclue de la carte";
     const s = det.flatMap(x => x.exclues || []).find(t => t.startsWith(l.name + " (")); if (s) return s.slice(l.name.length + 2, -1);
@@ -622,9 +631,10 @@ function renderCurves(a) {
   };
   const all = fmap.lesions.map((l, i) => {
     const why = exc(l);
-    return { id: String(l.id), g: CURVE_G[i % 5], nom: l.name + (why ? ` (exclue : ${why})` : ""), c: why ? "var(--label-3)" : CURVE_C[i % 6], sh: CURVE_SH[i % 5],
+    const pa = met === "ct" && l.ganglion ? " (petit axe)" : "";
+    return { id: String(l.id), g: CURVE_G[i % 5], nom: l.name + pa + (why ? ` (exclue : ${why})` : ""), c: why ? "var(--label-3)" : CURVE_C[i % 6], sh: CURVE_SH[i % 5],
       dash: !!why, lw: why ? 1.5 : l.name === tgt ? 3.5 : 1.5,
-      pts: dates.map(d => { const v = val(valOf(d, l.id)); return v == null ? null : { v, tip: `${l.name} · ${d} : ${fnum(v)} ${u2}` }; }) };
+      pts: dates.map(d => { const v = val(valOf(d, l.id), l); return v == null ? null : { v, tip: `${l.name}${pa} · ${d} : ${fnum(v)} ${u2}` }; }) };
   });
   const vis = all.filter(s => !fcurveHidden.has(s.id));
   const leg = all.map(s => { const off = fcurveHidden.has(s.id); return `<button type="button" data-lid="${esc(s.id)}" aria-pressed="${!off}" class="${off ? "off" : ""}">` +

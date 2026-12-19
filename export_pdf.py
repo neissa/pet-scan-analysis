@@ -367,23 +367,37 @@ def _pct(a, b):
     return (a["suv_max"] - b["suv_max"]) / b["suv_max"] * 100 if a and b and b["suv_max"] >= 0.5 else None
 
 
+def _short(v):
+    """Petit axe au CT (mm) d'une mesure enregistrée ; None sans CT, sans diamètre enregistré ou si la mesure n'est pas fiable."""
+    ct = (v or {}).get("ct")
+    return ct["short_mm"] if ct and "why" not in ct else None
+
+
 def _table(pg, m, dates):
     """Tableau de suivi : une ligne par lésion, une colonne par date ; SUVmax · SULpeak, Δ % du SUVmax vs référence et vs
-    date précédente mesurée (comme le tableau de la page). Par blocs de 6 dates."""
+    date précédente mesurée (comme le tableau de la page). Lésion marquée ganglion : petit axe au CT et Δ % vs sa première
+    date mesurée. Par blocs de 6 dates."""
     order = list(dates)
     pg.text(f"Tableau de suivi ({len(order)} date(s) ; SUVmax · SULpeak ; Δ % du SUVmax vs référence et vs date précédente)",
             size=10, fontweight="bold", gap=0.05)
     pc = lambda v: "—" if v is None else f"{v:+.0f} %"
-    rows = []
+    rows, node = [], False  # une lésion marquée ganglion a un petit axe mesuré : troisième ligne dans ses cases, lignes plus hautes
     for l in m["lesions"]:
         vs = [(dates[d].get("values") or {}).get(l["id"]) for d in order]
         base = next((v for v in vs if v), None)  # référence, ou première date mesurée (nouvelle lésion)
+        ss = [_short(v) if l.get("ganglion") else None for v in vs]
+        i0 = next((i for i, s in enumerate(ss) if s), None)  # première date où le petit axe est mesuré
         cells, tones, prev = [], [], None
-        for v in vs:
+        for i, v in enumerate(vs):
             sym, tone = _trend(v, base) or ("", "black")
             cells.append("—" if not v else f"{sym + ' ' if sym else ''}{_f2(v.get('suv_max'))} · pk {_f2(v.get('sul_peak'))}" +
                          (" !" if v.get("flags") else "") + (" ‡" if v.get("retro") else "") +
                          f"\nréf {pc(_pct(v, vs[0]) if v is not vs[0] else None)} · préc {pc(_pct(v, prev))}")
+            if ss[i] is not None:
+                node = True
+                pa = f"{ss[i]:.1f}".replace(".", ",")
+                # sans « mm » (dans la légende) : la ligne tient dans une case à 6 dates
+                cells[-1] += f"\npa {pa}" + (f" · réf {pc((ss[i] - ss[i0]) / ss[i0] * 100)}" if i0 is not None and i != i0 else "")
             tones.append(tone)
             prev = v or prev
         rows.append((str(l["name"])[:22] + (" (exclue)" if l.get("status") == "exclu" else ""), cells, tones))
@@ -391,7 +405,7 @@ def _table(pg, m, dates):
         return pg.text("Aucune lésion suivie.", color="#555")
     for k in range(0, len(order), 6):
         cols = [d + (" *" if dates[d].get("provisoire") else "") for d in order[k:k + 6]]
-        ax = pg.axes(0.25 + 0.34 * (len(rows) + 1), w=W - 2 * M - 1.2, x=M + 1.2)
+        ax = pg.axes(0.25 + (0.46 if node else 0.34) * (len(rows) + 1), w=W - 2 * M - 1.2, x=M + 1.2)
         ax.axis("off")
         t = ax.table(cellText=[c[k:k + 6] for _, c, _ in rows], rowLabels=[n for n, _, _ in rows], colLabels=cols, loc="upper center",
                      cellLoc="center", bbox=[0, 0, 1, 1])
@@ -401,7 +415,8 @@ def _table(pg, m, dates):
             for j, tone in enumerate(tones[k:k + 6]):
                 t[i + 1, j].get_text().set_color(tone)
         pg.y += 0.15
-    pg.text("pk : SULpeak ; ! : drapeau (excrétion possible, contact, fenêtre) ; * : séance affichée, non enregistrée ; "
+    pg.text(("pa : petit axe au CT (mm) d'une lésion marquée ganglion, Δ % vs la première date où il est mesuré ; " if node else "") +
+            "pk : SULpeak ; ! : drapeau (excrétion possible, contact, fenêtre) ; * : séance affichée, non enregistrée ; "
             "‡ : lésion ajoutée à la carte après cette date, relue au même point (séance affichée, ou SUVmax de la liste de séances "
             "en version réduite), jamais comptée dans l'avis.", size=6.5, color="#555", gap=0.03)
     pg.text("Tendance vs référence (ou première date mesurée pour une nouvelle lésion), seuils PERCIST (≥ 30 % et ≥ 0,8 du SULpeak, "

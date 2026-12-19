@@ -70,3 +70,22 @@ def test_followup_pdf_dates_and_no_identity(n, ct):
     assert "Rapport de suivi" in texts and "Recherche uniquement" in texts and m["ref_date"] in texts
     # octets : chaînes longues seulement (4 chiffres peuvent apparaître par hasard dans un flux compressé)
     assert not any(s in texts or (len(s) > 5 and s.encode() in pdf) for s in SECRETS), [s for s in SECRETS if s in texts]
+
+
+def test_followup_pdf_node_short_axis():
+    """Lésion marquée ganglion : petit axe au CT et variation vs la première date mesurée dans le tableau ; rien pour une autre lésion
+    ni pour une mesure CT non fiable."""
+    import methods
+    from export_pdf import _short, followup_figures
+    from matplotlib.table import Table
+    m = _map(3)
+    m["lesions"][0]["ganglion"] = True
+    d = list(m["dates"])
+    for k in range(3):
+        m["dates"][d[k]]["values"]["L1"]["ct"] = {"long_mm": 20.0, "short_mm": 12.0 + 3 * k}  # 12, 15, 18 mm
+    m["dates"][d[1]]["values"]["L1"]["ct"] = {"why": "région fuyante"}
+    assert _short(None) is None and _short({}) is None and _short({"ct": None}) is None and _short({"ct": {"why": "x"}}) is None
+    figs = followup_figures(m, methods.avis(m, m["dates"]), None, None)
+    cells = [c.get_text().get_text() for f in figs for t in f.findobj(Table) for c in t.get_celld().values()]
+    pa = [line for c in cells for line in c.split("\n") if line.startswith("pa ")]
+    assert pa == ["pa 12,0", "pa 18,0 · réf +50 %"], pa  # L2 (mêmes diamètres, non ganglion) et la mesure non fiable : aucune ligne
