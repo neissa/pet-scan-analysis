@@ -100,7 +100,7 @@ export class Dragon {
       [window, "keydown", e => { if (KEYS.includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.keys.add(e.code); } }],
       [window, "keyup", e => this.keys.delete(e.code)],
       [window, "blur", () => { this.keys.clear(); this.firing = 0; }],
-      [cv, "pointerdown", e => { if (e.button === 0) this.firing = 1; }],
+      [cv, "pointerdown", e => { if (e.button === 0) { this.firing = 1; this.burst = this.t + 1; } }],  // appui bref (tactile) : 1 s de flammes quand même
       [cv, "pointerup", () => { this.firing = 0; }], [cv, "pointercancel", () => { this.firing = 0; }]];
     for (const [t, ev, f] of this.on) t.addEventListener(ev, f);
   }
@@ -177,7 +177,7 @@ export class Dragon {
     const p = this.p, dir = new V(0, 0, 1).applyQuaternion(g.quaternion);
     g.updateMatrixWorld(true);
     const mouth = g.localToWorld(this.mouth.clone());
-    p.acc += (this.firing || k("KeyF")) ? 260 * dt : 0;
+    p.acc += (this.firing || this.t < this.burst || k("KeyF")) ? 260 * dt : 0;
     for (; p.acc >= 1; p.acc--) {
       const i = p.next; p.next = (i + 1) % N; p.life[i] = 0;
       for (let a = 0; a < 3; a++) {
