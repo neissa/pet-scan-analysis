@@ -121,21 +121,8 @@ const say = (t, err) => { $("msg").textContent = t || ""; $("msg").classList.tog
 
 const VS = `out vec3 vPos;
 void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-// Lancer de rayons dans les textures 3D, coordonnées objet = mm de la grille (x, y, z) ; la caméra peut être dans le volume
-const FS = `precision highp float; precision highp sampler3D;
-uniform sampler3D uPet, uCt, uBody, uLab, uLabL; uniform sampler2D uPal, uLut, uSlice;
-uniform vec3 uSize, uCam, uSp, uFull; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
-uniform bool uSkin, uBone, uVol, uHasCt, uHasLab;
-uniform float uSkinA, uBoneA, uPos; uniform int uAxis;
-in vec3 vPos; out vec4 outColor;
-vec3 grad(sampler3D t, vec3 p) {  // gradient en mm (espacement anisotrope pris en compte)
-  vec3 d = uSp / uSize;
-  return vec3(texture(t, p + vec3(d.x, 0, 0)).r - texture(t, p - vec3(d.x, 0, 0)).r,
-              texture(t, p + vec3(0, d.y, 0)).r - texture(t, p - vec3(0, d.y, 0)).r,
-              texture(t, p + vec3(0, 0, d.z)).r - texture(t, p - vec3(0, 0, d.z)).r) / uSp;
-}
-void add(inout vec4 acc, vec3 c, float a) { acc.rgb += (1.0 - acc.a) * a * c; acc.a += (1.0 - acc.a) * a; }
-// Étiquettes lissées : les 8 voxels autour de p votent avec leur poids trilinéaire. La frontière d'une structure passe ainsi
+// (uLab, uLabL : étiquettes de la grille réduite, lecture au plus proche et interpolée ; partagé avec le rendu des lésions)
+const LABS = `// Étiquettes lissées : les 8 voxels autour de p votent avec leur poids trilinéaire. La frontière d'une structure passe ainsi
 // entre les centres des voxels (surface continue) au lieu de suivre leurs faces (marches d'escalier), à moins d'un demi-voxel
 // de la segmentation, sans gonfler ni éroder : aucun flou appliqué aux données, une structure fine d'un voxel reste visible.
 void corners(vec3 p, out int ids[8], out float w[8]) {
@@ -160,7 +147,22 @@ int labAt(vec3 p) {  // structure majoritaire en p (0 : aucune)
     if (s > top) { top = s; best = ids[a]; }
   }
   return best;
+}`;
+// Lancer de rayons dans les textures 3D, coordonnées objet = mm de la grille (x, y, z) ; la caméra peut être dans le volume
+const FS = `precision highp float; precision highp sampler3D;
+uniform sampler3D uPet, uCt, uBody, uLab, uLabL; uniform sampler2D uPal, uLut, uSlice;
+uniform vec3 uSize, uCam, uSp, uFull; uniform float uStep, uCtLo, uCtStep, uSuvStep, uVmax;
+uniform bool uSkin, uBone, uVol, uHasCt, uHasLab;
+uniform float uSkinA, uBoneA, uPos; uniform int uAxis;
+in vec3 vPos; out vec4 outColor;
+vec3 grad(sampler3D t, vec3 p) {  // gradient en mm (espacement anisotrope pris en compte)
+  vec3 d = uSp / uSize;
+  return vec3(texture(t, p + vec3(d.x, 0, 0)).r - texture(t, p - vec3(d.x, 0, 0)).r,
+              texture(t, p + vec3(0, d.y, 0)).r - texture(t, p - vec3(0, d.y, 0)).r,
+              texture(t, p + vec3(0, 0, d.z)).r - texture(t, p - vec3(0, 0, d.z)).r) / uSp;
 }
+void add(inout vec4 acc, vec3 c, float a) { acc.rgb += (1.0 - acc.a) * a * c; acc.a += (1.0 - acc.a) * a; }
+${LABS}
 float occ(vec3 p, int id) {  // part de la structure id en p, de 0 à 1, continue
   int ids[8]; float w[8], s = 0.0;
   corners(p, ids, w);
@@ -228,12 +230,14 @@ void main() {
   }
   outColor = acc;
 }`;
-// Une lésion : sa boîte, son cube SUV / SUVmax ; première surface à 50 % du max, ombrée par le gradient
+// Une lésion : sa boîte, son cube SUV / SUVmax ; première surface à 50 % du max, ombrée par le gradient. La partie de cette
+// surface située dans une structure segmentée (organe, os) est hachurée à la couleur de la structure : lésion à cheval lisible.
 const LVS = `uniform vec3 uCenter; out vec3 vPos;
 void main() { vPos = position + uCenter; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const LFS = `precision highp float; precision highp sampler3D;
-uniform sampler3D uTex; uniform vec3 uCam, uLo, uDim, uSp, uColor; uniform float uA;
+uniform sampler3D uTex, uLab, uLabL; uniform sampler2D uPal; uniform vec3 uCam, uLo, uDim, uSp, uColor, uSize; uniform float uA;
 in vec3 vPos; out vec4 outColor;
+${LABS}
 void main() {
   vec3 rd = normalize(vPos - uCam), inv = 1.0 / rd, t0 = (uLo - uCam) * inv, t1 = (uLo + uDim - uCam) * inv;
   vec3 tn3 = min(t0, t1), tf3 = max(t0, t1), d = uSp / uDim;
@@ -244,7 +248,9 @@ void main() {
     vec3 g = vec3(texture(uTex, p + vec3(d.x, 0, 0)).r - texture(uTex, p - vec3(d.x, 0, 0)).r,
                   texture(uTex, p + vec3(0, d.y, 0)).r - texture(uTex, p - vec3(0, d.y, 0)).r,
                   texture(uTex, p + vec3(0, 0, d.z)).r - texture(uTex, p - vec3(0, 0, d.z)).r) / uSp;
-    outColor = vec4(uColor * (0.3 + 0.7 * abs(dot(normalize(g + 1e-6), rd))), uA);
+    int id = labAt((uCam + rd * t) / uSize);
+    vec3 col = id > 0 && mod(gl_FragCoord.x + gl_FragCoord.y, 10.0) < 4.0 ? texture(uPal, vec2((float(id) + 0.5) / 256.0, 0.5)).rgb : uColor;
+    outColor = vec4(col * (0.3 + 0.7 * abs(dot(normalize(g + 1e-6), rd))), uA);
     return;
   }
   discard;
@@ -503,7 +509,7 @@ function lesMesh(s, p) {  // p : pic (mm de la grille) ; renvoie { mesh, centre,
   const lo = new THREE.Vector3(s.lo[2] * full.x, s.lo[1] * full.y, s.lo[0] * full.z), centre = lo.clone().addScaledVector(dim, 0.5);
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(dim.x, dim.y, dim.z), new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader: LVS, fragmentShader: LFS, side: THREE.BackSide, transparent: true, depthTest: false, depthWrite: false,
-    uniforms: { uTex: { value: tex3(s.data, s.shape) }, uCam: U.uCam, uLo: { value: lo }, uDim: { value: dim }, uSp: { value: full },
+    uniforms: { uTex: { value: tex3(s.data, s.shape) }, uCam: U.uCam, uLab: U.uLab, uLabL: U.uLabL, uPal: U.uPal, uSize: U.uSize, uLo: { value: lo }, uDim: { value: dim }, uSp: { value: full },
                 uColor: { value: color }, uCenter: { value: centre }, uA: { value: 1 } } }));
   mesh.position.copy(centre);
   return { mesh, centre, rad: Math.max(dim.x, dim.y, dim.z) / 2 };
@@ -545,7 +551,7 @@ async function loadLesions() {
     mesh.renderOrder = x ? 2 : 1; mesh.userData.k = x?.approx ? 0.6 : 1; lesG.add(mesh);  // après le volume, toujours visibles
     const name = x ? x.l.name : `${i - refs.length + 1}`;
     const text = (x ? name : `${name}.`) + (s.suv_max != null ? ` · SUVmax ${f1(s.suv_max)}` : "") + (l ? ` · ${f1(l.mtv_ml)} mL` : "") +
-                 (l?.organe ? ` · ${l.organe}` : "") + (x?.approx ? " · position alignée" : "") + (!s.data ? " · contour non délimitable (cube)" : s.pct > 50 ? ` · contour à ${s.pct} % du max` : "");
+                 (s.dans?.length ? " · " + s.dans.map(([nom, p]) => `${p} % dans ${nom}`).join(", ") : l?.organe ? ` · ${l.organe}` : "") + (x?.approx ? " · position alignée" : "") + (!s.data ? " · contour non délimitable (cube)" : s.pct > 50 ? ` · contour à ${s.pct} % du max` : "");
     $("les").append(lesRow(s.couleur || "#888888", text, name, centre, rad));
     if (!x) return;
     const el = document.createElement("span");

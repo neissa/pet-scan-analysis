@@ -1236,7 +1236,13 @@ def test_avatar_shapes_half_local_max():
         (c,) = json.loads(body[4:4 + n])
         got[:] = False
         got[tuple(slice(l, l + m) for l, m in zip(c["lo"], c["shape"]))] = np.frombuffer(body[4 + n:], np.uint8).reshape(c["shape"]) >= 128
-        assert c["pct"] == 60 and (got == want).all()  # surface au seuil retenu, toujours à 128 dans le cube
+        assert c["pct"] == 60 and (got == want).all() and c["dans"] == []  # surface au seuil retenu, toujours à 128 dans le cube
+        lab = np.zeros(suv.shape, np.uint8)
+        lab[:, :, :13] = 4  # foie : un bras du L (4 × 10 × 3 voxels sur 204) y est, l'autre non
+        state.organs = (lab, {})
+        body = _get(srv, "/avatar/shapes?p=11,11,11,0")[1]
+        n = int.from_bytes(body[:4], "little")
+        assert json.loads(body[4:4 + n])[0]["dans"] == [["Foie", 59]]  # lésion à cheval : part dans l'organe
         for bad in ("1,2,3", "1,2,3,99", "x", ";".join(["1,1,1,0"] * 201)):
             assert _get(srv, "/avatar/shapes?p=" + bad)[0] == 400, bad
     finally:

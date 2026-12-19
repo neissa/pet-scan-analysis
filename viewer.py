@@ -183,7 +183,8 @@ def avatar_data(state, vol):
 def avatar_shapes(state, vol, q):
     """Formes des lésions de l'avatar 3D. p = « z,y,x,r;… » (voxels pleine résolution, r : rayon du max local en mm), au plus
     200 ; en-tête JSON comme `avatar_data` (par point : SUVmax, couleur de ce SUVmax dans la palette et la fenêtre de la page,
-    coin et forme du cube de `lesion_shape`, seuil retenu `pct`, None si non délimitable) puis les cubes uint8.
+    coin et forme du cube de `lesion_shape`, seuil retenu `pct`, None si non délimitable ; `dans` : part en % du volume dessiné
+    dans les structures segmentées) puis les cubes uint8.
     ValueError si p est invalide."""
     suv, spacing = vol[:2]
     pts = [[int(c) for c in p.split(",")] for p in q.get("p", "").split(";") if p]
@@ -191,6 +192,7 @@ def avatar_shapes(state, vol, q):
         raise ValueError("points invalides")
     org = state.organs
     labels = org[0] if org is not None and state.vol is vol and org[0].shape == suv.shape else None
+    shown_lab, names, _ = totalseg.shown(org) if labels is not None else (None, {}, ())
     lut, vmax = _lut(_cmap(q, "jet")), _vmax(q) or 10.0
     heads, cubes = [], []
     for *pos, r in pts:
@@ -198,7 +200,11 @@ def avatar_shapes(state, vol, q):
         if top is not None and top <= 0 and labels is not None:  # point posé dans un organe physiologique : mesuré quand même
             top, lo, cube, pct = lesion_shape(suv, spacing, pos, None, r)
         color = None if top is None else "#%02x%02x%02x" % tuple(lut[int(min(max(top / vmax, 0), 1) * 255)])
-        heads.append({"suv_max": top, "couleur": color, "lo": lo, "shape": None if cube is None else list(cube.shape), "pct": pct})
+        dans = []  # part du volume dessiné dans chaque structure affichée (≥ 5 %, les deux premières) : [nom, %]
+        if cube is not None and labels is not None:
+            n = np.bincount(shown_lab[tuple(slice(a, a + m) for a, m in zip(lo, cube.shape))][cube >= 128])
+            dans = [[names[i][0], int(round(100 * n[i] / n.sum()))] for i in np.argsort(-n) if i and i in names and n[i] >= 0.05 * n.sum()][:2]
+        heads.append({"suv_max": top, "couleur": color, "lo": lo, "shape": None if cube is None else list(cube.shape), "pct": pct, "dans": dans})
         if cube is not None:
             cubes.append(cube.tobytes())
     head = json.dumps(heads).encode()
