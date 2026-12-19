@@ -120,15 +120,17 @@ async function srsAddFolder(direct = false) {
   const f = $("sfolder").value.trim();
   if (!f) return srsSay("Choisissez un dossier (clic dans le champ) ou saisissez son chemin, puis « Ajouter des séances ».", true);
   let r = {};
-  if (!direct) {  // un gros disque peut demander plusieurs secondes (en-têtes DICOM de chaque sous-dossier)
+  if (!direct) {
+    // travail enregistré dans ce dossier : cherché et proposé d'abord, avant de parcourir les séances (un dossier inconnu répond une erreur, redite par /subdirs)
+    const w = await post("/work/load", { folder: f }).catch(() => ({}));
+    const file = await workPick(w.travaux || [], "Ce dossier contient le travail enregistré");
+    if (file) { $("sfolder").value = ""; return workOpen({ folder: f, file }); }
+    // un gros disque peut demander plusieurs secondes (en-têtes DICOM de chaque sous-dossier)
     const m = "Recherche des séances dans le dossier…";
     busy("subdirs", m); srsSay(m); $("srs-add").disabled = true;
     r = await getJson("/subdirs?folder=" + encodeURIComponent(f)).catch(() => ({ error: OFFLINE }))
       .finally(() => { busy("subdirs", ""); $("srs-add").disabled = false; });
     if (r.error) return srsSay(r.error, true);
-    // travail enregistré dans ce dossier : proposé à l'ouverture
-    const file = await workPick(r.travaux, "Ce dossier contient le travail enregistré");
-    if (file) { $("sfolder").value = ""; return workOpen({ folder: r.folder, file }); }
   }
   if (!direct && !r.error && r.dirs.length && !r.single) {  // single : tep + ct du même examen = une séance
     // un examen = un patient + une date : le TEP et son CT rangés dans deux sous-dossiers ne font qu'une ligne (le dossier du TEP est ajouté)
