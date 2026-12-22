@@ -17,14 +17,17 @@ L2 = [20, 45, 62]     # 5,5 SUV, à 4 mm de la vessie (50 SUV)
 
 
 def test_pool_read_is_exact_only_at_a_measured_peak():
-    """Un point cliqué, replacé ou ramené par le recalage est lu à ≤ 12 mm, comme la mesure ; seul un pic mesuré se lit tel quel."""
+    """Un point choisi par le lecteur (clic, « replacer ici ») se lit à son pic MESURÉ, organes physiologiques exclus : jamais la
+    vessie voisine. Seul un voxel ramené par le recalage est cherché à ≤ 12 mm."""
     state = State()
     _ouvrir(state, D1)
     a_cote = [L1[0], L1[1], L1[2] + 2]                                  # clic à 4 mm du pic de L1 (8 SUV), dans la lésion (6,4)
-    key = _carte(state, a_cote, L2)
+    pres = [L2[0], L2[1] + 1, L2[2]]                                    # clic à 1 voxel du pic de L2, à 4 mm de la vessie
+    key = _carte(state, a_cote, pres)
     m = store.load_map(key)
     assert m["lesions"][0]["vox"] == L1 and m["lesions"][0]["seen"] == {D1: a_cote}
-    m["lesions"].append({**m["lesions"][0], "id": "L3", "since": D2, "seen": {D2: L1}, "vox": [L1[0], L1[1] + 2, L1[2]]})   # ajoutée d'une autre séance
+    assert m["lesions"][1]["vox"] == L2 and m["lesions"][1]["seen"] == {D1: pres} and m["lesions"][1]["pic"] == {D1: L2}
+    m["lesions"].append({**m["lesions"][0], "id": "L3", "since": D2, "seen": {D2: L1}, "pic": {D2: L1}, "vox": [L1[0], L1[1] + 2, L1[2]]})   # ajoutée d'une autre séance
     store.save_map(key, m)
     suv, ct, _ = _seance()
     state.series.add("refA", pre=(suv, SP, ct, _pat(D1)))
@@ -32,8 +35,18 @@ def test_pool_read_is_exact_only_at_a_measured_peak():
     try:
         lu = lambda: {i: r[0] for i, r in followup._srs_reads(state, store.load_map(key))[D1][1].items()}
         assert lu() == pytest.approx({"L1": 8.0, "L2": 5.5, "L3": 8.0}, abs=0.06)   # L2 : pic mesuré, jamais la vessie voisine
+        assert followup._srs_reads(state, store.load_map(key))[D1][1]["L2"][2].tolist() == pres   # la vignette reste centrée sur le clic
         assert _maj(state, "place", key, id="L2", vox=[L2[0], L2[1], L2[2] + 1])["ok"]          # « replacer ici », à 2 mm
-        assert lu()["L2"] > 20                                          # comme la mesure à ce point : le plus chaud à ≤ 12 mm
+        m = store.load_map(key)
+        assert m["lesions"][1]["vox"] == [L2[0], L2[1], L2[2] + 1] and m["lesions"][1]["pic"] == {D1: L2}
+        assert lu()["L2"] == pytest.approx(5.5, abs=0.06)               # replacée : son pic mesuré, pas la vessie à ≤ 12 mm
+        assert _maj(state, "merge", key, id="L3", into="L1")["ok"]      # fusion : le point repris de L3 garde son pic mesuré
+        m = store.load_map(key)
+        assert m["lesions"][0]["seen"] == {D1: a_cote, D2: L1} and m["lesions"][0]["pic"] == {D1: L1, D2: L1}
+        for l in m["lesions"]:                                          # carte d'avant le champ `pic` : voxel mémorisé de la référence
+            del l["pic"]
+        store.save_map(key, m)
+        assert lu() == pytest.approx({"L1": 8.0, "L2": 5.5}, abs=0.06)
     finally:
         state.series.reset()
 

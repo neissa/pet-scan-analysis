@@ -456,10 +456,11 @@ def test_reference_map_follow_three_dates_excretion_new_fixation_and_deletion():
         d = a["details"]                                   # L3 retenue le 01/09 = nouvelle lésion
         assert [x["statut"] for x in d] == ["MMS", "PMP"] and d[1]["nouvelles"] == ["L3"], a
         assert [(s["de"], s["a"]) for s in a["sequence"]] == [("01/04/2026", "01/07/2026"), ("01/07/2026", "01/09/2026")] and a["derniere"]["a"] == "01/09/2026"
-        assert _post(srv, "/ref/update", {"key": key, "op": "add", "vox": [40, 45, 30], "pending": True})["ok"]   # plus de statut « à valider » : ignoré
+        r = _post(srv, "/ref/update", {"key": key, "op": "add", "vox": [40, 45, 30], "pending": True})   # plus de statut « à valider » : ignoré
         m = json.loads(_get(srv, f"/ref?key={key}")[1])
-        assert m["lesions"][-1]["status"] == "valide"
+        assert r["ok"] and m["lesions"][-1]["status"] == "valide"
         assert m["lesions"][-1]["seen"] == {"01/09/2026": [40, 45, 30]}   # voxel exact de la séance d'ajout : vignette fidèle
+        assert m["lesions"][-1]["pic"] == {"01/09/2026": r["measure"]["peak"]}   # et pic mesuré autour : valeur lue par la liste des séances
         assert _post(srv, "/ref/update", {"key": key, "op": "remove", "id": m["lesions"][-1]["id"]})["ok"]
         assert d[0]["exclues"] == ["vessie ? (excrétion possible)"] and d[1]["cible"] == ["rate", 4.0]
         assert all("ct" in m["dates"][x]["values"]["L1"] for x in m["dates_sorted"])          # diamètre CT enregistré par date
