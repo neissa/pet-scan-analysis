@@ -83,6 +83,16 @@ def test_excluded_zone_read_from_flags():
     assert score({**TISSU, "flags": [EXCL_BONE]}, CTX)["classe"] == "haute"
 
 
+def test_stored_input_replays_the_same_score_and_known_reasons():
+    from petscan import EXCL_EDGE
+    pire = {**TISSU, "suv_max": 40.0, "organe": "dans Vessie", "exclu": EXCL_EDGE, "flags": ["volume limité à la fenêtre"], "name": "Jean Exemple"}
+    for les, ctx in ((TISSU, CTX), (pire, {**CTX, "hu": -900.0, "excretion": True, "ganglion": True}), ({**TISSU, "sul_max": 0.5}, CTX), (TISSU, None)):
+        e = json.loads(json.dumps(relevance.entree(les, ctx)))
+        assert score(**e) == score(les, ctx) and "name" not in e["lesion"]
+        assert set(relevance.motifs(score(les, ctx)["criteres"])) <= set(relevance.MOTIFS)
+    assert set(relevance.motifs(score({**pire, "sul_max": 0.5}, {**CTX, "hu": -900.0, "excretion": True})["criteres"])) == set(relevance.MOTIFS)
+
+
 def test_mean_without_max_does_not_crash():
     les = {k: v for k, v in TISSU.items() if k != "suv_max"}
     assert score(les, CTX)["classe"] == "haute"

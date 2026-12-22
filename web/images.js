@@ -363,7 +363,7 @@ function toggleDet(l) {
 // « tr. 41 · 01/04/2026 » : coupe axiale (à partir de 1) et date de la séance où la lésion suivie a été découverte (comme tracking.origin_info)
 function originTxt(l) {
   const d = l && (Object.keys(l.seen || {})[0] || (fmap && fmap.ref_date)), p = d && ((l.seen || {})[d] || (fmap && d === fmap.ref_date ? l.vox : null));
-  return p ? `tr. ${p[0] + 1} · ${esc(d)}` : "";
+  return p ? `tr. ${+p[0] + 1} · ${esc(d)}` : "";
 }
 const originTag = t => t ? `<br><small title="Séance et coupe axiale où la lésion a été découverte">${t}</small>` : "";  // mention « tr. 41 · date » sous un nom
 // ✓ : chaque lésion suivie à position exacte (pas approx) prend le point le plus proche d'elle, s'il est à ≤ mm ; un point n'est ✓

@@ -1,5 +1,6 @@
 // --- Suivi multi-dates : carte de référence du patient (côté serveur, pseudonymisée), mesurée à chaque séance ---
 let fkey = null, fmap = null, fres = null, refSeen = {};  // refSeen : mesures prises à l'ajout, par date puis lésion  // référence choisie, sa carte, dernier suivi appliqué à cette séance
+const setKey = k => { if (k !== fkey) refSeen = {}; fkey = k; };  // autre patient : ses « L1 » ne reprennent pas les mesures du précédent
 async function loadRefs() {
   const r = await getJson("/refs");
   fres = null; $("frecord").disabled = true; $("fmsg").textContent = "";
@@ -12,7 +13,7 @@ async function loadRefs() {
     : c ? `Patient reconnu : ${c.n} lésion(s) suivie(s), depuis le ${c.ref_date}.`
     : r.refs.length ? "Aucun suivi reconnu pour ce patient : choisissez-en un dans la liste (même patient) ou ajoutez-lui des lésions."
     : "Aucune lésion suivie : cliquez Suivre sur des points de l'onglet Fixations, sur n'importe quelle séance.";
-  fkey = r.current;
+  setKey(r.current);
   await showMap();
 }
 async function showMap() {
@@ -127,14 +128,14 @@ async function addRef(l) {
   await loadRefs(); loadData();
   if (kept && kept.key === fkey) { fres = kept; $("frecord").disabled = kept.date === kept.ref_date; }  // le suivi appliqué reste valable
   if (r.measure && fmap) { keepSeen(fmap.lesions[fmap.lesions.length - 1].id, r.measure); renderRefs(); }
-  toast("Point ajouté aux lésions suivies.");
+  toast("Point ajouté aux lésions suivies.", { ok: true });
 }
 // le point détecté est une lésion déjà suivie (position alignée décalée, lésion étalée) : son voxel sur cette séance est mémorisé
 async function attachRef(l, les) {
   const r = await refUpdate("place", { id: les.id, vox: l.peak });
   if (r.error) return fsay(r.error, true);
   await reloadMap(les.id, r.measure);
-  toast(`Point rattaché à ${les.name}.`);
+  toast(`Point rattaché à ${les.name}.`, { ok: true });
 }
 // --- Parcours guidé du suivi : chaque étape est « fait », « en cours » ou « bloquée » (avec sa raison), d'après les données déjà chargées ---
 let frefsN = 0, flocked = false;  // nombre de références et verrou, lus dans /refs
@@ -192,7 +193,7 @@ async function revAct(op) {
     const r = await post("/ref/update", body);
     if (r.error) return toast(r.error);
     await reloadMap(op === "place" ? st.id : undefined, r.measure);
-    if (rev2.i === rev2.steps.length - 1) { toast("Revue terminée."); revShow(rev2.i); } else await revShow(rev2.i + 1);
+    if (rev2.i === rev2.steps.length - 1) { toast("Revue terminée.", { ok: true }); revShow(rev2.i); } else await revShow(rev2.i + 1);
   } finally { if (rev2) rev2.busy = false; }
 }
 $("revstart").onclick = revStart;
@@ -264,6 +265,7 @@ function renderSteps() {
 // Une ligne par lésion, une colonne par date (référence, dates enregistrées, puis cette séance si elle n'est pas enregistrée) ;
 // variation du SUVmax en % par rapport à la référence et à la date précédente (dernière colonne mesurée).
 function renderFollow() {
+  renderFixBar();
   if (!fmap) { $("ftbl").innerHTML = ""; $("fnew").replaceChildren(); $("fcurves").replaceChildren(); return; }
   const cols = fmap.dates_sorted.map(d => ({ d, vals: fmap.dates[d].values || {} }));
   if (fres && !fmap.dates[fres.date]) cols.push({ d: fres.date + " (cette séance)", vals: fres.rows, cur: true });
@@ -324,21 +326,65 @@ function renderFollow() {
     tr.onkeydown = e => { if (e.key === "Enter" && e.target === tr) goFollow(l); };
   }
   $("fnew").replaceChildren(...(fres ? fres.new : []).map(n => {
-    const row = el("div", null, "mrow" + (n.exclu ? " nexcl" : "")), rel = el("span", REL[n.pertinence_classe], `rel-${n.pertinence_classe}`), acts = el("span", null, "acts");
+    const row = el("div", null, "mrow" + (n.exclu ? " nexcl" : "")), txt = el("span", null, "txt"), rel = el("span", REL[n.pertinence_classe], `rel-${n.pertinence_classe}`), acts = el("span", null, "acts");
+    const quoi = `nouvelle fixation SUVmax ${n2(n.suv_max)}`, prop = n.pertinence_proposition, revoir = n.decision === "revoir";
     rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
-    row.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : fx(n.vol_ml, 1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), acts);
+    txt.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : fx(n.vol_ml, 1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), " ", el("span", `Proposé : ${PROPOSE[prop]}`, "prop"), revoir ? el("b", " Votre décision : à revoir") : "");
+    row.append(txt, acts);
+    // la proposition de l'appli et la décision du lecteur restent deux choses distinctes : rien n'est décidé sans un clic par fixation
+    const ok = el("button", "Accepter la proposition"), rv = el("button", "À revoir");
+    ok.title = `Accepter : ${PROPOSE[prop]}, puis fixation suivante`; ok.disabled = revoir && prop === "revoir"; ok.onclick = () => decideFix(n, prop, true);
+    ok.setAttribute("aria-label", `Accepter la proposition (${PROPOSE[prop]}) : ${quoi}`);
+    rv.title = revoir ? "Annuler « à revoir »" : "Garder dans la liste, à revoir, puis fixation suivante"; rv.onclick = () => decideFix(n, revoir ? "annuler" : "revoir");
+    rv.setAttribute("aria-pressed", String(revoir)); rv.setAttribute("aria-label", `À revoir : ${quoi}`);
+    acts.append(ok, rv);
     for (const [t, i, f] of [["Voir", "eye-line", () => gotoLesion(n)], ["Évolution", "line-chart-line", () => evoPoint(n.peak, "Nouvelle fixation")],
-                             ["Valider", "check-line", () => addLesion(n.peak)], ["Ignorer", "indeterminate-circle-line", async () => {
-                              const r = await refUpdate("ignore", { vox: n.peak });
-                              if (r.error) return fsay(r.error, true);
-                              fres.new.splice(fres.new.indexOf(n), 1); renderFollow(); }]]) {
+                             ["Suivre", "check-line", () => decideFix(n, "suivre")], ["Écarter", "indeterminate-circle-line", () => decideFix(n, "ecarter")]]) {
       const b = el("button", null, "ib"); b.dataset.act = i; b.title = t; b.innerHTML = ico(i); b.onclick = f;
       acts.append(b);
-      b.setAttribute("aria-label", `${t} : nouvelle fixation SUVmax ${n2(n.suv_max)}`);
+      b.setAttribute("aria-label", `${t} : ${quoi}`);
     }
     return row;
   }));
   navSync("new", fres ? fres.new : []);
+}
+// --- Revue des nouvelles fixations : l'appli propose, le lecteur décide une fixation à la fois ; la décision est gardée dans la carte ---
+const PROPOSE = { suivre: "suivre", ecarter: "écarter", revoir: "à revoir" };  // relevance.PROPOSITIONS
+const fixBar = el("div"); fixBar.hidden = true;
+fixBar.innerHTML = `<p class="hint"></p>` + aide("revue-fix", "« Proposé » est le résultat de règles tirées de critères publiés (détail au survol de la classe) : ce n'est ni une probabilité ni un avis médical, et rien n'est décidé sans vous. " +
+  "« Accepter la proposition » l'applique à cette seule fixation, puis passe à la suivante ; « Suivre », « Écarter » et « À revoir » permettent un autre choix. " +
+  "Une fixation à revoir reste dans la liste ; une fixation écartée n'est plus listée à cette date. Chaque décision est gardée dans la carte du patient avec la proposition du moment.", "Comment revoir les fixations");
+$("fnew").before(fixBar);
+function renderFixBar() {
+  const L = fmap && fres ? fres.new : [], n = L.filter(x => !x.decision).length, tot = fres ? fres.new_total : 0;
+  fixBar.hidden = !L.length && !(fmap && tot);
+  fixBar.firstChild.textContent = `${pl(n, "restante")} · ${L.length} sur ${pl(tot, "nouvelle")} ${tot > 1 ? "fixations" : "fixation"}` +
+    (tot > L.length ? " : réappliquez le suivi pour lister la suite" : "");
+}
+let fixBusy = false, fixAt = 0;
+async function decideFix(n, d, accepte = false) {  // d : suivre, ecarter, revoir, ou annuler (revient sur « à revoir »)
+  if (fixBusy || performance.now() - fixAt < 400) return;  // double clic : la fixation suivante a déjà pris la place de celle-ci
+  const run = fres, i = run.new.indexOf(n), focus = $("fnew").contains(document.activeElement);
+  fixBusy = true;
+  try {
+    const r = d === "suivre" ? await refUpdate("add", { vox: n.peak, accepte }) : d === "annuler" ? await refUpdate("unignore", { vox: n.peak })
+      : await refUpdate("ignore", { vox: n.peak, verdict: d, accepte });
+    if (r.error) return fsay(r.error, true);
+    if (d === "revoir") n.decision = d; else if (d === "annuler") delete n.decision; else { run.new.splice(i, 1); run.new_total--; }
+    if (d === "suivre") {  // mesurée par le serveur au point : pas de nouveau suivi
+      run.rows[r.id] = r.measure;
+      await showMap(); loadData();
+    } else if (fres === run) renderFollow();
+    fsay(`Fixation SUVmax ${n2(n.suv_max)} : ${{ suivre: `suivie (${r.id})`, ecarter: "écartée", revoir: "à revoir", annuler: "décision annulée" }[d]}.`);
+    if (fres === run && d !== "annuler") nextFix(d === "revoir" ? i + 1 : i, focus);  // sinon : une autre séance s'est ouverte entre-temps
+  } finally { fixBusy = false; fixAt = performance.now(); }
+}
+// fixation suivante sans décision (à partir du rang i, puis depuis le début) ; focus sur « Voir », jamais sur « Accepter »
+function nextFix(i, focus) {
+  const L = fres.new, k = L.findIndex((n, j) => j >= i && !n.decision), t = k >= 0 ? k : L.findIndex(n => !n.decision);
+  if (t < 0) return announce("Toutes les fixations listées ont une décision.");
+  navTo("new", t);
+  if (focus) $("fnew").children[t].querySelector('[data-act="eye-line"]').focus({ preventScroll: true });
 }
 // Menu « burger » d'une lésion suivie : toutes ses actions (le tableau ne garde qu'un bouton par ligne)
 function rowMenu(l, btn) {
@@ -347,7 +393,7 @@ function rowMenu(l, btn) {
   const items = [["evo", "line-chart-line", "Évolution (images alignées)"], ["name", "pencil-line", "Renommer"], ["note", "file-edit-line", "Note libre"],
                  ["status", l.status === "exclu" ? "check-line" : "indeterminate-circle-line", l.status === "exclu" ? "Valider" : "Exclure"],
                  ...fmap.lesions.filter(x => x.id !== l.id).map(x => [`merge:${x.id}`, "", `Doublon : fusionner dans ${x.name}`]), ["remove", "delete-bin-line", "Retirer de la carte"]];
-  m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${op}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : '<span aria-hidden="true">⇄</span>'}${esc(t)}</button>`).join("");
+  m.innerHTML = items.map(([op, ic, t]) => `<button type="button" role="menuitem" data-op="${esc(op)}"${op === "remove" ? ' class="danger"' : ""}>${ic ? ico(ic) : '<span aria-hidden="true">⇄</span>'}${esc(t)}</button>`).join("");
   document.body.append(m);
   const r = btn.getBoundingClientRect();
   m.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)) + "px"; m.style.left = Math.max(8, Math.min(r.right, innerWidth - 8) - m.offsetWidth) + "px";  // toujours dans l'écran (téléphone)
@@ -364,6 +410,8 @@ function goFollow(l) {
 }
 let followRun = null;  // un seul suivi à la fois : l'ouverture d'une séance le lance d'office, un bouton cliqué pendant ce temps s'y joint
 function applyFollow(ask = true) { return followRun || (followRun = applyFollow1(ask).finally(() => { followRun = null; })); }
+// Séance qui vient de s'afficher : le serveur refuse le suivi tant que ses organes ne sont pas segmentés (watchOrgans : 3 min au plus)
+async function waitOrgans() { for (let k = 0; k < 600 && orgOk !== orgToken; k++) await sleep(300); }
 // Ouverture d'une séance d'un patient reconnu (organes prêts, jeton tok de watchOrgans) : suivi appliqué d'office, pour avoir
 // positions, mesures et état « détectée / non détectée au seuil » sans clic ; rien n'est enregistré dans la carte.
 async function autoFollow(tok) {
@@ -396,7 +444,7 @@ async function applyFollow1(ask) {
   {
     if (r.error) { fsay(r.error, !r.cancelled); return; }
     if (examDate() && r.date !== examDate()) return;  // une autre séance s'est ouverte pendant le calcul : résultat périmé
-    fkey = key; fres = r;
+    setKey(key); fres = r;
     $("frecord").disabled = r.date === r.ref_date;
     fsay(`Recalage : ${r.method}, décalage (z ; y ; x) = ${r.shift_mm.map(fr).join(" ; ")} mm` +
       (r.score != null ? `, corrélation du squelette ${n2(r.score)}` : "") +
@@ -426,7 +474,7 @@ async function goNext() {
     await showMap(); loadData();
     const n = nextSess();
     if (!n) { await showMap(); return $("tab-suivi").click(); }
-    if (await srsShowA(n.id) === "ready") { await loadRefs(); if (fkey && frefsN) await applyFollow(false); }  // positions et mesures des lésions suivies sur cette séance
+    if (await srsShowA(n.id) === "ready") { await loadRefs(); await waitOrgans(); if (fkey && frefsN && !fres) await applyFollow(false); }  // positions et mesures des lésions suivies sur cette séance
     $("tab-lesions").click();
   } finally { delete b.dataset.busy; b.disabled = !fmap; }
 }
@@ -437,8 +485,7 @@ async function rerunRef() {
   if (!fmap || !fkey) return;
   const b = $("refrerun"); b.disabled = true;
   try {
-    await applyFollow(false);
-    toast("Suivi réappliqué sur la séance affichée.");
+    if (await applyFollow(false)) toast("Suivi réappliqué sur la séance affichée.", { ok: true });  // sinon : la raison est déjà affichée
   } finally { b.disabled = false; }
 }
 $("refrerun").onclick = rerunRef;
@@ -457,7 +504,8 @@ async function applyAll() {
     if (!fresh.displayed && await srsShowA(s.id) !== "ready") { failed.push(s.date || s.id); continue; }
     await loadRefs();  // la page se reconstruit après l'affichage : on attend que la liste des références soit relue
     fres = null;  // jamais un suivi resté d'une autre séance : on n'enregistre que ce qui vient d'être calculé pour celle-ci
-    await applyFollow(false);
+    await waitOrgans();
+    if (!fres) await applyFollow(false);  // déjà fait si le suivi d'office est passé pendant l'attente
     if (fres && fres.date === s.date) {
       const r = await refRecord();
       r.error ? failed.push(`${s.date} : ${r.error}`) : done.push(s.date);
@@ -507,7 +555,7 @@ $("frecord").onclick = async () => {
   fsay(r.error || `Mesures du ${fres.date} enregistrées.`, !!r.error);
   await showMap(); loadData();
 };
-$("frefs").onchange = () => { fkey = $("frefs").value; fres = null; $("frecord").disabled = true; showMap(); };
+$("frefs").onchange = () => { setKey($("frefs").value); fres = null; $("frecord").disabled = true; showMap(); };
 // Méthode d'analyse : registre côté serveur (/methods), la page n'en code aucune ; choix mémorisé avec le patient,
 // avis de statut (/avis) calculé sur les lésions suivies (dates enregistrées + cette séance si le suivi y est appliqué).
 let mcat = null;

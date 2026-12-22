@@ -1,4 +1,7 @@
 """Validation des fixations : contexte commun de /lesions et de /follow, décisions du lecteur dans la carte, export."""
+import json
+import shutil
+import subprocess
 import threading
 import time
 
@@ -8,6 +11,7 @@ import pytest
 import followup
 import relevance
 import store
+from page import PAGE
 from test_series import _idle
 from test_viewer import _session
 from viewer import _THUMBS, State
@@ -125,7 +129,8 @@ def test_removed_lesion_leaves_nothing_to_the_next_one():
     assert _maj(state, "add", key, vox=list(NEUVE))["ok"]
     assert [l["id"] for l in store.load_map(key)["lesions"]] == ["L1", "L3"]
     assert followup._ref_post(state, "/ref/record", {"key": key}, vol) == {"ok": True}
-    assert set(store.load_map(key)["dates"][D2]["values"]) == {"L1"}
+    v = store.load_map(key)["dates"][D2]["values"]
+    assert set(v) == {"L1", "L3"} and v["L3"]["peak"] == list(NEUVE) and v["L3"]["suv_max"] == vol[0][NEUVE]   # mesurée à son point
 
 
 def test_thumb_grid_is_kept_until_something_changes(monkeypatch):
@@ -153,6 +158,165 @@ def test_simultaneous_updates_are_both_kept(monkeypatch):
     fils = [threading.Thread(target=_maj, args=(state, "ignore", key), kwargs={"vox": v}) for v in ([20, 20, 20], [60, 60, 60])]
     [f.start() for f in fils], [f.join() for f in fils]
     assert sorted(x["vox"] for x in lire(key)["ignores"]) == [[20, 20, 20], [60, 60, 60]]
+
+
+# --- B1 : décisions du lecteur ---
+
+def _rejoue(d):
+    s = relevance.score(**d["entree"])
+    return s["classe"] == d["classe"] and d["regles"] == relevance.VERSION and d["algo"] == followup.calc_cache.ALGO_VERSION
+
+
+def _suivie(state, **kw):
+    """Séance D2 ouverte, suivi appliqué : (vol, clé, nouvelles fixations)."""
+    _ouvrir(state, D1, **kw)
+    key = _carte(state)
+    vol = _ouvrir(state, D2, **kw)
+    vol[0][NEUVE] = 7.0
+    return vol, key, followup._follow(state, vol, key, 2.5, 0.0)["new"]
+
+
+def test_decision_is_judged_by_the_server_and_replaced_nearby():
+    state = State()
+    vol, key, new = _suivie(state)
+    n = next(n for n in new if tuple(n["peak"]) == NEUVE)
+    assert _maj(state, "ignore", key, vox=n["peak"], verdict="revoir", classe="faible", motifs=["Jean Exemple"], entree={"x": 1})["ok"]
+    x, = store.load_map(key)["ignores"]
+    assert x == {"date": D2, "vox": n["peak"], "verdict": "revoir", "classe": n["pertinence_classe"],
+                 "motifs": [c["nom"] for c in n["pertinence_detail"] if c["effet"]]}
+    garde = followup._follow(state, vol, key, 2.5, 0.0)
+    assert [m.get("decision") for m in garde["new"] if m["peak"] == n["peak"]] == ["revoir"] and garde["new_total"] == len(new)   # toujours affichée
+    assert _maj(state, "ignore", key, vox=[n["peak"][0] + 2, *n["peak"][1:]])["ok"]          # à 4 mm : la décision change, sans doublon
+    assert [x["verdict"] for x in store.load_map(key)["ignores"]] == ["ecarter"]
+    apres = followup._follow(state, vol, key, 2.5, 0.0)
+    assert n["peak"] not in [m["peak"] for m in apres["new"]] and apres["new_total"] == len(new) - 1
+    assert _maj(state, "unignore", key, vox=n["peak"])["ok"] and store.load_map(key)["ignores"] == []
+    assert n["peak"] in [m["peak"] for m in followup._follow(state, vol, key, 2.5, 0.0)["new"]]
+    js = store.load_map(key)["decisions"]                                                    # journal : rien n'y est effacé
+    assert [d["decision"] for d in js] == ["suivre", "revoir", "ecarter", "annuler"] and all(map(_rejoue, js))
+
+
+def test_old_ignore_without_verdict_still_hides_the_fixation():
+    state = State()
+    vol, key, new = _suivie(state)
+    m = store.load_map(key)
+    m["ignores"] = [{"date": D2, "vox": list(NEUVE)}]
+    store.save_map(key, m)
+    assert list(NEUVE) not in [n["peak"] for n in followup._follow(state, vol, key, 2.5, 0.0)["new"]]
+
+
+def test_add_keeps_the_proposition_and_measures_without_a_new_follow():
+    state = State()
+    vol, key, new = _suivie(state)
+    n = next(n for n in new if tuple(n["peak"]) == NEUVE)
+    _maj(state, "ignore", key, vox=n["peak"])
+    r = _maj(state, "add", key, vox=n["peak"], accepte=True, propose={"classe": "faible"})
+    m = store.load_map(key)
+    l = m["lesions"][-1]
+    assert r["id"] == l["id"] == "L2" and m["ignores"] == []                                  # suivie : plus « écartée »
+    assert l["propose"] == {"classe": n["pertinence_classe"], "motifs": [c["nom"] for c in n["pertinence_detail"] if c["effet"]]}
+    assert l["status"] == "valide"
+    assert followup._ref_post(state, "/ref/record", {"key": key}, vol) == {"ok": True}
+    v = store.load_map(key)["dates"][D2]["values"]["L2"]
+    assert followup._follow(state, vol, key, 2.5, 0.0)["rows"]["L2"] == v and v["peak"] == n["peak"]
+
+
+def test_source_tells_an_accepted_proposition_from_a_choice_of_the_reader():
+    state = State()
+    vol, key, new = _suivie(state)
+    n = next(n for n in new if tuple(n["peak"]) == NEUVE)
+    autre = "revoir" if n["pertinence_proposition"] == "ecarter" else "ecarter"
+    for verdict, accepte in ((autre, True), ("revoir", False)):                               # « accepté » ne vaut que pour la proposition du serveur
+        _maj(state, "ignore", key, vox=n["peak"], verdict=verdict, accepte=accepte)
+    if n["pertinence_proposition"] == "suivre":
+        _maj(state, "add", key, vox=n["peak"], accepte=True)
+    else:
+        _maj(state, "ignore", key, vox=n["peak"], verdict=n["pertinence_proposition"], accepte=True)
+    assert [d["source"] for d in store.load_map(key)["decisions"]][1:] == ["lecteur", "lecteur", "proposition"]
+
+
+def test_invalid_decisions_are_refused():
+    state = State()
+    vol, key, _ = _suivie(state)
+    avant = store.load_map(key)
+    with pytest.raises(ValueError):
+        _maj(state, "ignore", key, id="L1", vox=list(NEUVE), verdict="Jean Exemple")
+    assert "hors de l'image" in _maj(state, "ignore", key, vox=[500, 0, 0])["error"] and "hors" in _maj(state, "add", key, vox=[500, 0, 0])["error"]
+    assert store.load_map(key) == avant
+
+
+def test_exported_decisions_hold_no_free_text():
+    """Tout texte exporté vient d'un vocabulaire fermé ou est une date ; une carte importée piégée n'en laisse sortir aucun."""
+    state = State()
+    vol, key, new = _suivie(state)
+    for n in new:
+        _maj(state, "ignore", key, vox=n["peak"])
+    _maj(state, "name", key, id="L1", value="Jean Exemple")
+    out = store.export_map(key)
+    assert "Jean" not in str(out) and [d["decision"] for d in out["decisions"]] == ["suivre"] + ["ecarter"] * len(new)
+    assert out["decisions"] == store.load_map(key)["decisions"] and out["ignores"] == store.load_map(key)["ignores"]   # tout est exportable
+    piege = {k: "Jean Exemple" for k in ("verdict", "classe", "decision", "source", "date", "le", "exclu", "physio", "proposition", "nom")}
+    assert store._pseudo({"decisions": [piege], "ignores": [{**piege, "motifs": ["Jean Exemple"]}]}) == {"decisions": [{}], "ignores": [{"motifs": []}]}
+
+
+# --- page ---
+
+def _segment(debut, fin):
+    i = PAGE.index(debut)
+    return PAGE[i:PAGE.index(fin, i)]
+
+
+def test_imported_card_is_escaped_and_other_patient_forgotten():
+    assert 'data-op="${esc(op)}"' in PAGE and 'data-op="${op}"' not in PAGE                    # identifiant de lésion venu d'un travail importé
+    assert "${+p[0] + 1}" in PAGE and "${p[0] + 1}" not in PAGE
+    s = _segment("let fkey = null", "\n// --- Courbes")
+    assert s.count("fkey = ") == 2 and "refSeen = {}; fkey = k" in s                          # déclaration et setKey seulement
+
+
+def test_follow_waits_for_the_organs_of_the_new_session():
+    for debut, fin in (("async function applyAll()", "\nasync function addLesion"), ("await srsShowA(n.id)", "\nasync function rerunRef")):
+        s = _segment(debut, fin)
+        assert s.index("await waitOrgans()") < s.index("await applyFollow(false)")
+
+
+def test_review_has_no_bulk_accept_nor_score():
+    s = _segment("$(\"fnew\").replaceChildren(...", "// Menu « burger »")
+    assert "Accepter la proposition" in s and "ni une probabilité ni un avis médical" in s and '"revue-fix"' in s
+    assert "tout accepter" not in s.lower() and " %" not in s
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+def test_review_goes_to_the_next_undecided_fixation():
+    """Le bloc de revue exécuté sans navigateur : décision, compteur, fixation suivante, double clic, autre séance ouverte entre-temps."""
+    js = """
+const appels = [], vus = [], dit = [];
+const noeud = () => ({ hidden: false, firstChild: {}, children: [], before() {}, contains: () => false });
+const boite = noeud(), $ = () => boite, el = noeud, aide = () => "", document = { activeElement: null };
+const n2 = String, pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`, loadData = () => {}, renderFollow = () => renderFixBar(), showMap = async () => renderFixBar();
+const fsay = t => dit.push(t), announce = t => dit.push(t), navTo = (nom, i) => vus.push(fres.new[i].suv_max);
+let fmap = {}, fres = { new: [9, 8, 7, 6].map(v => ({ suv_max: v, peak: [v, 0, 0] })), new_total: 47, rows: {} }, reponse = {}, horloge = 0;
+const performance = { now: () => horloge += 1000 };
+const refUpdate = async (op, f) => { appels.push([op, f.vox[0], f.verdict ?? null, !!f.accepte]); return reponse; };
+""" + _segment("const PROPOSE = ", "// Menu « burger »") + """
+(async () => {
+  const [a, b, c, d] = fres.new, compte = () => fixBar.firstChild.textContent;
+  renderFixBar(); const avant = compte();
+  await decideFix(a, "revoir", true);                       // reste dans la liste, passe à b
+  await Promise.all([decideFix(b, "ecarter", true), decideFix(c, "ecarter")]);   // le second clic est ignoré
+  reponse = { id: "L2", measure: { suv_max: 6 } };
+  await decideFix(d, "suivre");                             // dernière : revient à c
+  const rangs = fres.new.map(n => [n.suv_max, n.decision ?? null]), apres = compte();
+  reponse = { error: "refus" }; await decideFix(c, "ecarter");
+  const refus = fres.new.length;
+  reponse = {}; const avantAutre = vus.length, p = decideFix(c, "ecarter"); fres = { new: [], new_total: 0, rows: {} }; await p;
+  console.log(JSON.stringify({ avant, apres, appels, vus, rangs, refus, bouge: vus.length - avantAutre, mesure: true }));
+})();
+"""
+    out = json.loads(subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+    assert out["avant"].startswith("4 restantes · 4 sur 47 nouvelles") and out["apres"].startswith("1 restante · 2 sur 45 nouvelles")
+    assert out["appels"][:3] == [["ignore", 9, "revoir", True], ["ignore", 8, "ecarter", True], ["add", 6, None, False]]
+    assert out["vus"] == [8, 7, 7] and out["rangs"] == [[9, "revoir"], [7, None]]
+    assert out["refus"] == 2 and out["bouge"] == 0
 
 
 # --- export ---

@@ -173,7 +173,7 @@ def save_map(key, m):
 # Export pseudonymisé : un texte n'est gardé que sous un champ connu et s'il a la forme attendue (date, numéro de lésion,
 # nombre avec unité), ou s'il est l'un des libellés de l'appli pour ce champ (`_vocab`) : la carte peut venir d'un fichier importé.
 _DATE, _NUM = re.compile(r"^\d{2}/\d{2}/\d{4}$"), re.compile(r"^-?\d+(?:[.,]\d+)? (?:kg|MBq|min)$")
-_TXT = {"ref_date": _DATE, "since": _DATE, "revues": _DATE, "absent": _DATE, "seances_revues": _DATE, "id": re.compile(r"^L\d+$"), "Activité injectée": _NUM, "Poids": _NUM, "Incorporation": _NUM}
+_TXT = {"ref_date": _DATE, "since": _DATE, "revues": _DATE, "absent": _DATE, "seances_revues": _DATE, "date": _DATE, "le": _DATE, "id": re.compile(r"^L\d+$"), "Activité injectée": _NUM, "Poids": _NUM, "Incorporation": _NUM}
 _DROP = object()
 
 
@@ -182,12 +182,15 @@ def _vocab():
     """{champ: libellés possibles}. Imports à l'usage : ces modules importent `store`."""
     import methods
     import petscan
+    import relevance
     import totalseg
     organes = {n for n, _ in (*petscan.ORGANS.values(), *totalseg.NAMES.values())}
     return {"status": {"valide", "exclu"}, "unit": {"SUL", "SUV"}, "contact": organes,
             "organe": organes | {f"{p} {n}" for p in ("dans", "près de") for n in organes},
             "flags": {"excrétion possible", petscan.BELOW, petscan.WINDOW, *petscan.EXCL_ZONES},
-            "cancer": set(methods.CANCERS), "methode": set(methods.REGISTRY)}
+            "cancer": set(methods.CANCERS), "methode": set(methods.REGISTRY), "physio": organes, "exclu": set(petscan.EXCL_ZONES),
+            "verdict": {"ecarter", "revoir"}, "decision": {"suivre", "ecarter", "revoir", "annuler"}, "source": {"proposition", "lecteur"},
+            "classe": set(relevance.CLASSES), "motifs": set(relevance.MOTIFS)}
 
 
 def _pseudo(v, k=None):

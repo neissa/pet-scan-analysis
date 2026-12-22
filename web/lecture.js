@@ -106,6 +106,10 @@ function navStep(d, name = navTarget()) {
   if (!n.seq.length) { navMark(name); return announce(`${n.what} : aucun dans le tableau affiché`); }
   let i = n.seq.findIndex(o => navId(o) === navId(n.cur));
   i = i < 0 ? (d > 0 ? 0 : n.seq.length - 1) : clamp(i + d, 0, n.seq.length - 1);
+  navTo(name, i, d);
+}
+function navTo(name, i, d = 1) {  // va à la ligne i de la liste
+  const n = NAV[name];
   n.cur = n.seq[i]; navActive = name;
   navMoving = true;
   try { n.go(n.cur); } finally { navMoving = false; }
