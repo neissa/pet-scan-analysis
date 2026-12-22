@@ -27,6 +27,27 @@ def suv_factor(weight_kg, dose_bq, half_life_s, delay_s):
     return weight_kg * 1000 / (dose_bq * 2 ** (-delay_s / half_life_s))
 
 
+def injection_time(rp):
+    """Heure d'injection (TM « HHMMSS ») d'un élément de RadiopharmaceuticalInformationSequence ; à défaut, l'heure de
+    RadiopharmaceuticalStartDateTime (seule remplie par certaines consoles) ; "" si les deux manquent."""
+    return str(rp.get("RadiopharmaceuticalStartTime") or str(rp.get("RadiopharmaceuticalStartDateTime") or "")[8:14]).strip()
+
+
+def _num(v):
+    """Nombre d'une balise DICOM ; 0 si elle est absente, vide ou illisible."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def inside(folder, rel):
+    """Chemin `rel` (relatif, écrit sous Windows ou Linux) dans `folder` ; None s'il en sort (chemin absolu, « .. »)."""
+    root = Path(folder).resolve()
+    p = (root / rel.replace("\\", "/")).resolve()
+    return p if root in p.parents else None
+
+
 def _scaled(progress, a, b):
     """Rappel d'avancement ramené de [0, 1] à [a, b] (None reste None)."""
     return None if progress is None else (lambda f: progress(a + (b - a) * f))
@@ -46,7 +67,7 @@ def n_workers():
 
 # seules balises lues dans les en-têtes (sélection de série, `patient.py`, SUL) : lecture ~2 fois plus rapide, surtout parce
 # que les processus de lecture renvoient peu de données. Une balise absente d'ici est vue comme absente du fichier, sans erreur.
-_HEADER_TAGS = ("Modality", "SeriesInstanceUID", "ImagePositionPatient", "ConvolutionKernel", "SeriesDescription", "AcquisitionTime",
+_HEADER_TAGS = ("Modality", "SeriesInstanceUID", "SOPInstanceUID", "ImagePositionPatient", "ConvolutionKernel", "SeriesDescription", "AcquisitionTime",
                 "PatientName", "PatientID", "PatientBirthDate", "PatientSex", "PatientAge", "PatientWeight", "PatientSize",
                 "StudyDate", "StudyTime", "StudyDescription", "RadiopharmaceuticalInformationSequence", "InstitutionName",
                 "ReferringPhysicianName", "Manufacturer", "ManufacturerModelName", "ReconstructionMethod")
@@ -107,17 +128,28 @@ def warm_pool():
             _pool = None
 
 
-_headers_cache = {}  # {(dossier, nb de fichiers): [(chemin, en-tête)]} : dernier dossier lu seulement
+_headers_cache = {}  # {(dossier, nb de fichiers): [(chemin, en-tête)]} : les 2 derniers dossiers lus (celui qu'on ouvre et celui du pool)
+_headers_locks = {}  # {dossier: verrou} : deux fils ne lisent pas deux fois les mêmes en-têtes
 
 
 def _headers(folder, progress=None):
     """[(chemin, en-tête)] de tous les fichiers DICOM du dossier. Une seule lecture sert au TEP, au CT et au patient
-    (elle se fait en parallèle sur plusieurs processus) ; le résultat du dernier dossier est gardé tant qu'il ne change pas."""
-    global _pool
+    (elle se fait en parallèle sur plusieurs processus) ; le résultat des 2 derniers dossiers est gardé tant qu'ils ne changent pas."""
     files = [p for p in Path(folder).rglob("*") if p.is_file() and ".netscan_cache" not in p.parts]  # hors cache de calculs
     sig = (str(folder), len(files))  # un dossier dont on remplace des fichiers sans changer leur nombre n'est pas relu : relancer le serveur
-    if sig in _headers_cache:
-        return _headers_cache[sig]
+    with _headers_locks.setdefault(sig[0], threading.Lock()):
+        out = _headers_cache.get(sig)
+        if out is None:
+            heads = _read_headers(files, progress)
+            _headers_cache[sig] = out = [(p, h) for p, h in zip(files, heads) if h is not None]
+            for k in list(_headers_cache)[:-2]:
+                _headers_cache.pop(k, None)
+    return out
+
+
+def _read_headers(files, progress=None):
+    """En-têtes des fichiers, dans l'ordre (None : pas du DICOM)."""
+    global _pool
     heads = None
     if n_workers() > 1 and len(files) >= 200:  # en dessous, le démarrage des processus ne vaut pas le coup
         try:
@@ -135,9 +167,7 @@ def _headers(folder, progress=None):
             if progress and k % 25 == 0:
                 progress(k / len(files))
             heads.append(_header(p))
-    _headers_cache.clear()
-    _headers_cache[sig] = out = [(p, h) for p, h in zip(files, heads) if h is not None]
-    return out
+    return heads
 
 
 def _read_all(paths, progress=None):
@@ -173,12 +203,13 @@ def _stack(slices, dtype):
 
 def _scan(folder, modality, progress=None):
     """{SeriesInstanceUID: [(chemin, en-tête)]} des séries d'une modalité DICOM (fichiers avec ou sans extension).
+    Une image copiée plusieurs fois dans le dossier (même SOPInstanceUID) n'est gardée qu'une fois.
     progress(f) : avancement de 0 à 1 (facultatif, pour l'interface)."""
     out = {}
     for p, h in _headers(folder, progress):
         if h.get("Modality") == modality:
-            out.setdefault(h.SeriesInstanceUID, []).append((p, h))
-    return out
+            out.setdefault(h.SeriesInstanceUID, {}).setdefault(h.get("SOPInstanceUID") or p, (p, h))
+    return {u: list(hs.values()) for u, hs in out.items()}
 
 
 def pet_pref():
@@ -217,26 +248,42 @@ def load_suv(folder, progress=None):
     s0 = slices[0]
     if s0.Units != "BQML":
         raise SystemExit(f"Série TEP en unités « {s0.Units} », non prises en charge : exportez-la en Bq/ml (BQML) depuis la console.")
-    rp = s0.RadiopharmaceuticalInformationSequence[0]
+    rp = (s0.get("RadiopharmaceuticalInformationSequence") or [pydicom.Dataset()])[0]
+    weight, dose, half_life = (_num(v) for v in (s0.get("PatientWeight"), rp.get("RadionuclideTotalDose"), rp.get("RadionuclideHalfLife")))
+    if not 1 <= weight <= 500:
+        raise SystemExit("Poids du patient absent ou invraisemblable dans les en-têtes : SUV non calculable. Corrigez-le sur la console, puis réexportez la série.")
+    if not dose >= 1e5:  # moins de 0,1 MBq : balise vide, ou dose saisie en MBq au lieu de Bq
+        raise SystemExit("Activité injectée absente ou invraisemblable dans les en-têtes (attendue en Bq) : SUV non calculable. Corrigez-la sur la console, puis réexportez la série.")
+    if not half_life > 0:
+        raise SystemExit("Demi-vie (période) du radionucléide absente des en-têtes : SUV non calculable.")
     decay = str(s0.get("DecayCorrection", "") or "START").strip().upper()
     if decay not in ("START", "ADMIN"):
         raise SystemExit("Série TEP sans correction de la décroissance radioactive : exportez la série corrigée depuis la console.")
-    start = min(_seconds(s.AcquisitionTime) for s in slices)  # début du scan
-    delay = start - _seconds(rp.RadiopharmaceuticalStartTime)
-    if delay < -43200:  # passage de minuit
-        delay += 86400
     if decay == "ADMIN":  # images déjà ramenées à l'heure d'injection : la dose ne décroît pas une seconde fois
         delay = 0
-    elif delay < 0:
-        raise SystemExit("Heure d'acquisition antérieure à l'heure d'injection dans les en-têtes : SUV non calculable.")
-    f = suv_factor(float(s0.PatientWeight), float(rp.RadionuclideTotalDose),
-                   float(rp.RadionuclideHalfLife), delay)
-    # float32 : moitié moins de mémoire et de temps de calcul que float64 (500 Mo -> 250 Mo), précision largement suffisante
-    vol = _stack(slices, np.float32)
-    z = np.median(np.diff([float(s.ImagePositionPatient[2]) for s in slices]))
+    else:
+        inj = injection_time(rp)
+        if not inj:
+            raise SystemExit("Heure d'injection absente des en-têtes : SUV non calculable.")
+        delay = min(_seconds(s.AcquisitionTime) for s in slices) - _seconds(inj)  # depuis le début du scan
+        if delay < -43200:  # passage de minuit
+            delay += 86400
+        if delay < 0:
+            raise SystemExit("Heure d'acquisition antérieure à l'heure d'injection dans les en-têtes : SUV non calculable.")
+    f = suv_factor(weight, dose, half_life, delay)
     if [round(v) for v in s0.ImageOrientationPatient] != [1, 0, 0, 0, 1, 0]:
         raise SystemExit("Coupes TEP non axiales, non prises en charge : choisissez une série TEP reconstruite en axial.")
     zs = np.array([float(s.ImagePositionPatient[2]) for s in slices])
+    gaps = np.diff(zs)
+    if not gaps.size:
+        raise SystemExit("Série TEP d'une seule coupe : choisissez le dossier de la série TEP complète.")
+    z = np.median(gaps)
+    if gaps.min() < 0.01:  # images différentes au même endroit : série dynamique ou synchronisée, le volume les mélangerait
+        raise SystemExit("Plusieurs images TEP différentes à la même position (série dynamique ou synchronisée ?), non prises en charge : exportez une série TEP statique.")
+    if gaps.max() > 1.5 * z:
+        raise SystemExit("Coupes TEP manquantes (écart anormal entre deux coupes) : vérifiez que la copie du dossier est complète, puis réessayez.")
+    # float32 : moitié moins de mémoire et de temps de calcul que float64 (500 Mo -> 250 Mo), précision largement suffisante
+    vol = _stack(slices, np.float32)
     origin = (zs, float(s0.ImagePositionPatient[1]), float(s0.ImagePositionPatient[0]))
     if progress:
         progress(1.0)
@@ -397,14 +444,21 @@ def blood_pool_reference(suv, labels, spacing, factor=1.0, erode_mm=4, aorta_id=
     return {"mean": mean, "sd": sd, "seuil": seuil, "seuil_suv": seuil / factor, "erode_mm": erode_mm}
 
 
-def analyze(suv, voxel_ml, thr=2.5, spacing=None, factor=1.0, organs=None, margin_mm=10):
+def _peak_map(img, ker):
+    """Moyenne locale de img par le noyau ker. FFT plutôt que ndimage.correlate : mêmes valeurs, ~6 fois plus vite (une lésion à
+    fenêtre de 4,5 M de voxels y passait 1 s) ; bords répliqués comme mode="nearest", noyau symétrique donc sans retournement."""
+    return signal.fftconvolve(np.pad(img.astype(np.float32), [(n // 2, n // 2) for n in ker.shape], mode="edge"), ker, mode="valid")
+
+
+def analyze(suv, voxel_ml, thr=2.5, spacing=None, factor=1.0, organs=None, margin_mm=10, peak=True):
     """Lésions = composantes connexes de SUV >= thr. Triées par SUVmax décroissant.
     factor : SUV -> SUL (`sul_info`) ; sul_max, sul_mean, tlg_sul en découlent.
     spacing (z,y,x) mm : ajoute sul_peak (moyenne maximale d'une boule de 1 cm³ centrée dans la lésion).
     organs (avec spacing) : étiquettes de `organs.segment_organs`. Exclusion par voxel : les voxels à moins de margin_mm
     (plafonnée par organe, `PHYSIO_MARGIN_MM` : 5 mm pour le cœur) d'un organe à fixation physiologique (PHYSIO) sont retirés avant l'étiquetage ; une maladie collée à la vessie ou à un
     rein garde ainsi ses autres voxels. physio = organe au contact de la zone retirée (sinon None), simple marque ;
-    valide reste True (une lésion entièrement dans la zone retirée n'existe plus)."""
+    valide reste True (une lésion entièrement dans la zone retirée n'existe plus).
+    peak=False : ni sul_peak ni physio / valide (une FFT et une carte de distances par composante) ; mêmes lésions sinon."""
     mask = suv >= thr
     grow = lambda sl, h: tuple(slice(max(0, s.start - k), s.stop + k) for s, k in zip(sl, h))
     if organs is not None and spacing is not None:
@@ -429,7 +483,7 @@ def analyze(suv, voxel_ml, thr=2.5, spacing=None, factor=1.0, organs=None, margi
             "tlg": float(sums[i] * voxel_ml), "peak": [int(p[i]) for p in peaks]} for i in range(n)]
     for r in out:
         r["sul_max"], r["sul_mean"], r["tlg_sul"] = r["suv_max"] * factor, r["suv_mean"] * factor, r["tlg"] * factor
-    if spacing is not None:
+    if spacing is not None and peak:
         ker = _sphere(PEAK_R_MM, spacing, sub=5).astype(np.float32)
         ker /= ker.sum()
         hp = [n // 2 for n in ker.shape]
@@ -437,10 +491,7 @@ def analyze(suv, voxel_ml, thr=2.5, spacing=None, factor=1.0, organs=None, margi
         hm = [int(np.ceil(touch / s)) for s in spacing]
         for i, sl in enumerate(ndimage.find_objects(labels)):
             w = grow(sl, hp)
-            # FFT plutôt que ndimage.correlate : mêmes valeurs, ~6 fois plus vite (une lésion à fenêtre de 4,5 M de voxels y passait 1 s) ;
-            # bords répliqués comme mode="nearest", noyau symétrique donc sans retournement
-            m = signal.fftconvolve(np.pad(suv[w].astype(np.float32), [(h, h) for h in hp], mode="edge"), ker, mode="valid")
-            out[i]["sul_peak"] = float(m[labels[w] == i + 1].max()) * factor
+            out[i]["sul_peak"] = float(_peak_map(suv[w], ker)[labels[w] == i + 1].max()) * factor
             if organs is not None:
                 w = grow(sl, hm)
                 org = organs[w]
@@ -596,14 +647,14 @@ def _urinary_found(labels, spacing, kidney_ml=100):
 
 
 def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm=12, grow_mm=60, pct=50,
-               excr_suv=20, excr_mm=20, hot_mm=50, floor=VOL_FLOOR_SUV):
+               excr_suv=20, excr_mm=20, hot_mm=50, floor=VOL_FLOOR_SUV, urinary=None):
     """Mesure d'une lésion mémorisée à la position pos (z,y,x), SANS seuil global : SUVmax dans une boule de radius_mm,
     voxels des organes PHYSIO exclus (urine de la vessie, reins, cœur, cerveau) ; volume = voxels connexes >= max(pct % de ce max,
     floor) (fenêtre ±grow_mm) ; vol_ml None si le max ne dépasse pas floor (drapeau BELOW, SULpeak dans la boule de radius_mm) ou si
     la région touche la fenêtre (WINDOW : fuite, non délimitable) ; SULpeak (boule de 1 cm³) dans ce volume ; organes à ≤ 5 mm (« au contact »). Drapeau « excrétion possible »
     (la lésion reste mesurée) si le pic est à moins de excr_mm d'un rein, de la vessie ou d'un trajet urétéral
     (`ureter_paths`), ou si le max dépasse excr_suv à moins de hot_mm d'un rein ou de la vessie, ou n'importe où quand la
-    segmentation n'a pas trouvé les voies urinaires (`_urinary_found`). None si pos est hors du volume."""
+    segmentation n'a pas trouvé les voies urinaires (`_urinary_found` ; urinary : son résultat s'il est déjà calculé). None si pos est hors du volume."""
     pos = [int(round(p)) for p in pos]
     if not all(0 <= p < n for p, n in zip(pos, suv.shape)):
         return None
@@ -640,7 +691,7 @@ def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm
     ker /= ker.sum()
     bb = ndimage.find_objects(region.astype(np.uint8))[0]
     box = tuple(slice(max(0, b.start - k // 2), b.stop + k // 2) for b, k in zip(bb, ker.shape))
-    out["sul_peak"] = float(ndimage.correlate(w[box], ker, mode="nearest")[region[box]].max()) * factor
+    out["sul_peak"] = float(_peak_map(w[box], ker)[region[box]].max()) * factor
     if lab is not None:
         core = region
         if BELOW in out["flags"]:  # pas de contour : contact autour du pic seul
@@ -658,7 +709,7 @@ def measure_at(suv, spacing, pos, factor=1.0, labels=None, ureters=(), radius_mm
         du = float(np.sqrt((((uri - pk) * spacing) ** 2).sum(axis=1).min())) if uri.size else np.inf
         # une tumeur peut dépasser SUV 20 : l'intensité ne signale que près des voies urinaires (le bassinet et ses cavités
         # débordent du contour du rein), ou partout si la segmentation ne les a pas trouvées
-        hot = vmax > excr_suv and (du < hot_mm or not _urinary_found(labels, spacing))
+        hot = vmax > excr_suv and (du < hot_mm or not (_urinary_found(labels, spacing) if urinary is None else urinary))
         if du < excr_mm or hot or any(_seg_dist(pmm, a, b) < excr_mm for a, b in ureters):
             out["flags"].append("excrétion possible")
     elif vmax > excr_suv:

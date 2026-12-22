@@ -75,9 +75,12 @@ def refine_shift(ct_a, ct_b, da=(0, 0, 0), db=(0, 0, 0), center=None, half=None,
     """Alignement fin automatique de B sur A, en partant des décalages manuels actuels da (A) et db (B), en voxels
     (convention de `shift_volume`). Retourne e = (ez, ey, ex) à ajouter à db, et le score (0 à 1).
     center, half : zone locale (centre et demi-taille en voxels, par axe) ; None = volume entier.
-    step : pas de la grille de calcul ; margin : amplitude de recherche en pas (±margin*step voxels autour de db).
-    Corrélation normalisée du squelette (les os d'une séance sur l'autre) ; B est cherchée autour de la zone de A."""
-    pad = margin * step
+    step : pas de la grille de calcul ; margin : amplitude de recherche en pas (±margin*step voxels autour de db),
+    un entier ou un par axe.
+    Corrélation normalisée du squelette (les os d'une séance sur l'autre) ; B est cherchée autour de la zone de A.
+    Pas d'os dans la zone de A ou de B : ((0, 0, 0), 0.0), rien ne bouge."""
+    margin = tuple(int(m) for m in np.broadcast_to(margin, 3))
+    pad = tuple(m * step for m in margin)
     if center is None:  # volume entier
         shape = ct_a.shape
         lo, hi = (0, 0, 0), shape
@@ -86,13 +89,15 @@ def refine_shift(ct_a, ct_b, da=(0, 0, 0), db=(0, 0, 0), center=None, half=None,
         hi = tuple(min(n, c + h + 1) for c, h, n in zip(center, half, ct_a.shape))
     # volumes affichés = ct[q + d] ; _crop lit directement la zone voulue, sans copier le volume entier
     ha = _bone(_crop(ct_a, [l + d for l, d in zip(lo, da)], [h + d for h, d in zip(hi, da)], -1000), step)
-    hb = _bone(_crop(ct_b, [l - pad + d for l, d in zip(lo, db)], [h + pad + d for h, d in zip(hi, db)], -1000), step)
+    hb = _bone(_crop(ct_b, [l - p + d for l, p, d in zip(lo, pad, db)], [h + p + d for h, p, d in zip(hi, pad, db)], -1000), step)
     corr = fftconvolve(hb, ha[::-1, ::-1, ::-1], mode="valid")
     energy = np.maximum(fftconvolve(hb * hb, np.ones_like(ha), mode="valid"), 0)  # énergie de B sous chaque position (jamais < 0 : arrondi FFT)
     ncc = corr / np.sqrt(energy * float((ha * ha).sum()) + 1e-6)
     ncc[energy < 0.05 * energy.max()] = 0  # positions où B est presque vide : pas de verdict
     k = np.unravel_index(int(np.argmax(ncc)), ncc.shape)
-    return tuple(int(i - margin) * step for i in k), float(ncc[k])
+    if ncc[k] < 1e-3:  # aucun os commun (0, ou bruit d'arrondi de la FFT) : la position du maximum n'a pas de sens
+        return (0, 0, 0), 0.0
+    return tuple(int(i - m) * step for i, m in zip(k, margin)), float(ncc[k])
 
 
 def _soft_bone(ct, step, spline=True):
@@ -141,10 +146,10 @@ def refine_rigid(ct_a, ct_b, shift, spacing, max_deg=10.0, max_mm=15.0, levels_m
         soft = [(a.result(), b.result()) for a, b in fut]
     for k, ((fa, _), (fb, cb)) in zip(ks, soft):
         pts = np.argwhere(fa > 0.05)
-        if len(pts) > max_points:  # sous-échantillonnage régulier des voxels d'os : coût borné
-            pts = pts[:: -(-len(pts) // max_points)]
+        n = max(1, -(-len(pts) // max_points))  # sous-échantillonnage régulier des voxels d'os : coût borné
+        pts = pts[::n]
         w = fa[tuple(pts.T)]
-        norm = np.sqrt(float((fa ** 2).sum()) * float((fb ** 2).sum())) or 1.0
+        norm = np.sqrt(float((fa ** 2).sum()) * float((fb ** 2).sum())) / n or 1.0  # / n : la somme ne porte que sur un point sur n
         levels.append((k, cb, pts * k, w, norm))
     _, _, pts_full, w, _ = levels[-1]
     center = (pts_full * w[:, None]).sum(0) / w.sum() if w.size else (np.array(ct_a.shape) - 1) / 2
