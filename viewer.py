@@ -1374,7 +1374,8 @@ def make_handler(state):
 
         @route("/info")
         def _get_info(self, q, vol):
-            common = {"browse": BROWSE, "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
+            common = {"browse": BROWSE, "dossier": os.environ.get("PETSCAN_FOLDER", ""),  # dossier proposé quand il n'y a pas de sélecteur natif (Docker : /data)
+                       "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
                       "calc_cache_forced_off": calc_cache.FORCED_OFF}
             if vol is None:
                 return self._json({"loaded": False, **common})

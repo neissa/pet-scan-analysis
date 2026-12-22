@@ -159,7 +159,11 @@ async function srsAddFolder(direct = false) {
   const a = await srsPost("/srs/add", { folder: f, root: !!r.single });  // single : f contient tep + ct, c'est la séance
   if (a.id) { $("sfolder").value = ""; srsSay("Séance ajoutée : lecture en arrière-plan."); srsPoll(); }
 }
-$("srs-add").onclick = () => (browseOk || window.PetScanAndroid) && !$("sfolder").value.trim() ? $("sfolder").click() : srsAddFolder();
+$("srs-add").onclick = () => {
+  if ((browseOk || window.PetScanAndroid) && !$("sfolder").value.trim()) return $("sfolder").click();
+  if (!$("sfolder").value.trim()) $("sfolder").value = defDir;  // ni sélecteur natif ni chemin saisi : le dossier des examens du serveur
+  srsAddFolder();
+};
 $("sfolder").onkeydown = e => { if (e.key === "Enter") srsAddFolder(); };
 $("srs-multino").onclick = () => { $("srs-multibox").hidden = true; };
 $("srs-multiall").onclick = () => {  // tous les examens ; « Ce dossier entier » (la 1re case) en serait un doublon

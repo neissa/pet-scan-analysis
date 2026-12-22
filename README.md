@@ -39,7 +39,7 @@ docker compose up -d --build        # http://127.0.0.1:8000 ; les examens sont s
 docker compose down                 # arrêt (les cartes de suivi et réglages restent dans le volume netscan-data)
 ```
 
-Le port n'est publié que sur 127.0.0.1 de la machine, jamais sur le réseau local. Le conteneur n'a pas d'écran, donc pas de boîte de choix de dossier : dans la fenêtre Séances, saisissez `/data` (ou `/data/<sous-dossier>`, chemin du conteneur et non celui de Windows) dans le champ dossier, puis « Ajouter des séances ». Les cartes de suivi et réglages vivent dans le volume Docker `netscan-data`, séparé du `~/.netscan` de l'appli lancée hors Docker. TotalSegmentator n'est pas dans l'image.
+Le port n'est publié que sur 127.0.0.1 de la machine, jamais sur le réseau local. Le conteneur n'a pas d'écran, donc pas de boîte de choix de dossier : dans la fenêtre Séances, « Ajouter des séances » avec le champ vide propose les examens de `/data` (variable `PETSCAN_FOLDER`) ; on peut aussi saisir `/data/<sous-dossier>` (chemin du conteneur, pas celui de Windows). Les cartes de suivi et réglages vivent dans le volume Docker `netscan-data`, séparé du `~/.netscan` de l'appli lancée hors Docker. TotalSegmentator n'est pas dans l'image.
 
 **Depuis le téléphone, par un tunnel Cloudflare.** Le tunnel rend la visionneuse, donc des données de santé, joignable depuis Internet : elle n'a pas de comptes utilisateurs, c'est **Cloudflare Access** qui fait l'authentification. Il faut un compte Cloudflare (Zero Trust, offre gratuite) et un nom de domaine géré par Cloudflare. Dans l'ordre :
 
