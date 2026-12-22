@@ -54,8 +54,8 @@ def select(ref, dates, lim=10.0):
     base = dates[r0]["values"]
     cands, nonc, excl, nm = [], [], [], []
     for l in ref["lesions"]:
-        if l.get("status") != "valide" or l.get("since", r0) != r0:
-            continue
+        if l.get("status") != "valide" or date_key(l.get("since", r0)) > date_key(r0):
+            continue  # ajoutée après la référence : nouvelle lésion (`compare`)
         w = next((x for x in (_why(e["values"].get(l["id"])) for e in dates.values()) if x), "")
         if w:
             excl.append(f"{l['name']} ({w})")
@@ -124,7 +124,7 @@ def compare(ref, dates, ctx):
         ex, news = list(excl), []
         for l in ref["lesions"]:
             since = l.get("since", r0)
-            if l.get("status") == "valide" and since != r0 and date_key(since) <= date_key(d):
+            if l.get("status") == "valide" and date_key(r0) < date_key(since) <= date_key(d):
                 w = _why(e["values"].get(l["id"]))  # retenue par l'utilisateur : comptée même si non mesurée à cette date
                 (ex.append(f"{l['name']} (nouvelle, {w})") if w else news.append(l["name"]))
         pe_nc = bool(e.get("pe_non_cible"))

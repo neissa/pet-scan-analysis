@@ -1,10 +1,11 @@
 """Choix de la reconstruction TEP : même série pour le volume et le patient, cache distinct, avertissement du suivi."""
 import pytest
-from pydicom.dataset import FileDataset, FileMetaDataset
-from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+from pydicom.dataset import Dataset
+from pydicom.uid import generate_uid
 
 import calc_cache
 import petscan
+from dicom_synth import _save
 from method_percist import _acq
 from patient import read_patient_info
 
@@ -12,14 +13,9 @@ from patient import read_patient_info
 def _series(folder, prefix, recon):
     uid = generate_uid()
     for i in range(3):
-        m = FileMetaDataset()
-        m.TransferSyntaxUID = ExplicitVRLittleEndian
-        m.MediaStorageSOPClassUID, m.MediaStorageSOPInstanceUID = "1.2.840.10008.5.1.4.1.1.128", generate_uid()
-        path = str(folder / f"{prefix}{i}")
-        d = FileDataset(path, {}, file_meta=m, preamble=b"\0" * 128)
+        d = Dataset()
         d.Modality, d.SeriesInstanceUID, d.ReconstructionMethod, d.PatientID = "PT", uid, recon, "X"
-        d.is_little_endian, d.is_implicit_VR = True, False
-        d.save_as(path)
+        _save(folder / f"{prefix}{i}", d, "1.2.840.10008.5.1.4.1.1.128")
 
 
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
