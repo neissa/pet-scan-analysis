@@ -126,7 +126,7 @@ def set_config(**kw):
 # --- Second avis par IA (avis_ia.py) : clé de l'API et journal des envois, fichiers du dossier de données comme les autres
 # (chiffrés si le chiffrement est actif, listés par `inventory`, supprimés par `delete`) ---
 IA = {"ia_cle": "ia.json", "ia_journal": "ia_journal.json"}  # choix de suppression (`_files`, `delete`) -> fichier
-_IA_CLE = re.compile(r"^[\x21-\x7e]{8,300}$")  # elle part dans un en-tête HTTP : ni espace ni saut de ligne
+_IA_CLE = re.compile(r"[\x21-\x7e]{8,300}\Z")  # elle part dans un en-tête HTTP : ni espace ni saut de ligne
 
 
 def ia_key():

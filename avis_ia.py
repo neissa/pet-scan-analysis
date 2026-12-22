@@ -15,6 +15,7 @@ Format de l'API (documentation Anthropic) : en-têtes x-api-key et anthropic-ver
 `output_config.format` (json_schema ; le choix d'outil forcé est refusé par MODELE). Les données envoyées sont conservées par
 Anthropic selon les conditions du compte de la clé (MODELE exige une conservation de 30 jours)."""
 import base64
+import http.client
 import json
 import math
 import numbers
@@ -126,7 +127,8 @@ def valider(sortie, indices):
     liste ou mal formé (un seul champ suffit) devient « indetermine » ; un indice inconnu est ignoré."""
     out = {i: {"proposition": "indetermine", "confiance": "faible", "raisons": []} for i in indices}
     vus = set()
-    for a in (sortie.get("avis") if isinstance(sortie, dict) else None) or []:
+    liste = sortie.get("avis") if isinstance(sortie, dict) else None
+    for a in liste if isinstance(liste, list) else []:
         i = a.get("i") if isinstance(a, dict) else None
         if type(i) is not int or i not in out:
             continue
@@ -157,7 +159,7 @@ def _envoi(octets, cle):
     except urllib.error.HTTPError as e:
         quoi = HTTP.get(e.code, "service indisponible : réessayez plus tard" if e.code >= 500 else "demande refusée par l'API")
         raise Erreur(f"Second avis IA impossible (code {e.code}) : {quoi}.", 502) from None
-    except OSError as e:  # URLError comprise
+    except (OSError, http.client.HTTPException) as e:  # URLError comprise ; réponse coupée ou ligne d'état illisible
         if any(isinstance(x, TimeoutError) for x in (e, getattr(e, "reason", None))):
             raise Erreur(TARD, 504) from None
         raise Erreur(f"Second avis IA impossible : {HOTE} est injoignable. Vérifiez la connexion Internet, puis réessayez.", 502) from None

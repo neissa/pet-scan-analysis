@@ -908,14 +908,14 @@ def make_handler(state):
             if site:
                 return site in ("same-origin", "none")
             # Navigateur sans Sec-Fetch-Site (anciens Safari et WebView) : Origin, sinon Referer, doit être cette adresse. Ni l'un ni
-            # l'autre : client sans navigateur, ou GET d'un site qui masque son adresse ; refusé si strict (suppression).
+            # l'autre : client sans navigateur, ou GET d'un site qui masque son adresse ; refusé si strict (suppression, consentement à l'envoi vers l'IA).
             src = self.headers.get("Origin") or self.headers.get("Referer")
             return src.split("/")[2:3] == [host] if src else not strict
 
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            if not self._allowed(u.path in MUTATING_GET, strict=u.path == "/data/delete"):
+            if not self._allowed(u.path in MUTATING_GET, strict=u.path == "/data/delete" or (u.path == "/settings" and q.get("ia") == "1")):
                 return self.send_error(403)
             self._gen = state.gen  # avant vol (voir State.set)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps

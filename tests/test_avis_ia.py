@@ -1,6 +1,7 @@
 """Second avis par IA (B4) : éteint par défaut, charge utile par liste blanche, aperçu == envoi, clé jamais rendue, sortie
 validée, délai, annulation. `avis_ia.urlopen` est remplacé partout : aucun appel réseau."""
 import inspect
+import http.client
 import io
 import json
 import re
@@ -109,6 +110,10 @@ def test_off_by_default_no_call_and_json_error(monkeypatch):
         st, r = c.post("/ia/avis", {"jeton": "x"})
         assert st == 409 and "désactivé" in r["error"]
         assert vus == [] and store.ia_log() == []
+        # consentement : l'activation exige une origine prouvée (comme /data/delete) ; lire et désactiver restent souples
+        assert c.req("GET", "/settings?ia=1", site="")[0] == 403 and c.req("GET", "/settings?ia=1", site="cross-site")[0] == 403
+        assert store.config()["ia"] is False
+        assert c.req("GET", "/settings?ia=0", site="")[1]["ia"] is False and c.req("GET", "/settings", site="")[0] == 200
     finally:
         srv.shutdown()
 
@@ -229,6 +234,9 @@ def test_key_is_never_returned_logged_exported_or_quoted(monkeypatch):
         assert a["cle_presente"] is False
         st, r = c.post("/ia/avis", {"jeton": a["jeton"]})
         assert st == 409 and "Clé de l'API absente" in r["error"] and vus == []
+        with pytest.raises(ValueError):
+            store.set_ia_key(CLE + "\n")                        # saut de ligne final : refusé lui aussi
+        assert c.post("/ia/cle", {"cle": CLE + "\n"})[0] == 400
         assert c.post("/ia/cle", {"cle": "avec espace\r\nInjecte: 1"})[0] == 400 and c.post("/ia/cle", {})[0] == 400
         assert c.post("/ia/cle", {"cle": CLE}) == (200, {"cle_presente": True})
         vues = [c.get("/settings")[1], c.get("/data")[1], c.get("/ia/journal")[1], store.config(), store.export_map(key)]
@@ -272,7 +280,7 @@ def test_invalid_output_becomes_indetermine():
         assert avis_ia.valider({"avis": [mauvais]}, [1]) == {1: vide}
     assert avis_ia.valider({"avis": [bon, bon]}, [1]) == {1: vide}              # deux avis pour un indice : aucun n'est retenu
     assert avis_ia.valider({"avis": [{**bon, "i": True}, {**bon, "i": 7}, "texte", None]}, [1]) == {1: vide}
-    for sortie in (None, "du texte", [], {"avis": "non"}, {"autre": 1}):
+    for sortie in (None, "du texte", [], {"avis": "non"}, {"autre": 1}, {"avis": 5}, {"avis": True}, {"avis": {"i": 1}}):
         assert avis_ia.valider(sortie, [1, 2]) == {1: vide, 2: vide}
     extra = avis_ia.valider({"avis": [{**bon, "commentaire": "texte libre", "raisons": [{"critere": "volume", "sens": "pour", "texte": "libre"}]}]}, [1])
     assert extra == {1: {"proposition": "ecarter", "confiance": "forte", "raisons": [{"critere": "volume", "sens": "pour"}]}}  # rien d'autre ne passe
@@ -293,7 +301,8 @@ def test_unusable_answer_gives_indetermine_and_no_model_text(monkeypatch, rep, n
 
 
 @pytest.mark.parametrize("panne, code, mot", [(TimeoutError("timed out"), 504, "30 s"), (urllib.error.URLError(TimeoutError()), 504, "30 s"),
-                                              (urllib.error.URLError("getaddrinfo failed C:/secret"), 502, "injoignable"), (ValueError("x"), 502, "illisible")])
+                                              (urllib.error.URLError("getaddrinfo failed C:/secret"), 502, "injoignable"), (ValueError("x"), 502, "illisible"),
+                                              (http.client.IncompleteRead(b"C:/secret"), 502, "injoignable"), (http.client.BadStatusLine("C:/secret"), 502, "injoignable")])
 def test_timeout_or_network_failure_is_a_json_error_without_retry(monkeypatch, panne, code, mot):
     def tombe(corps):
         raise panne
