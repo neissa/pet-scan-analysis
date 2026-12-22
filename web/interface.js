@@ -133,6 +133,7 @@ async function build(info) {
   shape = info.shape; spacing = info.spacing;
   rev++;  // autre séance : nouvelles URL d'images (même URL = le navigateur peut resservir l'image de la séance précédente, ex. MIP de face)
   ms.length = 0; pending = null; lastMove = null; marker = null; showRes(); zeroOffsets();
+  lesionList = []; lesRows = []; $("tbl").replaceChildren();  // points de l'ancienne séance : plus cliquables avant la réponse de /lesions (lesions() plus bas)
   if (playTimer) { clearInterval(playTimer); playTimer = 0; }
   // grille : une ligne par séance (3 vues), puis une seule série de curseurs de coupe par colonne ; le zoom est dans la barre d'outils (#zr)
   $("views").innerHTML = ROWS.map(r => `<div class="vrow${r === "a" ? "" : " cmponly"}"${r === "a" ? "" : " hidden"}>` +
@@ -486,7 +487,8 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
       busy("organs", ""); watchNodesToast(my, r.nodes);
       $("orgmsg").textContent = ""; setBusy($("orgbox"), false);
       $("orgtbl").innerHTML = "<tr><th style='text-align:left'>Organe</th><th>Volume ml</th><th>SUVmax</th><th>SUVmean</th><th>HU moyen</th></tr>" +
-        r.organes.map(o => `<tr><td style="text-align:left"><span style="color:${o.couleur}">■</span> ${o.nom}</td><td>${o.volume_ml.toFixed(0)}</td>` +
+        // nom et couleur viennent du cache disque du dossier (texte non fiable) : échappés, couleur réduite à #rrggbb
+        r.organes.map(o => `<tr><td style="text-align:left"><span style="color:${/^#[0-9a-f]{6}$/i.test(o.couleur) ? o.couleur : "currentColor"}">■</span> ${esc(o.nom)}</td><td>${o.volume_ml.toFixed(0)}</td>` +
                            `<td>${fx(o.suv_max, 1)}</td><td>${fx(o.suv_mean, 1)}</td><td>${o.hu_mean.toFixed(0)}</td></tr>`).join("");
       $("organs").hidden = false; box.disabled = false;
       showOrgMethod(r); if (r.job && r.job.running) watchOrgJob(my);

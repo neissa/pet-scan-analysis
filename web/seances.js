@@ -16,11 +16,19 @@ async function srsDo(path, body, msg) {
   if (r.ok) { if (msg) srsSay(typeof msg === "function" ? msg(r) : msg); srsPoll(); }
   return r;
 }
+// Liste sans l'avancement : tant qu'elle ne change pas, la liste et la barre des séances ne sont pas reconstruites
+// (un bouton remplacé entre l'appui et le relâchement ne reçoit plus son clic) ; seuls l'état et la progression sont mis à jour
+let srsLast = "";
+const srsCle = () => JSON.stringify(srsSt.sessions.map(({ progress, ...s }) => s));
+const srsEtat = s => (SRS_STATE[s.status] || s.status) + (s.status === "loading" && s.progress != null ? ` ${Math.round(s.progress * 100)} %` : "") +
+  (s.displayed ? " · affichée" : "") + (s.full ? " · volume complet en mémoire" : "");
 async function srsPoll() {
   clearTimeout(srsTimer);
   try { srsSt = await getJson("/srs/status"); } catch { return; }
-  srsRender();
-  renderSteps();  // l'étape « Séance ultérieure » dépend du nombre de séances prêtes
+  const cle = srsCle(), change = cle !== srsLast;
+  srsLast = cle;
+  srsRender(change);
+  if (change) renderSteps();  // l'étape « Séance ultérieure » dépend du nombre de séances prêtes ; la barre des séances suit la liste
   // rien d'affiché et une séance prête : le serveur ouvre la 1re (State._series_ready) ; la page suit ce chargement
   // (sauf pendant l'ouverture d'un travail : le serveur attend, la page affiche directement la séance A du travail)
   if (!shape && !srsAutoA && !workBusy && srsSt.sessions.some(s => s.status === "ready")) { srsAutoA = true; srsCloseOnA(true, watch()).finally(() => { srsAutoA = false; }); }
@@ -57,13 +65,18 @@ function srsOpts(sel, list, val) {
   if (v) sel.value = v;
   sel.disabled = !list.length;
 }
-function srsRender() {
+function srsRender(change = true) {  // change faux : seule la progression bouge, la liste n'est pas reconstruite
   const list = $("srs-list"), act = document.activeElement, keep = list.contains(act) && act.dataset.k;  // focus gardé d'un rendu à l'autre
   const L = srsSt.sessions;
-  list.replaceChildren(...L.map(s => {
+  if (!change) L.forEach((s, i) => {
+    const li = list.children[i];
+    li.querySelector(".srs-etat").textContent = srsEtat(s);
+    const p = li.querySelector("progress");
+    if (p && s.progress != null) p.value = s.progress;
+  });
+  else list.replaceChildren(...L.map(s => {
     const li = el("li"), head = el("div", null, "srs-head"), d = srsFmt(s);
-    head.append(el("b", d), el("span", (SRS_STATE[s.status] || s.status) + (s.status === "loading" && s.progress != null ? ` ${Math.round(s.progress * 100)} %` : "") +
-      (s.displayed ? " · affichée" : "") + (s.full ? " · volume complet en mémoire" : "")));
+    head.append(el("b", d), el("span", srsEtat(s), "srs-etat"));
     if (s.name) head.append(el("span", s.name));
     li.append(head);
     if (s.status === "loading") { const p = el("progress"); p.max = 1; if (s.progress != null) p.value = s.progress; p.setAttribute("aria-label", `Lecture de la séance du ${d}`); li.append(p); }
