@@ -249,6 +249,37 @@ def _lesions(state, vol, thr, q=None):
             lesion["valide"] = False
     return les
 
+def _ia_lignes(state, org):
+    """Le tableau affiché (`les_last`) tel qu'il part à la page : chaque ligne avec le second avis IA (avis_ia) déjà reçu pour son
+    pic, gardé dans `state.ia_tab` tant que le tableau porte sur la même séance, le même seuil et les mêmes organes. Copies :
+    `les_last` (PDF, décisions) ne porte jamais l'avis ; « désaccord » est relu contre la proposition affichée."""
+    suv, thr, les = state.les_last
+    t = state.ia_tab
+    if not (t and t["vol"] is suv and t["thr"] == thr and t["org"] is org):
+        t = state.ia_tab = {"vol": suv, "thr": thr, "org": org, "avis": {}}
+    avis = lambda l: t["avis"].get(tuple(l["peak"]))
+    return [{**l, "ia": {**a, "desaccord": {a["proposition"], l["pertinence_proposition"]} == {"suivre", "ecarter"}}} if (a := avis(l)) else l for l in les]
+
+def _suivis_tableau(state, vol, les):
+    """Pics du tableau `les` qui sont des lésions suivies : pour chaque position connue sur la séance affichée (pic du suivi
+    appliqué, sinon point d'origine ou pic enregistré à cette date), le point le plus proche s'il est à ≤ 10 mm, comme la colonne
+    « Réf. » de la page (`matchRefs`). Vide sans carte."""
+    f = state.follow
+    f = f if f and f["vol"] is vol[0] and "rows" in f else None
+    key = f["key"] if f else store.patient_key(vol[3])
+    m = key and store.load_map(key)
+    if not m or not les:
+        return set()
+    date, pics, out = vol[3].get("Date de l'examen"), np.array([l["peak"] for l in les]), set()
+    vals = (m["dates"].get(date) or {}).get("values") or {}
+    for l in m["lesions"]:
+        p = ((f["rows"].get(l["id"]) if f else None) or {}).get("peak") or origin_of(l, date, date == m["ref_date"]) or (vals.get(l["id"]) or {}).get("peak")
+        if p:
+            d = np.linalg.norm((pics - p) * vol[1], axis=1)
+            if d.min() <= 10:
+                out.add(tuple(les[int(d.argmin())]["peak"]))
+    return out
+
 def _liver(state, vol, labels):
     """Référence foie (`liver_reference`) ; None sans organes ou sans foie exploitable."""
     try:
@@ -659,6 +690,8 @@ def _juge(state, vol):
     f = f if f and f["vol"] is vol[0] and "new" in f else {}
     ctx, note = _ctx(state, vol, f.get("q"))
     tableau, det = (last[2] if last and last[0] is vol[0] else []), f.get("det") or []
+    t = getattr(state, "ia_tab", None)  # avis reçus sur le tableau des fixations, s'il est toujours celui de cette séance
+    ia_tab = t["avis"] if t and tableau and t["vol"] is vol[0] and t["thr"] == last[1] else {}
 
     def juge(vox):
         n = next((n for n in f.get("new", []) if n["peak"] == vox), None)
@@ -672,7 +705,8 @@ def _juge(state, vol):
             l = note(r)
         e = relevance.entree(l, ctx(l))
         s = relevance.score(**e)
-        ia = f.get("ia", {}).get(tuple(vox))  # second avis IA connu du lecteur au moment de décider (jamais envoyé par la page)
+        # second avis IA connu du lecteur au moment de décider (jamais envoyé par la page) : celui du suivi, sinon celui du tableau
+        ia = f.get("ia", {}).get(tuple(vox)) or ia_tab.get(tuple(p))
         return {"classe": s["classe"], "motifs": relevance.motifs(s["criteres"]), "entree": e, **({"ia": ia["proposition"]} if ia else {}),
                 "proposition": n["pertinence_proposition"] if n else s["proposition"]}  # celle de la liste : tient compte des autres dates
     return juge

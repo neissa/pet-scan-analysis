@@ -77,10 +77,10 @@ for (const id of CALC_BOXES) $(id).onchange = async () => {
   if (id === "dcalc") loadData();
 };
 // --- Second avis par IA (avis_ia.py) : éteint par défaut ; seule fonction de l'appli qui envoie quelque chose hors de cet appareil.
-// La case dit exactement ce qui sort et vers quel hôte ; l'envoi lui-même se fait dans l'onglet Suivi, après un aperçu (suivi.js) ---
+// La case dit exactement ce qui sort et vers quel hôte ; l'envoi lui-même se fait dans l'onglet Fixations ou l'onglet Suivi, après un aperçu (iaDemande, suivi.js) ---
 const IA_CONSENT = "Activer le second avis par IA ?\n\nQuand vous cliquerez sur « Second avis IA » puis confirmerez l'aperçu, et seulement alors, " +
   "l'appli enverra par Internet à api.anthropic.com (API Claude d'Anthropic) :\n" +
-  "• pour 8 nouvelles fixations au plus par envoi : des chiffres arrondis (SULpeak, SULmax, SUV moyen, volume, densité CT au pic, rapports au foie " +
+  "• pour 8 fixations au plus par envoi (points affichés non suivis de l'onglet Fixations, ou nouvelles fixations du suivi) : des chiffres arrondis (SULpeak, SULmax, SUV moyen, volume, densité CT au pic, rapports au foie " +
   "et au sang), l'organe, les drapeaux, la classe, les critères et la proposition de l'appli ;\n" +
   "• deux vignettes par fixation (TEP et CT, 8 cm autour du pic), sans texte incrusté.\n\n" +
   "Jamais : identité, date, dossier, nom ou note de lésion, position, machine, poids, activité. Les vignettes restent des images médicales : " +
@@ -88,7 +88,7 @@ const IA_CONSENT = "Activer le second avis par IA ?\n\nQuand vous cliquerez sur 
   "L'avis reçu n'est ni une décision ni un avis médical.";
 const iaSet = el("fieldset", null, "layers");
 iaSet.innerHTML = `<legend>Second avis par IA</legend><label class="check"><input type="checkbox" id="dia" aria-describedby="diahint"> <span>Second avis par IA</span></label>` +
-  `<p id="diahint" class="hint">Désactivé par défaut. Coché, un bouton « Second avis IA » apparaît près des nouvelles fixations du suivi : il montre d'abord ` +
+  `<p id="diahint" class="hint">Désactivé par défaut. Coché, un bouton « Second avis IA » apparaît dans l'onglet Fixations (points affichés non suivis) et près des nouvelles fixations du suivi : il montre d'abord ` +
   `ce qui serait envoyé, et rien ne part sans votre confirmation (ni au démarrage, ni à l'ouverture d'une séance).</p><p id="diakey" class="hint" role="status"></p>` +
   `<div class="btns"><button id="diacle" type="button">Enregistrer la clé de l'API…</button><button id="diajournal" type="button">Journal des envois</button></div>` +
   `<div id="dialist" class="hint"></div>`;
@@ -97,6 +97,7 @@ function syncIa(r) {  // r : réponse de /settings (jamais la clé, seulement sa
   $("dia").checked = iaOn = !!r.ia;
   $("diakey").textContent = r.cle_presente ? "Clé de l'API enregistrée (jamais affichée ni exportée)." : "Aucune clé de l'API : l'aperçu reste possible, pas l'envoi.";
   renderFixBar();
+  if (lesionList.length) renderLesions();  // bouton et avis du tableau des fixations
 }
 getJson("/settings").then(syncIa).catch(() => {});  // au chargement : seulement le réglage local, aucun envoi
 $("dia").onchange = async () => {

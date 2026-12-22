@@ -469,6 +469,9 @@
         </div>
         <p class="hint">Pertinence : classes d'après des critères publiés, non calibrées. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
       </fieldset>
+      <!-- second avis par IA sur les points affichés non suivis (iaTable, images.js) : caché tant que l'option est éteinte -->
+      <button type="button" id="iatbl" hidden></button>
+      <div id="iatblbox"></div>
       <!-- navigation entre lignes (navStep) : ◀ ▶ ou K / J -->
       <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
       <div class="tscroll"><table id="tbl" aria-label="Points de fixation"></table></div>

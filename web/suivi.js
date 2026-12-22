@@ -385,12 +385,12 @@ function renderFixBar() {
   fixBar.firstChild.textContent = `${pl(n, "restante")} · ${L.length} sur ${pl(tot, "nouvelle")} ${tot > 1 ? "fixations" : "fixation"}` +
     (tot > L.length ? " : réappliquez le suivi pour lister la suite" : "");
   iaBtn.hidden = !iaOn || !L.length;
-  if (iaFor !== fres) { iaFor = null; iaBox.replaceChildren(); }  // aperçu d'un autre suivi : périmé
+  if (iaBox.pour !== fres) { iaBox.pour = null; iaBox.replaceChildren(); }  // aperçu d'un autre suivi : périmé
 }
 // --- Second avis par IA (avis_ia.py ; éteint par défaut, case du panneau Données) : aperçu exact de ce qui partirait, envoi sur
 // confirmation seulement, puis pastille « IA : … » par fixation. Jamais une décision : classe, tri, totaux et rapport inchangés ---
 const IA_PROP = { suivre: "suivre", ecarter: "écarter", revoir: "à revoir", indetermine: "indéterminé" };  // relevance.AVIS_IA
-let iaOn = false, iaFor = null;  // réglage « ia » (donnees.js : syncIa) ; suivi (fres) dont l'aperçu est ouvert
+let iaOn = false;  // réglage « ia » (donnees.js : syncIa)
 const iaBtn = el("button", "Second avis IA"), iaBox = el("div");
 iaBtn.type = "button"; iaBtn.hidden = true; iaBtn.title = "Montre d'abord ce qui serait envoyé : rien ne part sans votre confirmation";
 fixBar.append(iaBtn); fixBar.after(iaBox);
@@ -399,41 +399,46 @@ function iaBadge(a) {  // distincte de « Proposé : … » (règles de l'appli)
   s.title = `Second avis par IA, confiance ${a.confiance} : ni une décision ni un avis médical.` + a.raisons.map(r => `\n${r.sens} le suivi : ${r.critere}`).join("");
   return [" ", s, ...(a.desaccord ? [el("b", " désaccord")] : [])];
 }
-iaBtn.onclick = async () => {
-  const run = fres, a = await getJson("/ia/apercu").catch(() => ({ error: OFFLINE }));
-  if (a.error) return fsay(a.error, true);
-  if (fres !== run) return;  // une autre séance s'est ouverte entre-temps
-  iaFor = run;
+// Parcours commun aux nouvelles fixations du suivi (ci-dessous) et au tableau des fixations (iaTable, images.js). src : { box : où
+// montrer l'aperçu (box.pour : la liste dont l'aperçu est ouvert) ; q : suite de l'adresse de l'aperçu (rien, ou les pics demandés) ;
+// liste() : la liste affichée (une autre à la réponse : périmé) ; sur(a), ordre : « n fixations sur combien », dans quel ordre ;
+// dit(texte, erreur) ; pose(liste, avis reçus) }
+async function iaDemande(src) {
+  const run = src.liste(), a = await getJson("/ia/apercu" + src.q).catch(() => ({ error: OFFLINE }));
+  if (a.error) return src.dit(a.error, true);
+  if (src.liste() !== run) return;  // une autre séance s'est ouverte entre-temps
+  const box = src.box, dit = src.dit, ferme = () => { box.pour = null; box.replaceChildren(); };
+  box.pour = run;
   const img = (b, quoi, i) => b ? `<img src="data:image/png;base64,${esc(b)}" width="96" height="96" alt="Vignette ${quoi} envoyée, fixation ${+i}">` : "";
-  iaBox.innerHTML = `<p class="hint"><b>Aperçu du second avis IA</b> : rien n'est encore parti. Seraient envoyés à ${esc(a.hote)} (modèle ${esc(a.modele)}) ` +
-    `${pl(+a.fixations, "fixation")} sur ${+a.listees} (${+a.plafond} au plus par envoi, les plus pertinentes d'abord, numérotées dans un ordre mélangé), ` +
+  box.innerHTML = `<p class="hint"><b>Aperçu du second avis IA</b> : rien n'est encore parti. Seraient envoyés à ${esc(a.hote)} (modèle ${esc(a.modele)}) ` +
+    `${pl(+a.fixations, "fixation")}${src.sur(a)} (${+a.plafond} au plus par envoi, ${src.ordre}, numérotées dans un ordre mélangé), ` +
     `${pl(+a.images, "vignette")} sans texte et les chiffres ci-dessous, ${ko(+a.octets)} en tout. Ni identité, ni date, ni dossier, ni nom ou note de lésion, ni position.</p>` +
     a.charge.fixations.map(x => { const g = a.vignettes.find(g => g.i === x.i) || {};
       return `<div class="mrow"><span class="txt">${esc(Object.entries(x).map(([k, c]) => `${k} : ${c && typeof c === "object" ? JSON.stringify(c) : c ?? "—"}`).join(" · "))}</span>${img(g.tep, "TEP", x.i)}${img(g.ct, "CT", x.i)}</div>`; }).join("") +
     aide("ia-consigne", esc(a.consigne), "Consigne envoyée avec ces fixations") +
     `<div class="btns"><button type="button" class="primary">Envoyer…</button><button type="button">Fermer l'aperçu</button></div>`;
-  const [go, non] = iaBox.querySelectorAll(".btns button");
+  const [go, non] = box.querySelectorAll(".btns button");
   go.disabled = !a.cle_presente;
-  if (!a.cle_presente) fsay("Clé de l'API absente : enregistrez-la dans Réglages › Données enregistrées pour pouvoir envoyer.", true);
-  non.onclick = () => { iaFor = null; iaBox.replaceChildren(); };
+  if (!a.cle_presente) dit("Clé de l'API absente : enregistrez-la dans Réglages › Données enregistrées pour pouvoir envoyer.", true);
+  non.onclick = ferme;
+  box.scrollIntoView?.({ block: "nearest" });  // demandé depuis une ligne du tableau : l'aperçu est plus haut
   go.onclick = async () => {
     if (!await ux2dConfirm(`Envoyer ${pl(+a.fixations, "fixation")} (chiffres et ${pl(+a.images, "vignette")} de l'aperçu) à ${a.hote} ? Un seul envoi, sans relance ; il est noté au journal des envois.`,
                            { titre: "Second avis IA", ok: "Envoyer" })) return;
-    iaFor = null; iaBox.replaceChildren();
+    ferme();
     busy("ia", "Second avis IA : attente de la réponse (30 s au plus)…", null, "ia");
     const r = await post("/ia/avis", { jeton: a.jeton }).catch(() => ({ error: OFFLINE }));
     busy("ia", "");
-    if (r.error) return fsay(r.error, true);
-    if (r.cancelled) return fsay("Second avis IA annulé : la réponse est ignorée (l'envoi a pu avoir lieu, voir le journal des envois).");
-    if (fres === run) {
-      for (const x of r.avis) { const n = run.new.find(n => String(n.peak) === String(x.peak)); if (n) n.ia = x; }
-      renderFollow();
-    }
+    if (r.error) return dit(r.error, true);
+    if (r.cancelled) return dit("Second avis IA annulé : la réponse est ignorée (l'envoi a pu avoir lieu, voir le journal des envois).");
+    if (src.liste() === run) src.pose(run, r.avis);
     const nd = r.avis.filter(x => x.desaccord).length;
-    fsay(r.note ? `Second avis IA sans réponse exploitable (${r.note}) : fixations marquées « indéterminé ».`
+    dit(r.note ? `Second avis IA sans réponse exploitable (${r.note}) : fixations marquées « indéterminé ».`
       : `Second avis IA reçu pour ${pl(r.avis.length, "fixation")}${nd ? `, dont ${nd} en désaccord avec la proposition de l'appli` : ""}. Ce n'est pas une décision : à vous de décider.`, !!r.note);
   };
-};
+}
+iaBtn.onclick = () => iaDemande({ box: iaBox, q: "", liste: () => fres, sur: a => ` sur ${+a.listees}`, ordre: "les plus pertinentes d'abord", dit: fsay,
+  pose(run, avis) { for (const x of avis) { const n = run.new.find(n => String(n.peak) === String(x.peak)); if (n) n.ia = x; } renderFollow(); } });
 let fixBusy = false, fixAt = 0;
 async function decideFix(n, d, accepte = false) {  // d : suivre, ecarter, revoir, ou annuler (revient sur « à revoir »)
   if (fixBusy || performance.now() - fixAt < 400) return;  // double clic : la fixation suivante a déjà pris la place de celle-ci

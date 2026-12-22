@@ -25,7 +25,7 @@ import thumbs
 from page import PAGE
 from test_privacy import Client
 from test_revue_front import _segment
-from test_validation import D1, D2, NEUVE, _carte, _maj, _ouvrir, _suivie
+from test_validation import D1, D2, FOIE, L1, NEUVE, _carte, _maj, _ouvrir, _suivie
 from test_viewer import _server, _wait
 from viewer import State
 
@@ -261,7 +261,7 @@ def test_locked_data_refuses_every_route(monkeypatch):
     autre = Client(srv)
     try:
         assert c.post("/secu/enable", {"phrase": "verrou de test", "chiffre": False})[0] == 200
-        for st, r in (autre.get("/ia/apercu"), autre.get("/ia/journal"), autre.post("/ia/avis", {"jeton": "x"}), autre.post("/ia/cle", {"cle": CLE})):
+        for st, r in (autre.get("/ia/apercu"), autre.get("/ia/apercu?source=tableau&pics=1.2.3"), autre.get("/ia/journal"), autre.post("/ia/avis", {"jeton": "x"}), autre.post("/ia/cle", {"cle": CLE})):
             assert st == 423 and r["locked"] is True
         assert vus == [] and c.get("/ia/apercu")[0] == 200
     finally:
@@ -382,9 +382,9 @@ def test_thumbnail_for_the_model_has_no_text_no_cross_no_metadata(monkeypatch):
 # --- page ---
 
 def test_page_says_what_leaves_and_keeps_the_opinion_apart():
-    assert "ux2dConfirm(IA_CONSENT" in PAGE and f"à {avis_ia.HOTE} (API Claude" in PAGE and f"pour {avis_ia.MAX_FIX} nouvelles fixations au plus" in PAGE
+    assert "ux2dConfirm(IA_CONSENT" in PAGE and f"à {avis_ia.HOTE} (API Claude" in PAGE and f"pour {avis_ia.MAX_FIX} fixations au plus" in PAGE
     s = _segment("// --- Second avis par IA (avis_ia.py ; éteint par défaut", "let fixBusy")
-    assert 'getJson("/ia/apercu")' in s and s.index('getJson("/ia/apercu")') < s.index("ux2dConfirm(") < s.index('post("/ia/avis", { jeton: a.jeton })')
+    assert 'getJson("/ia/apercu" + src.q)' in s and s.index('getJson("/ia/apercu" + src.q)') < s.index("ux2dConfirm(") < s.index('post("/ia/avis", { jeton: a.jeton })')
     assert 'busy("ia", ' in s and ', null, "ia")' in s and "`IA : ${IA_PROP[a.proposition]}`" in s and '" désaccord"' in s
     assert "localStorage" not in s and "lsSet" not in s and "refUpdate" not in s and "decideFix" not in s   # ni gardé par le navigateur, ni une décision
     assert "...(n.ia ? iaBadge(n.ia) : [])" in PAGE and "`Proposé : ${PROPOSE[prop]}`" in PAGE
@@ -427,3 +427,140 @@ const ux2dConfirm = async m => { demandes.push(m); return true; };
     assert [v for v in o["vus"] if v[0] == "busy"] == [["busy", "ia", "Second avis IA : attente de la réponse (30 s au plus)…", None, "ia"], ["busy", "ia", ""]]
     assert o["ia"]["proposition"] == "ecarter" and o["pastille"] == [" ", "IA : écarter", " désaccord"]
     assert "désaccord" in o["dit"][-1][0] and "pas une décision" in o["dit"][-1][0] and o["dit"][-1][1] is False
+
+
+# --- tableau des fixations : là où l'on décide de suivre un point ---
+
+def _tableau(monkeypatch, actif=True):
+    """Séance ouverte sans carte ni suivi, tableau des fixations affiché (3 points : foie, L1, NEUVE) : (state, vol, serveur, client, lignes)."""
+    state = State()
+    vol = _ouvrir(state, D1)
+    vol[0][FOIE], vol[0][NEUVE] = 9.0, 7.0
+    monkeypatch.setenv("PETSCAN_IA_KEY", CLE)
+    srv = _server(state)
+    c = Client(srv)
+    assert c.get(f"/settings?ia={int(actif)}")[1]["ia"] is actif
+    st, les = c.get("/lesions?thr=2.5")
+    assert st == 200 and sorted(tuple(l["peak"]) for l in les) == sorted([FOIE, tuple(L1), NEUVE]) and all("ia" not in l for l in les)
+    return state, vol, srv, c, les
+
+
+_pics = lambda *pics: "/ia/apercu?source=tableau&pics=" + ",".join(".".join(map(str, p)) for p in pics)
+_oppose = lambda corps: _reponse([{"i": x["i"], "proposition": {"suivre": "ecarter", "ecarter": "suivre"}.get(x["proposition"], "suivre"), "confiance": "forte",
+                                   "raisons": [{"critere": "localisation", "sens": "contre"}]} for x in json.loads(corps["messages"][0]["content"][0]["text"])["fixations"]])
+
+
+def test_table_preview_takes_identifiers_only(monkeypatch):
+    """La page ne désigne que des pics : la charge utile est celle des lignes du tableau du serveur, rien d'autre n'est lu."""
+    vus = _faux(monkeypatch, _oppose)
+    state, vol, srv, c, les = _tableau(monkeypatch, actif=False)
+    try:
+        st, r = c.get(_pics(NEUVE))
+        assert st == 409 and "désactivé" in r["error"] and state.ia is None and vus == []        # option éteinte : rien
+        assert c.get("/settings?ia=1")[1]["ia"] is True
+        # pic inconnu, mal formé, en double ; caractéristiques glissées dans l'adresse : ignorés
+        st, a = c.get(_pics(NEUVE, (1, 2, 3), FOIE, NEUVE) + ",abc,5.5,-1.2.3&sul_peak=99.9&proposition=ecarter&classe=faible&organe=Dupont&name=Dupont")
+        assert st == 200 and (a["fixations"], a["listees"], a["plafond"]) == (2, 2, avis_ia.MAX_FIX) and vus == []
+        assert sorted(state.ia["pics"].values()) == sorted([list(NEUVE), list(FOIE)])
+        ctx = followup._ctx(state, vol)[0]
+        par = {tuple(l["peak"]): l for l in state.les_last[2]}
+        for x in a["charge"]["fixations"]:
+            l = par[tuple(state.ia["pics"][x["i"]])]
+            e = relevance.entree(l, ctx(l))
+            sc = relevance.score(**e)
+            assert x == {"i": x["i"], **avis_ia.fixation(e["lesion"], e["ctx"], sc["classe"], sc["proposition"], sc["criteres"])} and set(x) == CHAMPS
+            assert (x["classe"], x["proposition"]) == (relevance.CLASSES[l["pertinence_classe"]], l["pertinence_proposition"])   # ce que la ligne affiche
+        txt = json.dumps(a, ensure_ascii=False)
+        assert "Dupont" not in txt and "99.9" not in txt and '"peak"' not in txt and "PH-0009" not in txt and not re.search(r"\d{2}/\d{2}/\d{4}", txt)
+        st, r = c.get(_pics((1, 2, 3)) + "&sul_peak=5")
+        assert st == 409 and "Aucun point" in r["error"]
+
+        monkeypatch.setattr(avis_ia, "MAX_FIX", 1)                                            # plafond : les premiers demandés, dans l'ordre de la page
+        a = c.get(_pics(FOIE, NEUVE, L1))[1]
+        assert (a["fixations"], a["listees"], a["plafond"]) == (1, 3, 1) and state.ia["pics"] == {1: list(FOIE)}
+        monkeypatch.setattr(avis_ia, "MAX_FIX", 8)
+
+        key = _carte(state)                                                                   # L1 devient une lésion suivie : plus jamais envoyée
+        a = c.get(_pics(L1, NEUVE))[1]
+        assert a["fixations"] == 1 and state.ia["pics"] == {1: list(NEUVE)}
+        st, r = c.get(_pics(L1))
+        assert st == 409 and "Aucun point" in r["error"] and vus == [] and store.ia_log() == []
+        assert key and "ia" not in store.load_map(key)["decisions"][-1]
+    finally:
+        srv.shutdown()
+
+
+def test_table_opinion_stays_on_its_row_and_is_noted_with_the_decision(monkeypatch):
+    vus = _faux(monkeypatch, _oppose)
+    state, vol, srv, c, les = _tableau(monkeypatch)
+    try:
+        a = c.get(_pics(NEUVE, FOIE))[1]
+        st, r = c.post("/ia/avis", {"jeton": a["jeton"]})
+        assert st == 200 and len(vus) == 1 and json.loads(json.loads(vus[0][0].data)["messages"][0]["content"][0]["text"]) == a["charge"]
+        assert sorted(tuple(x["peak"]) for x in r["avis"]) == sorted([NEUVE, FOIE]) and len(store.ia_log()) == 1
+        assert c.post("/ia/avis", {"jeton": a["jeton"]})[0] == 409 and len(vus) == 1          # un aperçu, un envoi
+
+        # /lesions : mêmes lignes, même ordre, mêmes classes et totaux ; l'avis en plus, sur ses lignes seulement
+        apres = c.get("/lesions?thr=2.5")[1]
+        assert [{k: v for k, v in l.items() if k != "ia"} for l in apres] == les
+        ia = {tuple(l["peak"]): l["ia"] for l in apres if "ia" in l}
+        assert set(ia) == {NEUVE, FOIE} and all("ia" not in l for l in state.les_last[2])     # le tableau du PDF ne le porte pas
+        assert ia[NEUVE] == {"proposition": "ecarter", "confiance": "forte", "raisons": [{"critere": "localisation", "sens": "contre"}], "desaccord": True}
+        assert (ia[FOIE]["proposition"], ia[FOIE]["desaccord"]) == ("suivre", False)          # appli « à revoir » : pas un désaccord
+
+        # « Suivre » sur une ligne (sans carte : /ref/define ; puis op add) et ✓ décoché (op ignore) : proposition affichée et avis au journal
+        key = followup._ref_post(state, "/ref/define", {"lesions": [{"vox": list(L1)}, {"vox": list(NEUVE)}]}, state.vol)["key"]
+        d1, d2 = store.load_map(key)["decisions"]
+        assert "ia" not in d1 and (d2["decision"], d2["proposition"], d2["ia"], d2["vox"]) == ("suivre", "suivre", "ecarter", list(NEUVE))
+        assert _maj(state, "ignore", key, vox=list(FOIE))["ok"]
+        d = store.load_map(key)["decisions"][-1]
+        assert (d["decision"], d["proposition"], d["ia"], d["source"]) == ("ecarter", "revoir", "suivre", "lecteur")
+        assert _maj(state, "unignore", key, vox=list(FOIE))["ok"] and _maj(state, "add", key, vox=list(FOIE))["ok"]
+        d = store.load_map(key)["decisions"][-1]
+        assert (d["decision"], d["ia"]) == ("suivre", "suivre")
+        b = c.get("/bilan")[1]["ia_decision"]
+        assert (b["ecarter"]["suivre"], b["suivre"]["suivre"]) == (1, 1) and sum(sum(v.values()) for v in b.values()) == 2
+
+        assert c.get(_pics(NEUVE))[0] == c.get(_pics(FOIE))[0] == 409 and len(vus) == 1         # suivies maintenant : plus jamais envoyées
+        # autre seuil : autre tableau, les avis ne le suivent pas
+        assert all("ia" not in l for l in c.get("/lesions?thr=3")[1]) and all("ia" not in l for l in c.get("/lesions?thr=2.5")[1])
+    finally:
+        srv.shutdown()
+
+
+def test_table_preview_is_stale_after_another_threshold(monkeypatch):
+    vus = _faux(monkeypatch, _oppose)
+    state, vol, srv, c, les = _tableau(monkeypatch)
+    try:
+        a = c.get(_pics(NEUVE))[1]
+        assert c.get("/lesions?thr=3")[0] == 200
+        st, r = c.post("/ia/avis", {"jeton": a["jeton"]})
+        assert st == 409 and "périmé" in r["error"] and vus == [] and store.ia_log() == [] and state.ia_tab["avis"] == {}
+    finally:
+        srv.shutdown()
+
+
+def test_page_table_shows_proposal_and_asks_by_identifier():
+    assert f"const IA_MAX = {avis_ia.MAX_FIX};" in PAGE and '<button type="button" id="iatbl" hidden>' in PAGE
+    assert '(l.inref ? "" : `<span class="prop">Proposé : ${PROPOSE[l.pertinence_proposition]}</span>' in PAGE and "iaBadge(l.ia)" in PAGE and '$("iatbl").hidden = !iaOn || !nia;' in PAGE
+    s = _segment("const IA_MAX = ", '$("iatbl").onclick')
+    assert '"?source=tableau&pics=" + L.map(l => l.peak.join(".")).join(",")' in s and "iaDemande({" in s
+    for interdit in ("refUpdate", "addRef", "toggleValid", "lsSet", "localStorage", "post(", "sul_", "pertinence"):   # ni décision, ni caractéristique envoyée
+        assert interdit not in s, interdit
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+def test_table_request_is_the_shown_untracked_rows_capped():
+    js = """
+const $ = () => ({}), toast = () => {}, renderLesions = () => {}, lesionList = [], vus = [];
+const iaDemande = src => { vus.push([src.q, src.sur(), src.ordre]); };
+let lesRows = Array.from({ length: 12 }, (_, i) => ({ n: i + 1, peak: [i, 2, 3], inref: i === 1 ? 1 : 0, sul_peak: 9, pertinence_classe: "haute" }));
+""" + _segment("const IA_MAX = ", '$("iatbl").onclick') + """
+iaTable(); iaTable(lesRows[4]); lesRows = [lesRows[1]]; iaTable();
+console.log(JSON.stringify(vus));
+"""
+    r = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-800:]
+    tous, un = json.loads(r.stdout)                                            # rien pour un tableau où tout est déjà suivi
+    assert tous == ["?source=tableau&pics=0.2.3,2.2.3,3.2.3,4.2.3,5.2.3,6.2.3,7.2.3,8.2.3", " sur 11 affichées non suivies", "dans l'ordre du tableau"]
+    assert un[:2] == ["?source=tableau&pics=4.2.3", " : le point n° 5 seul"]

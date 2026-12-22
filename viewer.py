@@ -396,6 +396,7 @@ class State:
         # fichiers, lésion suivante) ; jamais pendant l'écriture du résultat, donc l'état reste celui d'avant l'annulation ---
         self.cancel = {w: threading.Event() for w in ("load", "compare", "follow", "series", "cache", "ia")}
         self.ia, self.ia_run = None, False  # second avis par IA (avis_ia.py) : aperçu montré en attente d'envoi ; envoi en cours
+        self.ia_tab = None  # avis reçus sur le tableau des fixations : {vol, thr, org, avis: {pic: avis}} (`followup._ia_lignes`)
         self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
         self.series = Series(self.cancel["series"], self._series_ready)  # pool de N séances : A et B y sont choisies
         self.gen = 0  # change à chaque volume affiché : clé du cache d'images (un id() d'array peut resservir après libération)
@@ -1128,8 +1129,8 @@ def make_handler(state):
         @route("/ia/apercu", vol=True)  # ce qui partirait, exactement (chiffres, vignettes, consigne) : aucun envoi
         def _get_ia_apercu(self, q, vol):
             import avis_ia
-            try:
-                return self._json(avis_ia.apercu(state, vol))
+            try:  # source=tableau : points du tableau des fixations, désignés par leurs pics seuls (aucune caractéristique n'est lue de la page)
+                return self._json(avis_ia.apercu(state, vol, q.get("pics", "") if q.get("source") == "tableau" else None))
             except avis_ia.Erreur as e:
                 return self._json({"error": str(e)}, e.code)
 
@@ -1435,7 +1436,9 @@ def make_handler(state):
             les = followup._lesions(state, vol, float(q["thr"]), q)
             state.les_last = (suv, float(q["thr"]), les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
             rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
-            return self._json(_add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native")) if state.cmp else les)
+            if state.cmp:
+                _add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native"))
+            return self._json(followup._ia_lignes(state, org))  # second avis IA déjà reçu sur ce tableau : champ « ia » en plus, rien d'autre
 
         @route("/exclzone", vol=True)  # découpes à dessiner sur les vues : bord (mm) et indice z du bas de la tête
         def _get_exclzone(self, q, vol):

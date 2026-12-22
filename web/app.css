@@ -241,8 +241,9 @@
   td.up { color: var(--up); } td.down { color: var(--down); }   /* évolution d'un point de fixation : hausse / baisse */
   /* pertinence : classe écrite (la couleur ne porte pas seule l'information) */
   td.rel { text-align: left; white-space: nowrap; } td.rel summary { cursor: pointer; list-style: none; } td.rel summary::-webkit-details-marker { display: none; }
-  td.rel b { display: inline-block; min-width: 2.2em; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; text-align: center; }
+  td.rel summary b { display: inline-block; min-width: 2.2em; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; text-align: center; }
   .rel-haute { color: var(--s3); } .rel-moyenne { color: var(--warn); } .rel-faible { color: var(--label-3); }
+  td.rel .prop, td.rel > b { color: var(--label-2); font-size: 12px; } td.rel .iaun, #iatbl { margin: 4px 0; }   /* proposition et second avis IA sous la classe : couleur neutre */
   td.rel ul { margin: 2px 0 0; padding-left: 14px; color: var(--label-2); white-space: normal; min-width: 220px; }
   tr.excl td:not(.ok) { color: var(--label-3); text-decoration: line-through; }   /* point exclu (physiologique ou décoché) */
   /* --- Parcours guidé du suivi : 1 Référence → 2 Appliquer → 3 Avis ; l'état se lit au texte et à la forme (pas à la couleur seule) --- */
@@ -372,8 +373,8 @@
   @media (pointer: coarse) { .ux2-icon { min-width: 44px; min-height: 44px; } }
   #fnew .mrow { flex-wrap: wrap; padding: 4px 0; } #fnew .txt { flex: 1 1 100%; } #fnew .acts { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; }   /* texte, puis boutons dessous */
   #fnew .navcur { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-text); padding-left: 8px; border-radius: 4px; }
-  #fnew .prop { padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; white-space: nowrap; }
-  #fnew .prop.ia { border-style: dashed; }   /* second avis par IA : autre source que la proposition de l'appli */   /* proposition de l'appli : jamais une décision */
+  #fnew .prop, td.rel .prop { padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; white-space: nowrap; }
+  #fnew .prop.ia, td.rel .prop.ia { border-style: dashed; }   /* second avis par IA : autre source que la proposition de l'appli */   /* proposition de l'appli : jamais une décision */
   /* ===== srs : pool de séances (modale « Séances ») ===== */
   .srs-add { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; } .srs-add input { flex: 1 1 220px; min-width: 0; }
   .srs-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; max-height: 46vh; overflow-y: auto; }

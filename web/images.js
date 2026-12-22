@@ -395,7 +395,23 @@ const relPts = c => `${c.nom} : ${c.valeur}${c.effet ? ` → ${c.effet}` : ""}`;
 const REL_NOTE = "Classe d'après des critères publiés : ni une probabilité ni un avis médical";
 const relCell = l => l.pertinence == null ? "<td>—</td>" : `<td class="rel rel-${l.pertinence_classe}"><details><summary title="${esc(
   REL_NOTE + "\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${REL[l.pertinence_classe]}</b></summary>` +
-  `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul></details></td>`;
+  `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul>` +
+  (iaOn && !l.inref ? `<button type="button" class="iaun" aria-label="Second avis IA pour le point n° ${l.n}" title="${IA_TIP}">Second avis IA pour ce point</button>` : "") + "</details>" +
+  // proposition de l'appli (règles) et second avis IA : là où l'on décide de suivre ; jamais sur une lésion déjà suivie, jamais une décision
+  (l.inref ? "" : `<span class="prop">Proposé : ${PROPOSE[l.pertinence_proposition]}</span>${l.ia ? iaBadge(l.ia).map(e => e.outerHTML || e).join("") : ""}`) + "</td>";
+// --- Second avis par IA sur le tableau (parcours commun : iaDemande, suivi.js) : points affichés (filtre et volume minimum) non suivis,
+// dans l'ordre du tableau, IA_MAX au plus ; un : cette seule ligne. La page n'envoie que des pics : le serveur relit son propre tableau ---
+const IA_MAX = 8;  // avis_ia.MAX_FIX
+const IA_TIP = "Montre d'abord ce qui serait envoyé : rien ne part sans votre confirmation";
+function iaTable(un) {
+  const tous = lesRows.filter(l => !l.inref), L = un ? [un] : tous.slice(0, IA_MAX), s = tous.length > 1 ? "s" : "";
+  if (!L.length) return;
+  return iaDemande({ box: $("iatblbox"), q: "?source=tableau&pics=" + L.map(l => l.peak.join(".")).join(","), liste: () => lesionList,
+    sur: () => un ? ` : le point n° ${un.n} seul` : ` sur ${tous.length} affichée${s} non suivie${s}`, ordre: "dans l'ordre du tableau",
+    dit: (t, err) => toast(t, { ok: !err }),
+    pose(liste, avis) { for (const x of avis) { const l = liste.find(l => String(l.peak) === String(x.peak)); if (l) l.ia = x; } renderLesions(); } });
+}
+$("iatbl").onclick = () => iaTable();
 // tablette : colonnes toujours visibles du tableau des points ; détails ouverts (par position du pic, conservés au nouveau rendu)
 const LES_PRIO = new Set(["inref", "ok", "n", "pertinence", "suv_max", "organe"]), lesOpen = new Set();
 function toggleDet(l) {
@@ -463,6 +479,12 @@ function renderLesions() {
   $("lescount").textContent = `${rows.length} point${rows.length > 1 ? "s" : ""} affiché${rows.length > 1 ? "s" : ""} sur ${lesionList.length}` +
     (nx ? ` · ${nx} exclu${nx > 1 ? "s" : ""} (zones exclues)` : "");
   setBadge("badge-lesions", rows.length, "points de fixation");
+  const nia = rows.filter(l => !l.inref).length, kia = Math.min(nia, IA_MAX);
+  $("iatbl").hidden = !iaOn || !nia;
+  $("iatbl").textContent = `Second avis IA : ${kia} sur ${pl(nia, "point")}`;
+  $("iatbl").title = `Second avis pour ${kia > 1 ? `les ${kia} premiers` : "le premier"} des ${pl(nia, "point")} affiché${nia > 1 ? "s" : ""} non suivi${nia > 1 ? "s" : ""}, ` +
+    `dans l'ordre du tableau (${IA_MAX} au plus par envoi). ${IA_TIP}`;
+  if ($("iatblbox").pour !== lesionList) { $("iatblbox").pour = null; $("iatblbox").replaceChildren(); }
   const evo = l => {  // variation de SUVmax de B vers A, en rouge si hausse > 25 %, en bleu si baisse > 25 %
     if (l.delta_pct == null) return `<td>—</td>`;
     return `<td class="${l.delta_pct > 25 ? "up" : l.delta_pct < -25 ? "down" : ""}">${l.delta_pct > 0 ? "+" : ""}${l.delta_pct.toFixed(0)}</td>`;
@@ -507,6 +529,8 @@ function renderLesions() {
       : e.target.closest("td.refc") ? (e.target.closest("button.attach") ? (sugTip.hidden = true, attachRef(l, l.near)) : e.target.closest("button") ? addRef(l) : null)
       : e.target.closest("td.ok") ? toggleValid(l) : gotoLesion(l);
     onActivate(tr, e => tr.onclick(e));
+    const un = tr.querySelector("button.iaun");  // second avis IA pour cette seule ligne (détail de la pertinence)
+    if (un) un.onclick = () => iaTable(l);
     const at = tr.querySelector("button.attach");  // suggestion « = L2 ? » : vignettes du point et de la lésion, décalage
     if (at) { at.onmouseenter = at.onfocus = () => sugTipShow(at, l); at.onmouseleave = at.onblur = () => { sugTip.hidden = true; }; }
   }

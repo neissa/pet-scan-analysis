@@ -1,6 +1,6 @@
-"""Second avis par IA sur les nouvelles fixations du suivi (API Claude, Messages) : DÉSACTIVÉ par défaut (réglage « ia » de
-`store.config()`), et seul code de l'appli qui envoie quelque chose hors de l'appareil. Importé à l'usage seulement (jamais par
-`import viewer`) ; bibliothèque standard seule.
+"""Second avis par IA sur les nouvelles fixations du suivi ou sur des points du tableau des fixations (API Claude, Messages) :
+DÉSACTIVÉ par défaut (réglage « ia » de `store.config()`), et seul code de l'appli qui envoie quelque chose hors de l'appareil.
+Importé à l'usage seulement (jamais par `import viewer`) ; bibliothèque standard seule.
 
 - Où : HOTE, fixe dans le code, en https ; aucune adresse ne vient de l'utilisateur, une redirection est refusée (la clé suivrait).
 - Quand : au clic sur « Second avis IA », après l'aperçu (`apercu`) que le lecteur confirme ; un seul appel (`avis`), DELAI
@@ -20,6 +20,7 @@ import json
 import math
 import numbers
 import random
+import re
 import secrets
 import threading
 import time
@@ -38,7 +39,7 @@ URL = f"https://{HOTE}/v1/messages"
 VERSION_API = "2026-10-21"
 MODELE = "claude-opus-5-6"
 DELAI = 30  # secondes : sans réponse d'ici là, erreur ; jamais de second essai
-MAX_FIX = 8  # fixations par envoi, les plus pertinentes d'abord (16 vignettes au plus) ; dit dans la page (donnees.js)
+MAX_FIX = 8  # fixations par envoi (16 vignettes au plus) : les plus pertinentes du suivi, ou les premières demandées du tableau ; dit dans la page (donnees.js, IA_MAX de images.js)
 VMAX = 10.0  # fenêtre SUV fixe des vignettes TEP, la même pour tous, dite dans la consigne
 PROPOSITIONS = relevance.AVIS_IA
 CONFIANCES = ("faible", "moyenne", "forte")
@@ -190,31 +191,51 @@ def _attendre(fn, annule):
     return out["r"]
 
 
-def apercu(state, vol):
-    """Ce qui partirait pour les nouvelles fixations listées sur la séance affichée, sans rien envoyer : {hote, modele,
-    fixations, images, octets, listees, plafond, consigne, charge, vignettes, jeton, cle_presente}. Tout vient de l'état du
-    serveur (suivi appliqué, `followup._juge`), rien de la page. Gardé dans `state.ia` : `avis` enverra ces octets-là."""
+def apercu(state, vol, pics=None):
+    """Ce qui partirait pour des fixations de la séance affichée, sans rien envoyer : {hote, modele, fixations, images, octets,
+    listees, plafond, consigne, charge, vignettes, jeton, cle_presente}. pics None : les nouvelles fixations listées par le suivi
+    appliqué, les plus pertinentes d'abord. Sinon le tableau des fixations (dernier /lesions) : `pics` = « z.y.x,z.y.x » demandés
+    par la page, dans son ordre ; ce sont de simples identifiants, cherchés dans `state.les_last` (inconnu, mal formé, en double
+    ou déjà suivi : ignoré). Les caractéristiques viennent toujours de l'état du serveur, jamais de la page. Gardé dans
+    `state.ia` : `avis` enverra ces octets-là."""
     _actif()
-    f = state.follow
-    lot = f["new"][:NEW_MAX] if f and f["vol"] is vol[0] and f.get("new") else []
-    if not lot:
-        raise Erreur("Aucune nouvelle fixation listée sur cette séance : appliquez le suivi, puis réessayez.")
-    juge = followup._juge(state, vol)
-    # shortcut: une fixation décidée depuis le dernier suivi reste dans le lot ; réappliquer le suivi avant l'aperçu pour l'en retirer
-    vus = [(n, v) for n, v in ((n, juge(n["peak"])) for n in lot[:MAX_FIX]) if v]
+    f, tab = state.follow, None
+    if pics is None:
+        lot = f["new"][:NEW_MAX] if f and f["vol"] is vol[0] and f.get("new") else []
+        if not lot:
+            raise Erreur("Aucune nouvelle fixation listée sur cette séance : appliquez le suivi, puis réessayez.")
+        juge = followup._juge(state, vol)
+        # shortcut: une fixation décidée depuis le dernier suivi reste dans le lot ; réappliquer le suivi avant l'aperçu pour l'en retirer
+        vus = [(n["peak"], v) for n, v in ((n, juge(n["peak"])) for n in lot[:MAX_FIX]) if v]
+    else:
+        last, tab = state.les_last, state.ia_tab
+        par = {tuple(l["peak"]): l for l in last[2]} if last and tab and last[0] is vol[0] is tab["vol"] and tab["thr"] == last[1] else {}
+        suivis = followup._suivis_tableau(state, vol, last[2]) if par else ()
+        demandes = (tuple(map(int, s.split("."))) for s in pics.split(",") if re.fullmatch(r"\d{1,6}\.\d{1,6}\.\d{1,6}", s))
+        lot = [p for p in dict.fromkeys(demandes) if p in par and p not in suivis]
+        if not lot:
+            raise Erreur("Aucun point du tableau à envoyer (déjà suivi, ou tableau changé) : relancez la détection dans l'onglet Fixations, puis réessayez.")
+        ctx = followup._ctx(state, vol)[0]
+
+        def vu(l):  # la ligne du tableau, avec le même contexte que sa classe affichée
+            e = relevance.entree(l, ctx(l))
+            s = relevance.score(**e)
+            return {"entree": e, "classe": s["classe"], "proposition": s["proposition"]}
+        vus = [(list(p), vu(par[p])) for p in lot[:MAX_FIX]]
     random.shuffle(vus)  # l'indice envoyé ne dit ni le rang ni la position de la fixation
-    fixations, vignettes, pics, internes = [], [], {}, {}
-    for i, (n, v) in enumerate(vus, 1):
+    fixations, vignettes, ou, internes = [], [], {}, {}
+    for i, (pic, v) in enumerate(vus, 1):
         e = v["entree"]
         fixations.append({"i": i, **fixation(e["lesion"], e["ctx"], v["classe"], v["proposition"], relevance.score(**e)["criteres"])})
-        crop = thumb_crop(vol[0], vol[2], vol[1], n["peak"], None)
+        crop = thumb_crop(vol[0], vol[2], vol[1], pic, None)
         png = lambda seul: base64.b64encode(thumb_png(crop, "axial", VMAX, "hot", seul=seul)).decode("ascii")
         vignettes.append({"i": i, "tep": png("pet"), "ct": png("ct") if vol[2] is not None else None})
-        pics[i], internes[i] = list(n["peak"]), v["proposition"]
+        ou[i], internes[i] = list(pic), v["proposition"]
     charge = {"fixations": fixations}
     octets = json.dumps(corps(charge, vignettes), ensure_ascii=False).encode("utf-8")
     resume = {"hote": HOTE, "modele": MODELE, "fixations": len(fixations), "images": sum(1 + bool(g["ct"]) for g in vignettes), "octets": len(octets)}
-    state.ia = {"jeton": secrets.token_hex(8), "vol": vol[0], "new": f["new"], "octets": octets, "pics": pics, "internes": internes,
+    # new, tab : la liste jugée (nouvelles fixations du suivi, ou avis du tableau) ; remplacée depuis, l'aperçu est périmé
+    state.ia = {"jeton": secrets.token_hex(8), "vol": vol[0], "new": None if tab else f["new"], "tab": tab, "octets": octets, "pics": ou, "internes": internes,
                 "journal": {"le": time.strftime("%d/%m/%Y"), **resume, "charge": charge}}
     return {**resume, "listees": len(lot), "plafond": MAX_FIX, "consigne": CONSIGNE, "charge": charge, "vignettes": vignettes,
             "jeton": state.ia["jeton"], "cle_presente": bool(store.ia_key())}
@@ -222,15 +243,18 @@ def apercu(state, vol):
 
 def avis(state, vol, jeton, annule=lambda: False):
     """Envoie l'aperçu `jeton` (une seule fois, tel qu'il a été montré) et rend {avis: [{peak, proposition, confiance, raisons,
-    desaccord}], modele, note} ; {cancelled: True} si annulé. L'avis est rangé avec le suivi de la séance (`f["ia"]`) pour être
-    réaffiché et noté dans le journal des décisions ; il ne change ni classe, ni ordre, ni total."""
+    desaccord}], modele, note} ; {cancelled: True} si annulé. L'avis est rangé avec le suivi de la séance (`f["ia"]`), ou avec
+    le tableau des fixations (`state.ia_tab`) s'il a été demandé de là, pour être réaffiché et noté dans le journal des
+    décisions ; il ne change ni classe, ni ordre, ni total."""
     _actif()
     cle = store.ia_key()
     if not cle:
         raise Erreur("Clé de l'API absente : enregistrez-la dans Réglages › Données enregistrées (ou variable PETSCAN_IA_KEY), puis réessayez.")
     a, f, state.ia = getattr(state, "ia", None), state.follow, None  # un aperçu ne sert qu'à un envoi
-    if not (a and isinstance(jeton, str) and jeton == a["jeton"] and vol is not None and a["vol"] is vol[0] and f and f.get("new") is a["new"]):
-        raise Erreur("Aperçu périmé (séance ou suivi changés) : rouvrez « Second avis IA », puis confirmez l'envoi.")
+    tab = a and a["tab"]
+    frais = a and (state.ia_tab is tab if tab else f and f.get("new") is a["new"])
+    if not (frais and isinstance(jeton, str) and jeton == a["jeton"] and vol is not None and a["vol"] is vol[0]):
+        raise Erreur("Aperçu périmé (séance, seuil ou suivi changés) : rouvrez « Second avis IA », puis confirmez l'envoi.")
     store.ia_log(a["journal"])  # avant l'appel : ce qui part est au journal même si la réponse n'arrive jamais
     rep = _attendre(lambda: _envoi(a["octets"], cle), annule)
     if rep is None:
@@ -242,12 +266,12 @@ def avis(state, vol, jeton, annule=lambda: False):
             sortie = json.loads(textes[-1])
         except (IndexError, TypeError, ValueError):
             pass
-    out = []
+    out, garde = [], tab["avis"] if tab else f.setdefault("ia", {})
     for i, x in valider(sortie, a["pics"]).items():
         x["desaccord"] = {x["proposition"], a["internes"][i]} == {"suivre", "ecarter"}  # opposés ; « revoir » n'oppose rien
-        f.setdefault("ia", {})[tuple(a["pics"][i])] = x
+        garde[tuple(a["pics"][i])] = x
         out.append({"peak": a["pics"][i], **x})
-    for n in f["new"]:
-        if tuple(n["peak"]) in f["ia"]:
-            n["ia"] = f["ia"][tuple(n["peak"])]
+    for n in () if tab else f["new"]:
+        if tuple(n["peak"]) in garde:
+            n["ia"] = garde[tuple(n["peak"])]
     return {"avis": out, "modele": MODELE, "note": "" if sortie is not None else NOTES.get(fin, "réponse illisible")}
