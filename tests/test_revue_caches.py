@@ -49,6 +49,15 @@ def test_nothing_written_once_the_option_is_unchecked(study):
     assert not os.path.exists(os.path.join(study, calc_cache.NAME))
 
 
+def test_refused_replacement_keeps_the_previous_result_readable(study, monkeypatch):
+    """Fichier en cours de lecture (Windows) : l'écriture d'une autre empreinte échoue sans faire oublier l'ancien résultat."""
+    calc_cache.save_mips(study, "A", {10: np.zeros((2, 2))})
+    real = os.replace
+    monkeypatch.setattr(calc_cache.os, "replace", lambda a, b: real(a, b) if str(b).endswith(calc_cache.MANIFEST) else (_ for _ in ()).throw(PermissionError()))
+    assert calc_cache.save_mips(study, "B", {10: np.ones((2, 2))}) is False
+    assert calc_cache.load_mips(study, "B") is None and calc_cache.load_mips(study, "A")[10].sum() == 0
+
+
 @pytest.mark.parametrize("content", [b"", b'{"mips": "ab', b"\0" * 20, b"[]"])
 def test_damaged_manifest_is_rewritten_without_waiting(study, monkeypatch, content):
     fp = calc_cache.fingerprint(study)
@@ -253,6 +262,11 @@ def test_warm_thread_reads_nothing_in_vain(study, monkeypatch):
     monkeypatch.setattr(series, "load_suv", lambda *a: read.append(a) or (_ for _ in ()).throw(ValueError()))
     se = Series(threading.Event())
     _warm(se, (study, "s"))
+    store.set_config(calc_cache=False)                                 # option décochée après la mise en file
+    se._warm_full(study, "s", 384)
+    assert _wait(lambda: se._wthread is None) and read == [] and not calc_cache.room_for_full(study, 1)
+    assert not os.path.exists(os.path.join(study, calc_cache.NAME))    # rien de créé dans le dossier de la séance
+    store.set_config(calc_cache=True)
     _disk(monkeypatch, 700)
     se._warm_full(study, "s", 384)
     assert _wait(lambda: se._wthread is None) and read == []
@@ -292,9 +306,12 @@ def test_cache_size_measured_outside_the_lock_and_once_per_change(study, monkeyp
     monkeypatch.setattr(calc_cache, "folder_bytes", size)
     se._thread = object()                                              # lecture en cours : la page interroge toutes les 0,7 s
     assert [se.status()["sessions"][0]["cache"] for _ in range(3)] == [7, 7, 7] and calls == [True]
+    t = series.time.monotonic()
+    monkeypatch.setattr(series.time, "monotonic", lambda: t + 5)      # « Vider le cache » ne change pas `rev` : relu après 3 s
+    assert se.status()["sessions"][0]["cache"] == 7 and calls == [True, True]
     se._thread = None                                                  # au repos (cache vidé, volume écrit) : toujours relu
     se.status()
-    assert len(calls) == 2
+    assert len(calls) == 3
 
 
 def test_sessions_added_newest_first_are_aligned_once(monkeypatch):

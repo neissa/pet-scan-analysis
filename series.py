@@ -543,8 +543,8 @@ class Series:
                 # retirée de la liste, ou relue sous une autre reconstruction TEP (autre empreinte) : plus rien à écrire sous `fp`
                 wanted = lambda: any(x["folder"] == folder and x["fp"] == fp for x in list(self.items))
             try:
-                if not wanted() or calc_cache.full_cached(folder, fp) or not calc_cache.room_for_full(folder, need):
-                    continue  # avant la lecture du DICOM, qui serait perdue
+                if not calc_cache.enabled() or not wanted() or calc_cache.full_cached(folder, fp) or not calc_cache.room_for_full(folder, need):
+                    continue  # avant la lecture du DICOM, qui serait perdue (option décochée ou protection posée depuis la mise en file)
                 suv, sp, origin = load_suv(folder)
                 cts = ct_series(folder)
                 uid = default_ct_uid(cts, origin) if cts else None
@@ -622,10 +622,10 @@ class Series:
 
     def _cache_bytes(self, folder, rev, running):
         """Octets du cache disque du dossier ; pendant le travail de la liste (page qui interroge toutes les 0,7 s), relus
-        seulement quand `rev` change."""
+        seulement quand `rev` change, ou après 3 s."""
         hit = self._sizes.get(folder)
-        if not (running and hit and hit[0] == rev):
-            hit = self._sizes[folder] = (rev, calc_cache.folder_bytes(folder))
+        if not (running and hit and hit[0] == rev and time.monotonic() - hit[2] < 3):  # 3 s : « Vider le cache » ne change pas `rev`
+            hit = self._sizes[folder] = (rev, calc_cache.folder_bytes(folder), time.monotonic())
         return hit[1]
 
     def status(self, names=False, folder=None):

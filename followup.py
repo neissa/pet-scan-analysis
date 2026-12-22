@@ -308,11 +308,20 @@ def _followup_pdf(state, req, vol):
         return None, NO_REF
     return build_followup_pdf(m, methods.avis(m, dates), _retro(state, m, key, dates, vol), _thumb_sheet(state, vol, key, _cmap(req), _vmax(req), _view(req))), None
 
+def _au_pic(m, l, q, is_ref):
+    """Vrai si la position q de la lésion sur une séance est un pic MESURÉ (`measure_at`) : son voxel mémorisé, sur la séance de
+    référence de la carte où elle a été découverte. Faux pour un point choisi par le lecteur (`seen` : clic, centre d'un ganglion
+    candidat, « replacer ici ») et pour un voxel ramené par le recalage (lésion ajoutée depuis une autre séance)."""
+    return bool(is_ref and l.get("since", m["ref_date"]) == m["ref_date"] and not l.get("replacee") and [int(v) for v in q] == list(l["vox"]))
+
+
 def _srs_reads(state, m):
-    """{date: (séance de la liste, {id: (SUVmax d'affichage à ≤ 12 mm, voxel réduit) ou (None, None)})} : lésions
-    retenues de la carte relues dans chaque séance prête de la liste, enregistrée dans la carte ou non (vignettes
-    côte à côte de toutes les séances ; `_retro` n'en lit que les dates de la carte). Seulement si la séance de
-    référence de la carte (même dossier) est dans la liste : ses positions y sont alors exactes ; sinon {}."""
+    """{date: (séance de la liste, {id: (SUVmax d'affichage, voxel réduit, position en voxels pleins, position connue) ou
+    (None, None, position, connue)})} : lésions retenues de la carte relues dans chaque séance prête de la liste, enregistrée
+    dans la carte ou non (vignettes côte à côte de toutes les séances ; `_retro` n'en lit que les dates de la carte). SUVmax lu
+    à 1 voxel près si la position est un pic mesuré (`_au_pic`), sinon à ≤ 12 mm, comme la mesure (`measure_at`) : un point
+    cliqué à quelques mm du pic n'est pas sous-estimé. Seulement si la séance de référence de la carte (même dossier) est dans
+    la liste ; sinon {}."""
     se = state.series
     r = se.ref()
     if r is None or r["status"] != "ready" or se.displayed(m.get("folder")) is None:
@@ -322,10 +331,10 @@ def _srs_reads(state, m):
     for s in se.ready():
         if s["date"] and s["date"] not in out:
             A, b = se.transform(s)
-            # position exacte quand on la connaît : voxel de l'ajout (seen), ou voxel mémorisé de la carte si c'est la séance de référence
-            # (mesuré sur elle) ; sinon ramené par l'alignement de la liste de séances (approché, à ± quelques mm)
+            # position connue : point choisi par le lecteur à cette date (seen), ou voxel mémorisé de la carte si c'est la séance de
+            # référence ; sinon ramenée par l'alignement de la liste de séances (approchée, à ± quelques mm)
             is_ref = s["date"] == m["ref_date"] or _same_folder(s["folder"], m.get("folder"))
-            ex = {l["id"]: s["date"] in l.get("seen", {}) or is_ref for l in les}  # position exacte : pas de recherche d'un pic voisin
+            ex = {l["id"]: s["date"] in l.get("seen", {}) or is_ref for l in les}  # connue : la vignette y reste centrée (`_pool_crops`)
             by_date = {x["date"]: x for x in se.ready() if x["date"]}
 
             def from_origin(l):  # point d'origine (séance où la lésion est découverte) -> séance visée, par les alignements de la liste
@@ -335,7 +344,8 @@ def _srs_reads(state, m):
                 Ao, bo = se.transform(by_date[o])
                 return A @ np.linalg.solve(Ao, np.asarray(l["seen"][o], float) - bo) + b
             qs = {l["id"]: np.asarray(o, float) if (o := origin_of(l, s["date"], is_ref)) is not None else from_origin(l) for l in les}
-            out[s["date"]] = (s, {i: (*se.max_at(s, q, 0.1 if ex[i] else 12), q, ex[i]) for i, q in qs.items()})  # (SUVmax, voxel réduit, voxel plein, exact)
+            pic = {l["id"]: ex[l["id"]] and _au_pic(m, l, qs[l["id"]], is_ref) for l in les}  # seul un pic mesuré se lit sans chercher autour
+            out[s["date"]] = (s, {i: (*se.max_at(s, q, 0.1 if pic[i] else 12), q, ex[i]) for i, q in qs.items()})  # (SUVmax, voxel réduit, voxel plein, position connue)
     return out
 
 def _retro(state, m, key, dates, vol):
@@ -408,7 +418,7 @@ def _pool_crops(state, m, key):
         for d, (s, reads) in _srs_reads(state, m).items():
             c = out[d] = {}
             for i, (v, p, q, exact) in reads.items():
-                if p is not None:  # SUVmax écrit : celui relu par la liste (≤ 12 mm), jamais la valeur du seul voxel centré
+                if p is not None:  # SUVmax écrit : celui relu par la liste (`_srs_reads` : au pic mesuré, sinon à ≤ 12 mm), jamais la valeur du seul voxel centré
                     fc = _full_crop(s, q, 0 if exact else 6)
                     c[i] = {**fc, "suv_max": v} if fc else series_crop(s, p, v)
         while len(_POOL_CROPS) >= 4:
@@ -640,12 +650,13 @@ def _juge(state, vol):
     f, last = state.follow, getattr(state, "les_last", None)
     f = f if f and f["vol"] is vol[0] and "new" in f else {}
     ctx, note = _ctx(state, vol, f.get("q"))
-    tableau = (last[2] if last and last[0] is vol[0] else []) + (f.get("det") or [])
+    tableau, det = (last[2] if last and last[0] is vol[0] else []), f.get("det") or []
 
     def juge(vox):
         n = next((n for n in f.get("new", []) if n["peak"] == vox), None)
         p = n["detection"] if n and "detection" in n else vox
-        l = next((l for l in tableau if l["peak"] == p), None)
+        # nouvelle fixation : d'abord les détections du suivi, celles que la liste affiche (le seuil du tableau a pu changer depuis)
+        l = next((l for l in (det + tableau if n else tableau + det) if l["peak"] == p), None)
         if l is None:
             r = measure_at(vol[0], vol[1], vox, state.sul["factor"], state.organs[0] if state.organs else None)
             if r is None:
@@ -809,6 +820,7 @@ def _ref_maj(state, path, req, vol):
         _revue(les, date, "ok")
         if date == m["ref_date"]:
             les["vox"], les["mm"] = cur, to_mm(cur, m.get("origin"), m.get("spacing") or spacing)
+            les["replacee"] = True  # voxel de référence choisi à la main : plus un pic mesuré (`_au_pic`)
         if date in m["dates"]:
             m["dates"][date]["values"][les["id"]] = _vals(r)
         if followed:

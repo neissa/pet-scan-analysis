@@ -302,7 +302,7 @@ def _run(ct, spacing):
                     raise RuntimeError("TotalSegmentator a manqué de mémoire vive : fermez d'autres applications, puis réessayez.")
                 why = lines[-1][:300] if lines else ""
                 if re.search(r"[\\/]", why):  # un chemin local (nom du compte) : le type d'erreur seul va à la page
-                    kind = re.match(r"[\w.]+(?=:)", why)
+                    kind = re.match(r"[\w.]+(?=: )", why)  # « : » suivi d'une espace : jamais la lettre de lecteur d'un chemin Windows
                     why = kind[0] if kind else ""
                 raise RuntimeError("TotalSegmentator a échoué : " + (why or f"code {code}"))
         global last_device

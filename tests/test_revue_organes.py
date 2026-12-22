@@ -63,6 +63,7 @@ def test_nodes_are_json_serializable_when_the_body_starts_higher():
     ("RuntimeError: CUDA out of memory", "RuntimeError: CUDA out of memory"),
     (r"FileNotFoundError: [Errno 2] No such file: 'C:\Users\nom\x.npz'", "FileNotFoundError"),
     ("/home/nom/bin/python: introuvable", "code 1"),
+    (r"C:\Users\nom\x.py:12: UserWarning: lent", "code 1"),             # la lettre de lecteur n'est pas un type d'erreur
 ])
 def test_failure_message_never_shows_a_local_path(monkeypatch, tmp_path, line, shown):
     class Fake:

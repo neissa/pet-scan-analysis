@@ -1541,7 +1541,7 @@ def test_work_save_warns_when_followup_is_left_out(tmp_path, monkeypatch):
         (store.DIR / "salt").write_bytes(b"")
         file.unlink()
         r = _post(srv, "/work/save", {"page": {}})
-        assert r["name"] == "essai" and "sans le suivi" in r["error"] and file.exists()
+        assert r["name"] == "essai" and "sans le suivi" in r["avertissement"] and "error" not in r and file.exists()   # écrit : pas une erreur
     finally:
         srv.shutdown()
 

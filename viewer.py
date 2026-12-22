@@ -956,7 +956,8 @@ def make_handler(state):
                 if q["what"] == "calc":
                     return self._json({"deleted": n})
             try:
-                return self._json({"deleted": store.delete(q["what"], q.get("key"))})
+                with followup._CARTE:  # jamais au milieu d'une mise à jour de carte (/ref/*), qui la réécrirait après coup
+                    return self._json({"deleted": store.delete(q["what"], q.get("key"))})
             except OSError as e:
                 if e.errno:  # erreur du système : son texte contient un chemin
                     raise
@@ -1036,8 +1037,8 @@ def make_handler(state):
                     store.save_work(file, work)
                     out = {"name": Path(file).stem}
                     if not key and str(vol[3].get("Identifiant") or "").strip() and (store.DIR / "salt").exists():  # sel illisible
-                        # « error » : la page affiche ce champ tel quel, en avertissement ; le fichier est bien écrit
-                        out["error"] = f"Travail « {out['name']} » enregistré, mais sans le suivi des lésions : les données de suivi de cet appareil sont illisibles."
+                        # champ à part de « error » : le fichier est bien écrit, la page l'affiche en avertissement
+                        out["avertissement"] = f"Travail « {out['name']} » enregistré, mais sans le suivi des lésions : les données de suivi de cet appareil sont illisibles."
                     return self._json(out)
                 w = store.load_work(file)
                 if w["format"] != "netscan-travail":
@@ -1093,10 +1094,11 @@ def make_handler(state):
                 key = store.patient_key(vol[3], create=True)
                 if not key:
                     return self._json({"error": "Suivi du travail non repris : la séance n'a pas d'identifiant patient."}, 400)
-                cur = store.load_map(key)
-                if cur and cur != m and not req.get("replace"):
-                    return self._json({"conflict": True})
-                store.save_map(key, m)
+                with followup._CARTE:  # lecture, comparaison et écriture d'un bloc, comme /ref/*
+                    cur = store.load_map(key)
+                    if cur and cur != m and not req.get("replace"):
+                        return self._json({"conflict": True})
+                    store.save_map(key, m)
                 state.work_map = None
                 return self._json({"ok": True})
             except store.Locked:

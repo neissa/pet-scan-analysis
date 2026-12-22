@@ -513,7 +513,7 @@ function orgFailed(r) {
   p.id = "orgfail"; b.type = "button"; b.setAttribute("aria-label", "Réessayer la segmentation des organes");
   b.onclick = async () => {
     b.disabled = true;
-    const tok = await computeOrgans(r.pref === "totalseg" && r.totalseg ? "totalseg" : "regles");
+    const tok = await computeOrgans("regles");  // comme à l'ouverture : les règles d'abord ; TotalSegmentator, s'il est choisi, suit en arrière-plan
     b.disabled = false;
     if (tok) autoFollow(tok);
   };
