@@ -47,6 +47,24 @@ def test_cible_deja_sous_le_foie_a_la_reference(before, after, statut):
     assert r["statut"] == statut and ("non mesurable" in r["details"][0]["texte"]) == (statut == "NE")
 
 
+def test_sequence_reponse_complete_qui_se_maintient():
+    foie = {"mean": 2.0, "sd": 0.2}
+    seq = lambda *xs: methods.avis({"ref_date": R, "lesions": [les("L1")], "unit": "SUL"}, {
+        d: {"values": {"L1": v(x)}, "acq": ACQ, "liver": foie, "unit": "SUL"} for d, x in zip((R, D, "01/10/2026"), xs)})
+    r = seq(10, 1.2, 1.2)
+    assert r["statut"] == "RMC" and [s["statut"] for s in r["sequence"]] == ["RMC", "RMC"]
+    r = seq(1.2, 1.2)  # paire référence -> suivi : même verdict que l'avis officiel
+    assert r["statut"] == r["derniere"]["statut"] == "NE"
+
+
+def test_sequence_ignore_les_dates_anterieures_a_la_reference():
+    L = [les("L1"), les("L2", AVANT)]
+    vals = dict(avant={"L1": v(10), "L2": v(4)}, ref={"L1": v(5), "L2": v(4)})
+    r = avis(L, **vals)
+    assert r["sequence"] == [] and r["derniere"] is None
+    assert [(s["de"], s["a"]) for s in avis(L, **vals, suivi=vals["ref"])["sequence"]] == [(R, D)]
+
+
 def test_couverture_percist_compte_les_lesions_comparees():
     ex = dict(flags=["excrétion possible"])
     L = [les(f"L{i}") for i in range(1, 5)]
@@ -93,10 +111,12 @@ def test_sel_illisible_jamais_regenere(monkeypatch):
         _illisible(mp, "salt")
         with pytest.raises(OSError):
             store.patient_key(PAT, create=True)
+        assert store.patient_key(PAT) is None          # lecture seule : l'appli reste utilisable, sans suivi
         store.set_align_ref("pid", R)                  # préférence non gardée, sans casser la liste des séances
         assert store.align_ref("pid") is None
     assert (store.DIR / "salt").read_bytes() == sel and store.patient_key(PAT) == k
     (store.DIR / "salt").write_bytes(b"")
+    assert store.patient_key(PAT) is None
     with pytest.raises(OSError):
         store.patient_key(PAT, create=True)
 

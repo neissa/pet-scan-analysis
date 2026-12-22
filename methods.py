@@ -123,14 +123,16 @@ def pertinence(ref, dates, last):
 
 def sequence(meth, ref, dates):
     """Avis de séance à séance : chaque date comparée à la PRÉCÉDENTE (la précédente sert de référence), dans l'ordre
-    chronologique ; [{de, a, statut, libelle, texte, ...}]. Les lésions déjà présentes à la date précédente (retenues
+    chronologique, depuis la référence ; [{de, a, statut, libelle, texte, ...}]. Les lésions déjà présentes à la date précédente (retenues
     depuis la référence ou ajoutées avant elle) sont comparées, celles ajoutées plus tard comptent comme nouvelles.
     Le dernier élément est l'avis de la dernière séance, donné à titre d'information (l'avis officiel reste vs la référence)."""
     ds = list(dates)
     out = []
     for prev, cur in zip(ds, ds[1:]):
+        if date_key(prev) < date_key(ref["date"]):  # comme l'avis officiel : rien avant la référence
+            continue
         les = [{**l, "since": prev} if date_key(l.get("since", ref["date"])) <= date_key(prev) else l for l in ref["lesions"]]
-        r = meth.compare({**ref, "date": prev, "lesions": les}, {prev: dates[prev], cur: dates[cur]}, {})
+        r = meth.compare({**ref, "date": prev, "lesions": les}, {prev: dates[prev], cur: dates[cur]}, {"sequence": prev != ref["date"]})
         x = (r.get("details") or [{}])[-1]
         out.append({"de": prev, "a": cur, "statut": r.get("statut"), "libelle": r.get("libelle"), "texte": x.get("texte", ""),
                     "variation_pct": x.get("variation_pct"), "nouvelles": x.get("nouvelles", []), "avertissements": r.get("avertissements", [])})

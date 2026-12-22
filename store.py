@@ -123,15 +123,21 @@ def set_config(**kw):
 
 
 def _salt(create):
+    """Sel local ; absent : créé si create, sinon None. Illisible ou vide : jamais régénéré, None en lecture, OSError si create."""
     p = DIR / "salt"
     with _LOCK:
-        b = _load(p)
+        try:
+            b = _load(p)
+        except OSError:
+            if create:
+                raise
+            return None
         if b:
             return b.decode("ascii").strip()
-        if b is not None:  # vide : un nouveau sel rendrait toutes les cartes introuvables
-            raise OSError("sel local illisible")
         if not create:
             return None
+        if b is not None:  # vide : un nouveau sel rendrait toutes les cartes introuvables
+            raise OSError("sel local illisible")
         s = secrets.token_hex(32)
         _write(p, s, raw=True)
         return s

@@ -56,7 +56,7 @@ def _acq(a, b, d):
     return out
 
 
-def _date(d, e, r0, base, valid, warns, units=()):
+def _date(d, e, r0, base, valid, warns, units=(), seq=False):
     bv, cv = base["values"], e["values"]
     use, excl = [], []
     for l in valid:
@@ -119,7 +119,7 @@ def _date(d, e, r0, base, valid, warns, units=()):
         warns.append(f"{d} : volume en hausse avec SUL en baisse ({', '.join(down)}) : pas compté comme progression, à examiner")
     if news or grow or (dpct >= 30 and dabs >= 0.8):
         st = "PMP"
-    elif liver and b <= (lb or lv)["mean"]:  # déjà au niveau du foie à la référence : aucune réponse à mesurer
+    elif liver and not seq and b <= (lb or lv)["mean"]:  # déjà au niveau du foie à la référence : aucune réponse à mesurer
         st = "NE"
     elif liver and max(v[key] for _, v in cur) <= liver["mean"]:
         st = "RMC"
@@ -159,7 +159,8 @@ def _nadir(x, hist, warns):
 
 
 def compare(ref, dates, ctx):
-    """ref : {date, lesions, unit} ; dates : {date: {values, acq, liver, unit, provisoire}} (ordre chronologique)."""
+    """ref : {date, lesions, unit} ; dates : {date: {values, acq, liver, unit, provisoire}} (ordre chronologique) ;
+    ctx["sequence"] : la « référence » est une séance de suivi (`methods.sequence`), une réponse complète peut s'y maintenir."""
     r0, warns = ref["date"], []
     base = dates.get(r0)
     if base is None:
@@ -171,7 +172,7 @@ def compare(ref, dates, ctx):
     for d, e in dates.items():
         if date_key(d) > date_key(r0):  # une séance antérieure à la référence n'est pas un suivi
             warns += _acq(base.get("acq"), e.get("acq"), d)
-            x = _date(d, e, r0, base, valid, warns, [u.get("unit") or ref.get("unit") for u in (base, e)])
+            x = _date(d, e, r0, base, valid, warns, [u.get("unit") or ref.get("unit") for u in (base, e)], ctx.get("sequence", False))
             t = x.pop("_t", None)
             if t:  # nadir : depuis la référence incluse
                 _nadir(x, hist, warns)
