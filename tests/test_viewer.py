@@ -1591,3 +1591,9 @@ def test_front_shows_failed_organs_with_retry_button():
     assert "r.message" in w and "Réessayer" in w and "computeOrgans(" in w
     d = PAGE[PAGE.index('$("ddel").onclick'):PAGE.index('say("Données supprimées.")')]
     assert "toast(r.error)" in d
+
+
+def test_front_failed_organs_refresh_percist_threshold():
+    w = PAGE[PAGE.index("async function watchOrgans("):PAGE.index("function orgFailed(")]
+    failed = w[w.index('"unavailable"'):w.index('"ready"')]
+    assert "lesions();" in failed  # sinon « Calcul du seuil PERCIST en cours » reste affiché après l'échec

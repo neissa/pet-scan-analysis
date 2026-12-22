@@ -486,7 +486,7 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
     if (r.status === "unavailable") {
       $("orgbox").hidden = !r.message;  // sans message : pas de CT
       $("orgmsg").textContent = ""; setBusy($("orgbox"), false); busy("organs", "");
-      if (r.message) orgFailed(r);
+      if (r.message) { orgFailed(r); lesions(); }  // le seuil PERCIST n'est plus « en cours » : repli sur le seuil manuel annoncé
       return orgOk = my;
     }
     if (r.status === "ready") {
