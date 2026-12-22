@@ -12,9 +12,11 @@ Aide à l'ordre de lecture seulement : ni une probabilité, ni un avis médical,
 from organs import ORGANS, PHYSIO
 from petscan import BELOW, EXCL_EDGE, EXCL_HEAD, WINDOW
 
+VERSION = 1  # à incrémenter quand une règle change la classe ou la proposition
 LIBELLE = "classe de pertinence (critères publiés ; ni une probabilité ni un avis médical)"
 CLASSES = {"haute": "à examiner", "moyenne": "ambiguë", "faible": "fond ou physiologique"}
 RANG = {"haute": 2, "moyenne": 1, "faible": 0}  # ordre de tri
+PROPOSITIONS = {"suivre": "suivre", "ecarter": "écarter", "revoir": "à revoir"}  # libellés ; la décision reste au lecteur
 PHYSIO_NOMS = {ORGANS[k][0] for k in PHYSIO}
 # résolution supposée de 6 mm : 3 x 6 = 18 mm de diamètre, soit environ 3 ml
 PETITE_ML = 3.0
@@ -44,7 +46,8 @@ def _localisation(lesion):
 def score(lesion, ctx=None):
     """lesion : champs de `petscan.analyze` ou `petscan.measure_at` (+ organe, exclu). ctx, tout facultatif : foie et sang =
     {mean, sd} en SUL (`liver_reference`, `blood_pool_reference`), hu = densité CT au pic, excretion, ganglion (booléens).
-    Retourne {classe, rang, criteres: [{nom, valeur, effet}]} ; effet : « » (information), « à vérifier » ou « fond »."""
+    Retourne {classe, rang, proposition, criteres: [{nom, valeur, effet}]} ; effet : « » (information), « à vérifier » ou
+    « fond » ; proposition : clé de PROPOSITIONS, « revoir » dès que la mesurabilité n'a pas pu être évaluée."""
     ctx = ctx or {}
     foie, sang = ctx.get("foie"), ctx.get("sang")
     flags = lesion.get("flags") or []
@@ -72,10 +75,11 @@ def score(lesion, ctx=None):
     add("localisation", *_localisation(lesion))
     if ctx.get("excretion") or "excrétion possible" in flags:
         add("excrétion possible", "oui", A_VERIFIER)
-    if lesion.get("exclu") in (EXCL_EDGE, EXCL_HEAD):
-        add("zone exclue", lesion["exclu"], A_VERIFIER)
-    mean = lesion.get("suv_mean")
-    if mean and lesion["suv_max"] >= SPIKE_SUV and lesion["suv_max"] / mean >= SPIKE_Q:
+    zone = next((z for z in (lesion.get("exclu"), *flags) if z in (EXCL_EDGE, EXCL_HEAD)), None)  # lésion suivie : dans flags
+    if zone:
+        add("zone exclue", zone, A_VERIFIER)
+    mean, mx = lesion.get("suv_mean"), lesion.get("suv_max")
+    if mean and mx and mx >= SPIKE_SUV and mx / mean >= SPIKE_Q:
         add("pic focal très intense", "urine ou artefact ?", A_VERIFIER)
     for f in (WINDOW, BELOW):
         if f in flags:
@@ -91,11 +95,14 @@ def score(lesion, ctx=None):
 
     effets = {c["effet"] for c in cr}
     classe = "faible" if FOND in effets else "haute" if mesurable and A_VERIFIER not in effets else "moyenne"
-    return {"classe": classe, "rang": RANG[classe], "criteres": cr}
+    proposition = "revoir" if mesurable is None else {"haute": "suivre", "faible": "ecarter"}.get(classe, "revoir")
+    return {"classe": classe, "rang": RANG[classe], "proposition": proposition, "criteres": cr}
 
 
 def annotate(lesion, ctx=None):
-    """Ajoute à lesion les champs pertinence (rang de tri), pertinence_classe, pertinence_detail ; renvoie lesion."""
+    """Ajoute à lesion les champs pertinence (rang de tri), pertinence_classe, pertinence_proposition, pertinence_detail ;
+    renvoie lesion."""
     r = score(lesion, ctx)
-    lesion.update(pertinence=r["rang"], pertinence_classe=r["classe"], pertinence_detail=r["criteres"])
+    lesion.update(pertinence=r["rang"], pertinence_classe=r["classe"],
+                  pertinence_proposition=r["proposition"], pertinence_detail=r["criteres"])
     return lesion
