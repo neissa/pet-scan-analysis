@@ -397,6 +397,7 @@ class State:
         self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
         self.series = Series(self.cancel["series"], self._series_ready)  # pool de N séances : A et B y sont choisies
         self.gen = 0  # change à chaque volume affiché : clé du cache d'images (un id() d'array peut resservir après libération)
+        self.shown = 0  # change à chaque `set` (même séance réaffichée comprise), pas au changement de série CT : fils lancés avant périmés
 
     def _series_ready(self, s):
         """Première séance du pool prête alors que rien n'est affiché : elle devient la séance affichée (volume complet du
@@ -415,12 +416,15 @@ class State:
         self.follow = None    # dernier suivi appliqué à cette séance : {key, shift, score, method, cache, rows}
         self._ref = (None, None)  # (clé, référence foie PERCIST) calculée à la demande
         self.les_last = None      # (suv, seuil, lésions) du dernier /lesions : le tableau affiché, pour le PDF
-        self.organs = self.org_failed = self.mips = self.cts = self.cmp = None
-        self.cmp_status, self.cmp_message = "idle", ""
+        self.organs = self.org_failed = self.mips = self.cts = None
         self._ctcache, self._orgcache, self._nodecache = {}, {}, {}
         self._les_cache = {}  # {(volume, seuil, organes, facteur): (suv, organes, lésions)} : détections récentes
         _FRONT.clear()  # MIP de face des séances précédentes
-        self.vol = (suv, spacing, ctv, patient or {}, folder)
+        with self._lock:  # d'un bloc : une séance B en fin de chargement est posée avant (et effacée ici) ou refusée
+            self.shown += 1
+            self.cmp = None
+            self.cmp_status, self.cmp_message = "idle", ""
+            self.vol = (suv, spacing, ctv, patient or {}, folder)
         self.gen += 1  # après vol, et la requête lit gen avant vol : jamais l'ancienne image rangée sous la nouvelle clé
         self.status, self.message = "ready", ""
         threading.Thread(target=self._mips, args=(self.vol,), daemon=True).start()
@@ -583,8 +587,10 @@ class State:
     def _mips(self, vol):
         """MIP de face tourné autour de l'axe vertical, tous les 10°, en pleine résolution (quelques secondes pour les 35 angles).
         Un seul cœur ou Android : grille xy réduite ×2 (4 fois moins de mémoire et de calcul)."""
-        def shown():  # même TEP affiché : un changement de série CT remplace `vol` sans rien changer au MIP
-            return self.vol is not None and self.vol[0] is vol[0]
+        n = self.shown
+
+        def shown():  # même affichage : un changement de série CT remplace `vol` sans rien changer au MIP
+            return self.shown == n and self.vol is not None and self.vol[0] is vol[0]
         try:
             k = 1 if n_workers() > 1 else 2
             sub = vol[0][:, ::k, ::k]
@@ -697,10 +703,12 @@ class State:
             self.cmp_status, self.cmp_message = "loading", "Chargement de la séance B…"
             self.cmp_progress = None
             self.cancel["compare"].clear()
-        threading.Thread(target=self._load_compare, args=(folder, self.vol, pre), daemon=True).start()
+            args = (folder, self.vol, pre, self.shown)
+        threading.Thread(target=self._load_compare, args=args, daemon=True).start()
         return True
 
-    def _load_compare(self, folder, vol, pre=None):
+    def _load_compare(self, folder, vol, pre=None, n=None):
+        n = self.shown if n is None else n  # affichage de A pour lequel B est chargée
         try:
             def prog(f):
                 self.check("compare")
@@ -739,11 +747,12 @@ class State:
         except Exception as e:
             self.cmp_status, self.cmp_message = "error", load_error(e)
         else:
-            if self.vol[0] is vol[0]:  # la séance A n'a pas changé pendant le calcul (sa série CT a pu changer) ; sinon `set` a déjà tout remis à zéro
-                self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score,
-                            "warning": warning, "native": native}
-                self.gen += 1  # après cmp : une ancienne séance B n'est jamais servie depuis le cache d'images pour la nouvelle
-                self.cmp_status, self.cmp_message = "ready", ""
+            with self._lock:
+                if self.shown == n:  # séance A pas réaffichée pendant le calcul (sa série CT a pu changer) ; sinon `set` a déjà tout remis à zéro
+                    self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score,
+                                "warning": warning, "native": native}
+                    self.gen += 1  # après cmp : une ancienne séance B n'est jamais servie depuis le cache d'images pour la nouvelle
+                    self.cmp_status, self.cmp_message = "ready", ""
         self.cmp_progress = None
 
     def open(self, folder, pre=None, root=False):

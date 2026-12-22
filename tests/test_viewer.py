@@ -1318,6 +1318,35 @@ def test_ct_change_during_compare_and_mip_does_not_block_them(monkeypatch):
     assert state.mips is None and saved == [1]
 
 
+def test_same_study_shown_again_drops_running_compare_and_mip(monkeypatch):
+    """Séance A réaffichée depuis la liste (même tableau TEP) pendant le chargement de B : B n'est pas posée ; l'ancien MIP s'arrête."""
+    import viewer
+    suv, sp, ct = demo()
+    state = State()
+    monkeypatch.setattr(state, "_mips", lambda vol: None)     # MIP lancé à la main plus bas
+    state.set(suv, sp, ct)
+    pre = {"suv": suv * 0.5, "spacing": sp, "ct": ct, "patient": {}}
+
+    def again(*a):
+        state.set(suv, sp, ct)
+        return (0, 0, 0), 1.0
+    monkeypatch.setattr(viewer, "estimate_shift", again)
+    state.cmp_status = "loading"
+    state._load_compare("b", state.vol, pre)
+    assert state.cmp is None and state.cmp_status == "idle"
+
+    def frames(sub, angles):
+        for k, a in enumerate(angles):
+            if k == 1:
+                state.set(suv, sp, ct)
+            yield a, suv[:, 0]
+    monkeypatch.setattr(viewer, "mip_frames", frames)
+    saved = []
+    monkeypatch.setattr(viewer.calc_cache, "save_mips", lambda *a: saved.append(1))
+    State._mips(state, state.vol)
+    assert state.mips is None and saved == []
+
+
 def test_failed_organ_segmentation_is_unavailable_not_computing_forever(monkeypatch):
     import viewer
     state = State()
