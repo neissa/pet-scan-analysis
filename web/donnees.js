@@ -55,7 +55,7 @@ $("ddel").onclick = async () => {
                                           { titre: "Supprimer les données", ok: "Supprimer", danger: true })) return;
   if (what !== "fav") {  // refus du serveur (verrou, erreur) : son message, rien d'effacé côté navigateur ni annoncé
     const r = await fetch(`/data/delete?what=${what}${key ? "&key=" + key : ""}&confirm=1`).then(rep => rep.json().catch(() => ({ error: "Réponse inattendue du serveur." })));
-    if (r.error) { $("dlist").textContent = r.error; say(r.error, true); return; }
+    if (r.error) { toast(r.error); await loadData(); return; }  // suppression peut-être partielle : inventaire relu
   }
   try { if (what === "fav") lsFav().forEach(k => localStorage.removeItem(k)); if (what === "all") localStorage.clear(); } catch {}
   say("Données supprimées.");

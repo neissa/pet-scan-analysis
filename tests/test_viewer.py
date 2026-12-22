@@ -1489,3 +1489,111 @@ def test_refs_ignores_damaged_map():
         assert st == 200 and [r["key"] for r in json.loads(body)["refs"]] == ["a" * 64]
     finally:
         srv.shutdown()
+
+
+@pytest.mark.parametrize("fin", ["erreur", "annulation"])
+def test_stale_compare_failure_leaves_status_untouched(monkeypatch, fin):
+    """Séance A réaffichée pendant le chargement de B, qui échoue ou est annulé ensuite : son message ne concerne plus la page."""
+    import viewer
+    suv, sp, ct = demo()
+    state = State()
+    state.set(suv, sp, ct)
+
+    def again(*a):
+        state.set(suv, sp, ct)
+        state.cmp_progress = 0.2                               # chargement d'une autre séance B déjà relancé
+        raise viewer.Cancelled("compare") if fin == "annulation" else RuntimeError("x")
+    monkeypatch.setattr(viewer, "estimate_shift", again)
+    state.cmp_status = "loading"
+    state._load_compare("b", state.vol, {"suv": suv, "spacing": sp, "ct": ct, "patient": {}})
+    assert (state.cmp_status, state.cmp_message, state.cmp_progress) == ("idle", "", 0.2)
+
+
+def test_data_delete_reports_files_left(monkeypatch):
+    import store
+
+    def partiel(*a):
+        raise OSError("2 fichier(s) non supprimé(s)")
+    monkeypatch.setattr(store, "delete", partiel)
+    srv = _server(State())
+    try:
+        st, body = _get(srv, "/data/delete?what=all&confirm=1")
+        assert st == 500 and "2 fichier(s) non supprimé(s)" in json.loads(body)["error"]
+    finally:
+        srv.shutdown()
+
+
+def test_work_save_warns_when_followup_is_left_out(tmp_path, monkeypatch):
+    """Sel local illisible : le travail est enregistré, mais la page dit que le suivi des lésions n'y est pas."""
+    import store
+    import viewer
+    pat = {"Identifiant": "ID-1", "Naissance": "01/01/1970"}
+    file = tmp_path / "essai.netscan"
+    (tmp_path / "seance").mkdir()
+    monkeypatch.setattr(viewer, "BROWSE", True)
+    monkeypatch.setattr(viewer, "browse", lambda *mode: str(file))
+    state = State()
+    state.set(*demo(), pat, str(tmp_path / "seance"))
+    srv = _server(state)
+    try:
+        assert _post(srv, "/work/save", {"page": {}}) == {"name": "essai"}   # aucun suivi sur cet appareil : rien à signaler
+        store.patient_key(pat, create=True)
+        (store.DIR / "salt").write_bytes(b"")
+        file.unlink()
+        r = _post(srv, "/work/save", {"page": {}})
+        assert r["name"] == "essai" and "sans le suivi" in r["error"] and file.exists()
+    finally:
+        srv.shutdown()
+
+
+def test_retry_after_failed_organs_keeps_method_preference():
+    """« Réessayer » après un échec n'est pas un choix de méthode : le réglage de toutes les séances ne change pas."""
+    import store
+    state = State()
+    state.set(*demo())
+    state.organs, state.org_failed = None, state.vol
+    srv = _server(state)
+    try:
+        assert _post(srv, "/organs/compute?method=regles", {}) == {"ok": True}
+        assert "org_method" not in store.config()
+        assert _wait(lambda: not state.job["running"])
+        assert _post(srv, "/organs/compute?method=regles", {}) == {"ok": True}
+        assert store.config()["org_method"] == "regles"
+    finally:
+        srv.shutdown()
+
+
+def test_organs_retry_is_computing_then_unavailable_again_on_failure(monkeypatch):
+    import viewer
+    state = State()
+    state.set(*demo())
+    state.org_failed, go = state.vol, threading.Event()
+
+    def rate(*a, **k):
+        go.wait(10)
+        raise ValueError("x")
+    monkeypatch.setattr(viewer, "segment_organs", rate)
+    srv = _server(state)
+    try:
+        assert _post(srv, "/organs/compute?method=regles", {}) == {"ok": True}
+        assert [json.loads(_get(srv, p)[1])["status"] for p in ("/organs", "/nodes")] == ["computing"] * 2
+        go.set()
+        assert _wait(lambda: not state.job["running"])
+        o = json.loads(_get(srv, "/organs")[1])
+        assert o["status"] == "unavailable" and o["message"] and o["job"]["error"]
+    finally:
+        go.set()
+        srv.shutdown()
+
+
+def test_front_shows_failed_organs_with_retry_button():
+    w = PAGE[PAGE.index("async function watchOrgans("):PAGE.index("async function watchOrgJob(")]
+    assert "r.message" in w and "Réessayer" in w and "computeOrgans(" in w
+    d = PAGE[PAGE.index('$("ddel").onclick'):PAGE.index('say("Données supprimées.")')]
+    assert "toast(r.error)" in d
+
+
+def test_front_failed_organs_refresh_percist_threshold():
+    w = PAGE[PAGE.index("async function watchOrgans("):PAGE.index("function orgFailed(")]
+    failed = w[w.index('"unavailable"'):w.index('"ready"')]
+    assert "lesions();" in failed  # sinon « Calcul du seuil PERCIST en cours » reste affiché après l'échec

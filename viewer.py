@@ -519,6 +519,7 @@ class State:
             return "Un recalcul des organes est déjà en cours."
         uid = self.cts["uid"] if self.cts else None
         self.job = {"folder": vol[4], "uid": uid, "method": method, "running": True, "error": ""}
+        self.org_failed = None  # nouvel essai après un échec : de nouveau « en calcul »
         threading.Thread(target=self._recompute, args=(self.job, vol, self._orgcache), daemon=True).start()
         return None
 
@@ -548,6 +549,8 @@ class State:
         except Exception:
             job["error"] = "Recalcul des organes impossible sur cette séance."
         finally:
+            if job["error"] and self.organs is None and self.vol is vol:
+                self.org_failed = vol
             job["running"] = False
             # séance changée pendant le calcul : elle suit à son tour ; pas de nouvel essai après un échec sur la même
             if not job["error"] or (self.vol[4], self.cts["uid"] if self.cts else None) != (job["folder"], job["uid"]):
@@ -709,10 +712,15 @@ class State:
 
     def _load_compare(self, folder, vol, pre=None, n=None):
         n = self.shown if n is None else n  # affichage de A pour lequel B est chargée
+
+        def note(**kw):  # avancement et messages : rien si A a été réaffichée (`set` a tout remis à zéro)
+            with self._lock:
+                if self.shown == n:
+                    self.__dict__.update(kw)
         try:
             def prog(f):
                 self.check("compare")
-                self.cmp_progress = f
+                note(cmp_progress=f)
             if pre:
                 suv, spacing, ctb, patient = pre["suv"], pre["spacing"], pre["ct"], pre["patient"]
             else:
@@ -726,13 +734,13 @@ class State:
                 mm = lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)
                 warning = (f"B rééchantillonnée de {mm(spacing)} à {mm(vol[1])} mm (linéaire) : TEP de B interpolé pour l'affichage "
                            "(différence, mélange) seulement ; les SUV de B du tableau des lésions restent lues sur sa grille native ; mesure manuelle sur B approchée")
-                self.cmp_message = "Rééchantillonnage de la séance B…"
+                note(cmp_message="Rééchantillonnage de la séance B…")
                 suv = resample(suv, spacing, vol[1], order=1, fill=0.0)
                 ctb = resample(ctb, spacing, vol[1], order=1, fill=-1000) if ctb is not None else None
             if vol[2] is None or ctb is None:
                 shift, score = (0, 0, 0), None  # pas de CT pour recaler : on garde l'alignement des grilles, sans recalage
             else:
-                self.cmp_message = "Recalage des deux séances…"
+                note(cmp_message="Recalage des deux séances…")
                 prog(0.85)
                 shift, score = estimate_shift(vol[2], ctb)
             shift = tuple(int(s) for s in shift)
@@ -741,11 +749,9 @@ class State:
                        shift_volume(ctb, shift, vol[0].shape, -1000) if ctb is not None else None)
             self.check("compare")  # dernière chance avant de remplacer la séance B
         except Cancelled:
-            self.cmp_status, self.cmp_message = "cancelled", "Comparaison annulée : la séance B n'a pas été chargée."
-        except SystemExit as e:
-            self.cmp_status, self.cmp_message = "error", load_error(e)
-        except Exception as e:
-            self.cmp_status, self.cmp_message = "error", load_error(e)
+            note(cmp_status="cancelled", cmp_message="Comparaison annulée : la séance B n'a pas été chargée.")
+        except (Exception, SystemExit) as e:
+            note(cmp_status="error", cmp_message=load_error(e))
         else:
             with self._lock:
                 if self.shown == n:  # séance A pas réaffichée pendant le calcul (sa série CT a pu changer) ; sinon `set` a déjà tout remis à zéro
@@ -753,7 +759,7 @@ class State:
                                 "warning": warning, "native": native}
                     self.gen += 1  # après cmp : une ancienne séance B n'est jamais servie depuis le cache d'images pour la nouvelle
                     self.cmp_status, self.cmp_message = "ready", ""
-        self.cmp_progress = None
+        note(cmp_progress=None)
 
     def open(self, folder, pre=None, root=False):
         """Lance le chargement ; False si un chargement est déjà en cours. pre : volume complet gardé par le pool
@@ -949,7 +955,12 @@ def make_handler(state):
                 n = calc_cache.clean(state.known_folders())  # « tout » : aussi le cache à côté des TEP des séances connues
                 if q["what"] == "calc":
                     return self._json({"deleted": n})
-            return self._json({"deleted": store.delete(q["what"], q.get("key"))})
+            try:
+                return self._json({"deleted": store.delete(q["what"], q.get("key"))})
+            except OSError as e:
+                if e.errno:  # erreur du système : son texte contient un chemin
+                    raise
+                return self._json({"error": f"Suppression incomplète : {e}. Fermez les programmes qui les utilisent, puis réessayez."}, 500)
 
         @route("/data/calc")  # vider puis recalculer (organes, ganglions, MIP) la séance affichée
         def _get_data_calc(self, q, vol):
@@ -1023,7 +1034,11 @@ def make_handler(state):
                     except ValueError:  # autre lecteur Windows : pas de chemin relatif possible
                         raise ValueError("Enregistrez le fichier sur le même disque que les séances : sinon aucun chemin relatif n'est possible.")
                     store.save_work(file, work)
-                    return self._json({"name": Path(file).stem})
+                    out = {"name": Path(file).stem}
+                    if not key and str(vol[3].get("Identifiant") or "").strip() and (store.DIR / "salt").exists():  # sel illisible
+                        # « error » : la page affiche ce champ tel quel, en avertissement ; le fichier est bien écrit
+                        out["error"] = f"Travail « {out['name']} » enregistré, mais sans le suivi des lésions : les données de suivi de cet appareil sont illisibles."
+                    return self._json(out)
                 w = store.load_work(file)
                 if w["format"] != "netscan-travail":
                     raise ValueError("Ce fichier n'est pas un travail NETScan.")
@@ -1569,7 +1584,8 @@ def make_handler(state):
                 return self._json({"error": BAD_REQUEST}, 400)
             if method == "totalseg" and totalseg.python() is None and not state.ts_cached():
                 return self._json({"error": "TotalSegmentator n'est pas installé.", "guide": True}, 409)
-            store.set_config(org_method=method)
+            if not state.org_failed or state.org_failed is not state.vol:  # nouvel essai après un échec : pas un choix pour toutes les séances
+                store.set_config(org_method=method)
             org, err = state.organs, None
             if org is None or method != calc_cache.method_of(org):
                 err = state.recompute_organs(method)

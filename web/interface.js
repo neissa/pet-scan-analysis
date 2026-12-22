@@ -478,11 +478,17 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
   const my = ++orgToken, box = $("orgs"), was = keep && box.checked;
   box.checked = false; box.disabled = true; $("organs").hidden = true; $("tip").hidden = true;
   nodeList = []; renderNodes(); loadNodes();  // ganglions de la nouvelle séance (ou du nouveau CT) : calculés après les organes
-  busy("nodes", ""); busy("organs", "Segmentation des organes…");
+  busy("nodes", ""); busy("organs", "Segmentation des organes…"); $("orgfail")?.remove();
   for (let k = 0; k < 180 && my === orgToken; k++) {
     const r = await getJson("/organs");
     if (my !== orgToken) return;
-    if (r.status === "unavailable") { $("orgbox").hidden = true; busy("organs", ""); return orgOk = my; }
+    if (r.job?.running) k = 0;  // nouvel essai après un échec : TotalSegmentator prend plusieurs minutes
+    if (r.status === "unavailable") {
+      $("orgbox").hidden = !r.message;  // sans message : pas de CT
+      $("orgmsg").textContent = ""; setBusy($("orgbox"), false); busy("organs", "");
+      if (r.message) { orgFailed(r); lesions(); }  // le seuil PERCIST n'est plus « en cours » : repli sur le seuil manuel annoncé
+      return orgOk = my;
+    }
     if (r.status === "ready") {
       busy("organs", ""); watchNodesToast(my, r.nodes);
       $("orgmsg").textContent = ""; setBusy($("orgbox"), false);
@@ -500,6 +506,18 @@ async function watchOrgans(keep = false) {  // keep : remettre la surcouche si e
     await sleep(1000);
   }
   if (my === orgToken) busy("organs", "");
+}
+// Segmentation échouée : le motif et un nouvel essai, puis le suivi d'office qui attendait les organes
+function orgFailed(r) {
+  const p = el("p", ((r.job && r.job.error) || r.message) + " ", "warn"), b = el("button", "Réessayer");
+  p.id = "orgfail"; b.type = "button"; b.setAttribute("aria-label", "Réessayer la segmentation des organes");
+  b.onclick = async () => {
+    b.disabled = true;
+    const tok = await computeOrgans(r.pref === "totalseg" && r.totalseg ? "totalseg" : "regles");
+    b.disabled = false;
+    if (tok) autoFollow(tok);
+  };
+  p.append(b); $("orgbox").after(p); toast(p.firstChild.textContent.trim());
 }
 // Représentation affichée (bouton enfoncé) et choix pour toutes les séances (les organes actuels restent jusqu'au résultat).
 function showOrgMethod(r) {
@@ -528,8 +546,12 @@ async function watchOrgJob(my) {
 async function computeOrgans(method) {
   const res = await postJson(`/organs/compute?method=${method}`, {}), j = await res.json().catch(() => ({}));
   if (j.guide) return openTsGuide();
-  if (!res.ok) { $("orgerr").textContent = j.error || "Changement impossible."; $("orgerr").hidden = false; return; }
-  watchOrgans(true);  // relit /organs : représentation affichée, ou calcul en cours à suivre
+  if (!res.ok) {
+    $("orgerr").textContent = j.error || "Changement impossible."; $("orgerr").hidden = false;
+    if ($("organs").hidden) toast($("orgerr").textContent);  // nouvel essai après un échec : bloc des organes masqué
+    return;
+  }
+  return watchOrgans(true);  // relit /organs : représentation affichée, ou calcul en cours à suivre
 }
 async function openTsGuide() {
   const g = await getJson("/organs/guide");

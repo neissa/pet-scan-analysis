@@ -105,6 +105,16 @@ def test_nouvelle_lesion_et_non_cibles_sans_equivoque():
     assert r["statut"] == "PE" and r["details"][0]["pe_non_cible"] is True
 
 
+def test_lesion_anterieure_a_la_reference_ni_nouvelle_ni_ecartee():
+    """Lésion ajoutée sur une séance antérieure à la référence : jamais « nouvelle » ; cible si mesurée à la référence, sinon signalée."""
+    avant = les("L2", "Rate", since="01/01/2026")
+    r = run([les("L1"), avant], {"L1": v(40), "L2": v(20)}, {"L1": v(40), "L2": v(20)})
+    assert r["statut"] == "MS" and r["details"][0]["nouvelles"] == [] and r["cibles"] == ["L1", "L2"]
+    assert r["details"][0]["somme_mm"] == 60
+    r = run([les("L1"), avant], {"L1": v(40)}, {"L1": v(40), "L2": v(20)})
+    assert r["statut"] == "MS" and r["cibles"] == ["L1"] and any("L2 (hors champ)" in w for w in r["avertissements"])
+
+
 def test_exclusion_excretion_contact_et_non_mesurable():
     lesions = [les("L1"), les("L2", "Vessie"), les("L3"), les("L4"), les("L5")]
     ref = {"L1": v(40), "L2": v(30, contact=["Vessie"]), "L3": v(30), "L4": v(30, ct={"why": "région fuyante"}), "L5": v(None)}
