@@ -59,12 +59,15 @@ def test_annotate_sort_order():
 
 
 def test_proposition_table():
+    from petscan import EXCL_BONE, EXCL_SPLEEN, EXCL_ZONES
     cas = (("suivre", TISSU, CTX), ("suivre", TISSU, {"sang": CTX["sang"]}),
            ("ecarter", {**TISSU, "sul_max": 0.9}, CTX), ("ecarter", {**TISSU, "organe": "dans Vessie"}, CTX),
            ("revoir", TISSU, {**CTX, "hu": -100.0}), ("revoir", {**TISSU, "physio": "Vessie"}, CTX),
            ("revoir", {**TISSU, "sul_peak": 2.5}, CTX),
            ("revoir", TISSU, {}), ("revoir", {**TISSU, "organe": "dans Vessie"}, None),       # ni foie ni sang : jamais « écarter »
-           ("revoir", {**TISSU, "sul_peak": None, "sul_max": 0.9}, CTX))                      # SULpeak absent
+           ("revoir", {**TISSU, "sul_peak": None, "sul_max": 0.9}, CTX),                      # SULpeak absent
+           ("revoir", {**TISSU, "exclu": EXCL_BONE}, CTX), ("revoir", {**TISSU, "flags": [EXCL_SPLEEN]}, CTX),
+           *(("revoir", {**TISSU, "sul_max": 0.9, "exclu": z}, CTX) for z in EXCL_ZONES))     # zone exclue : ni suivre ni écarter
     for attendu, les, ctx in cas:
         assert score(les, ctx)["proposition"] == attendu, (les, ctx)
         assert relevance.annotate(dict(les), ctx)["pertinence_proposition"] == attendu

@@ -10,7 +10,7 @@ Aide à l'ordre de lecture seulement : ni une probabilité, ni un avis médical,
 - Confusions : organe à fixation physiologique, excrétion urinaire, graisse brune (-190 à -10 HU, BARCIST 1.0), air.
 """
 from organs import ORGANS, PHYSIO
-from petscan import BELOW, EXCL_EDGE, EXCL_HEAD, WINDOW
+from petscan import BELOW, EXCL_EDGE, EXCL_HEAD, EXCL_ZONES, WINDOW
 
 VERSION = 1  # à incrémenter quand une règle change la classe ou la proposition
 LIBELLE = "classe de pertinence (critères publiés ; ni une probabilité ni un avis médical)"
@@ -47,7 +47,8 @@ def score(lesion, ctx=None):
     """lesion : champs de `petscan.analyze` ou `petscan.measure_at` (+ organe, exclu). ctx, tout facultatif : foie et sang =
     {mean, sd} en SUL (`liver_reference`, `blood_pool_reference`), hu = densité CT au pic, excretion, ganglion (booléens).
     Retourne {classe, rang, proposition, criteres: [{nom, valeur, effet}]} ; effet : « » (information), « à vérifier » ou
-    « fond » ; proposition : clé de PROPOSITIONS, « revoir » dès que la mesurabilité n'a pas pu être évaluée."""
+    « fond » ; proposition : clé de PROPOSITIONS, « revoir » dès que la mesurabilité n'a pas pu être évaluée
+    ou que le point est dans une zone exclue (EXCL_ZONES, pegfilgrastim compris)."""
     ctx = ctx or {}
     foie, sang = ctx.get("foie"), ctx.get("sang")
     flags = lesion.get("flags") or []
@@ -95,7 +96,8 @@ def score(lesion, ctx=None):
 
     effets = {c["effet"] for c in cr}
     classe = "faible" if FOND in effets else "haute" if mesurable and A_VERIFIER not in effets else "moyenne"
-    proposition = "revoir" if mesurable is None else {"haute": "suivre", "faible": "ecarter"}.get(classe, "revoir")
+    exclue = any(z in EXCL_ZONES for z in (lesion.get("exclu"), *flags))  # hors calcul PERCIST : ne jamais proposer de suivre
+    proposition = "revoir" if mesurable is None or exclue else {"haute": "suivre", "faible": "ecarter"}.get(classe, "revoir")
     return {"classe": classe, "rang": RANG[classe], "proposition": proposition, "criteres": cr}
 
 
