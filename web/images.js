@@ -330,9 +330,9 @@ function toggleValid(l) {
   lsSet(valKey(), JSON.stringify(m));
   renderLesionsKeepFocus(l);
 }
-// Le tableau est refait : la ligne (ou la case ✓) gardée au focus le reprend, sinon le focus tomberait sur le document
+// Tableau refait : au clavier, la ligne (ou la case ✓) reprend le focus ; à la souris non, ↑ / ↓ ne changeraient plus de coupe (tr exclu, demarrage.js)
 function renderLesionsKeepFocus(l) {
-  const a = document.activeElement, inTbl = $("tbl").contains(a), box = a?.type === "checkbox";
+  const a = document.activeElement, inTbl = $("tbl").contains(a) && a.matches(":focus-visible"), box = a?.type === "checkbox";
   renderLesions();
   if (!inTbl) return;
   const tr = $("tbl").querySelector(`tr.les[data-fid="${lesId(l)}"]`);

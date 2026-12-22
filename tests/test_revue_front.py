@@ -38,9 +38,15 @@ def test_liste_des_seances_reconstruite_seulement_si_elle_change():
 
 
 def test_focus_garde_apres_redessin_du_tableau():
-    """Après un clic, Entrée ou une case ✓, la ligne (ou la case) gardée au focus reprend le focus dans le tableau redessiné."""
+    """Après une action au clavier (Entrée, Espace), la ligne (ou la case) gardée au focus reprend le focus dans le tableau redessiné."""
     assert 'data-fid="${lesId(l)}"' in PAGE and 'tr class="les' in PAGE
     assert "function renderLesionsKeepFocus(l)" in PAGE
     g = _segment("function gotoLesion(l)", "\n}\n")
     t = _segment("function toggleValid(l)", "\n}\n")
     assert "renderLesionsKeepFocus(l)" in g and "renderLesionsKeepFocus(l)" in t
+
+
+def test_focus_rendu_seulement_au_clavier():
+    """Après un clic à la souris, la ligne ne reprend pas le focus : ↑ / ↓ (exclues sur `tr`, demarrage.js) doivent encore changer de coupe."""
+    f = _segment("function renderLesionsKeepFocus(l)", "\n}\n")
+    assert 'a.matches(":focus-visible")' in f and f.index(":focus-visible") < f.index("renderLesions();")
