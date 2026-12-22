@@ -182,7 +182,7 @@ def test_decision_is_judged_by_the_server_and_replaced_nearby():
     n = next(n for n in new if tuple(n["peak"]) == NEUVE)
     assert _maj(state, "ignore", key, vox=n["peak"], verdict="revoir", classe="faible", motifs=["Jean Exemple"], entree={"x": 1})["ok"]
     x, = store.load_map(key)["ignores"]
-    assert x == {"date": D2, "vox": n["peak"], "verdict": "revoir", "classe": n["pertinence_classe"],
+    assert x == {"date": D2, "vox": n["peak"], "verdict": "revoir", "ref_vox": n["peak"], "classe": n["pertinence_classe"],
                  "motifs": [c["nom"] for c in n["pertinence_detail"] if c["effet"]]}
     garde = followup._follow(state, vol, key, 2.5, 0.0)
     assert [m.get("decision") for m in garde["new"] if m["peak"] == n["peak"]] == ["revoir"] and garde["new_total"] == len(new)   # toujours affichée
@@ -259,6 +259,69 @@ def test_exported_decisions_hold_no_free_text():
     assert store._pseudo({"decisions": [piege], "ignores": [{**piege, "motifs": ["Jean Exemple"]}]}) == {"decisions": [{}], "ignores": [{"motifs": []}]}
 
 
+# --- B2 : mémoire entre séances ---
+
+def _voir(state, key, date, d, folder, ct_ref, **kw):
+    """Séance ouverte puis suivie, CT de référence déjà en mémoire : {pic: nouvelle fixation}."""
+    vol = _ouvrir(state, date, d, folder, **kw)
+    state._refct = ("refA", ct_ref)
+    return {tuple(n["peak"]): n for n in followup._follow(state, vol, key, 2.5, 0.0)["new"]}
+
+
+def _a(vus, d):
+    """La fixation NEUVE d'une séance décalée de d (la mesure se place dans son plateau, à ≤ 4 mm)."""
+    return next(n for p, n in vus.items() if max(abs(a - b - c) for a, b, c in zip(p, NEUVE, d)) <= 2)
+
+
+def test_fixation_dismissed_on_another_date_is_shown_and_proposed_so():
+    d2, d3 = (3, -4, 5), (-2, 3, 1)
+    state = State()
+    ct_ref = _ouvrir(state, D1)[2]
+    key = _carte(state)
+    n2 = _a(_voir(state, key, D2, d2, "s2", ct_ref), d2)
+    assert not any(c["nom"] == "déjà écartée" for c in n2["pertinence_detail"])
+    assert _maj(state, "ignore", key, vox=n2["peak"])["ok"]
+    x, = store.load_map(key)["ignores"]
+    assert max(abs(a - b) for a, b in zip(x["ref_vox"], NEUVE)) <= 3
+    vus = _voir(state, key, D3, d3, "s3", ct_ref)
+    n3 = _a(vus, d3)                                                                          # toujours affichée, à confirmer
+    l3 = next(l for l in followup._lesions(state, state.vol, 2.5) if l["peak"] == n3["detection"])
+    assert {"nom": "déjà écartée", "valeur": f"le {D2}", "effet": ""} in n3["pertinence_detail"] and "decision" not in n3
+    assert n3["pertinence_proposition"] == "ecarter" and n3["pertinence_classe"] == l3["pertinence_classe"] != "faible"
+    assert not any(c["nom"] == "déjà écartée" for c in l3["pertinence_detail"])               # le tableau garde sa propre liste
+    assert _maj(state, "ignore", key, vox=n3["peak"], accepte=True)["ok"]
+    m = store.load_map(key)
+    assert m["decisions"][-1]["source"] == "proposition" and _rejoue(m["decisions"][-1]) and [x["date"] for x in m["ignores"]] == [D2, D3]
+
+
+def test_kept_for_review_elsewhere_is_not_a_dismissal():
+    state = State()
+    ct_ref = _ouvrir(state, D1)[2]
+    key = _carte(state)
+    _maj(state, "ignore", key, vox=list(NEUVE), verdict="revoir")
+    assert _a(_voir(state, key, D2, (0, 0, 0), "s2", ct_ref), (0, 0, 0))["pertinence_proposition"] != "ecarter"
+    _ouvrir(state, D1)
+    _maj(state, "ignore", key, vox=list(NEUVE))                                                # à la référence : son propre voxel
+    assert _a(_voir(state, key, D2, (0, 0, 0), "s2", ct_ref), (0, 0, 0))["pertinence_proposition"] == "ecarter"
+
+
+def test_presence_on_the_other_dates_is_information_only():
+    d = (3, -4, 5)
+    state = State()
+    ct_ref = _ouvrir(state, D1)[2]
+    key = _carte(state)
+    seul = _a(_voir(state, key, D2, d, "s2", ct_ref), d)
+    assert not any(c["nom"] == "persistance" for c in seul["pertinence_detail"])               # pas de liste de séances : rien
+    for folder, date, dd, neuve in (("refA", D1, (0, 0, 0), None), ("s2", D2, d, NEUVE), ("s3", D3, (0, 0, 0), NEUVE)):
+        suv, ct, _ = _seance(dd, neuve=neuve)
+        state.series.add(folder, pre=(suv, SP, ct, _pat(date)))
+    _idle(state.series)
+    n = _a(_voir(state, key, D2, d, "s2", ct_ref), d)
+    assert n["pertinence_detail"] == seul["pertinence_detail"] + [{"nom": "persistance", "valeur": "présente à 2 dates sur 3", "effet": ""}]
+    assert all(n[k] == seul[k] for k in ("pertinence", "pertinence_classe", "pertinence_proposition"))
+    state.series.reset()
+
+
 # --- page ---
 
 def _segment(debut, fin):
@@ -292,7 +355,7 @@ def test_review_goes_to_the_next_undecided_fixation():
 const appels = [], vus = [], dit = [];
 const noeud = () => ({ hidden: false, firstChild: {}, children: [], before() {}, contains: () => false });
 const boite = noeud(), $ = () => boite, el = noeud, aide = () => "", document = { activeElement: null };
-const n2 = String, pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`, loadData = () => {}, renderFollow = () => renderFixBar(), showMap = async () => renderFixBar();
+const n2 = String, pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`, loadData = () => {}, renderFollow = () => renderFixBar(), renderRefs = () => {}, valMap = () => ({}), valSave = () => {}, showMap = async () => renderFixBar();
 const fsay = t => dit.push(t), announce = t => dit.push(t), navTo = (nom, i) => vus.push(fres.new[i].suv_max);
 let fmap = {}, fres = { new: [9, 8, 7, 6].map(v => ({ suv_max: v, peak: [v, 0, 0] })), new_total: 47, rows: {} }, reponse = {}, horloge = 0;
 const performance = { now: () => horloge += 1000 };
@@ -317,6 +380,45 @@ const refUpdate = async (op, f) => { appels.push([op, f.vox[0], f.verdict ?? nul
     assert out["appels"][:3] == [["ignore", 9, "revoir", True], ["ignore", 8, "ecarter", True], ["add", 6, None, False]]
     assert out["vus"] == [8, 7, 7] and out["rangs"] == [[9, "revoir"], [7, None]]
     assert out["refus"] == 2 and out["bouge"] == 0
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+def test_checkbox_goes_to_the_card_and_browser_key_holds_no_path():
+    js = """
+const mem = new Map([["val:C:/Exemple/Jean Exemple", '{"1,1,1":false}'], ["theme", "dark"]]), appels = [], messages = [];
+const localStorage = new Proxy({ removeItem: k => mem.delete(k) }, { ownKeys: t => [...mem.keys()], getOwnPropertyDescriptor: (t, k) => ({ value: mem.get(k), enumerable: true, configurable: true }) });
+const lsGet = k => mem.get(k) ?? null, lsSet = (k, v) => mem.set(k, v), $ = () => ({ value: " C:/Exemple/Jean Exemple " });
+const REF_MM = 10, mmBetween = (a, b) => Math.hypot(...a.map((p, k) => (p - b[k]) * 2)), examDate = () => "01/07/2026";
+const lesId = l => l.peak.join(","), renderLesions = () => {}, renderFollow = () => {}, renderLesionsKeepFocus = () => {}, toast = t => messages.push(t);
+let fmap = null, fkey = "k", fres = null, refus = false;
+const refUpdate = async (op, { vox }) => { appels.push(op); if (refus) return { error: "refus" };   // comme le serveur : 10 mm
+  const ignores = fmap.ignores.filter(x => mmBetween(x.vox, vox) > 10);
+  return { ok: true, ignores: op === "ignore" ? [...ignores, { date: examDate(), vox, verdict: "ecarter" }] : ignores }; };
+const P = (z, plus) => ({ peak: [z, 1, 1], ...plus });
+let lesionList = [P(1), P(4), P(40, { valide: false }), P(60, { inref: 1 })];
+""" + _segment("const valHash = ", "// Tableau refait") + """
+(async () => {
+  const etat = () => lesionList.map(l => isValid(l)), cle = [...mem.keys()], sans = etat();
+  await toggleValid(lesionList[1]); const local = etat(), nAppels = appels.length;
+  await toggleValid(lesionList[1]);
+  fmap = { ignores: [] };
+  const [a, b, c, d] = lesionList, suite = [];
+  for (const l of [a, b, a, c, d]) { await toggleValid(l); suite.push(etat()); }              // a était décoché dans le navigateur
+  const appelsCarte = [...appels];
+  const miroir = JSON.parse(mem.get(valKey()));
+  fmap.ignores = []; const ailleurs = etat();                                                   // décision annulée sur un autre appareil
+  refus = true; await toggleValid(b);
+  console.log(JSON.stringify({ cle, sans, local, nAppels, suite, appelsCarte, miroir, ailleurs, apresRefus: etat(), messages }));
+})();
+"""
+    out = json.loads(subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+    assert len(out["cle"]) == 2 and not any("Exemple" in k for k in out["cle"]) and "theme" in out["cle"]   # ancien choix repris, sans son chemin
+    assert out["sans"] == [False, True, False, True] and out["local"] == [False, False, False, True] and out["nAppels"] == 0   # sans carte : navigateur
+    assert out["suite"] == [[True, True, False, True], [True, False, False, True], [False, False, False, True],
+                            [False, False, True, True], [False, False, True, False]]         # deux points à 6 mm : chacun garde son choix
+    assert out["appelsCarte"] == ["unignore", "ignore", "ignore", "unignore"]                 # lésion suivie : navigateur seul
+    assert out["miroir"]["1,1,1"] == 0 and out["miroir"]["4,1,1"] is False and out["miroir"]["40,1,1"] is True
+    assert out["ailleurs"][0] is True and out["apresRefus"] == out["ailleurs"] and out["messages"] == ["refus"]
 
 
 # --- export ---

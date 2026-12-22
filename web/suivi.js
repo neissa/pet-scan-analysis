@@ -327,9 +327,10 @@ function renderFollow() {
   }
   $("fnew").replaceChildren(...(fres ? fres.new : []).map(n => {
     const row = el("div", null, "mrow" + (n.exclu ? " nexcl" : "")), txt = el("span", null, "txt"), rel = el("span", REL[n.pertinence_classe], `rel-${n.pertinence_classe}`), acts = el("span", null, "acts");
-    const quoi = `nouvelle fixation SUVmax ${n2(n.suv_max)}`, prop = n.pertinence_proposition, revoir = n.decision === "revoir";
+    const quoi = `nouvelle fixation SUVmax ${n2(n.suv_max)}`, prop = n.pertinence_proposition,
+      memo = n.pertinence_detail.filter(c => c.nom === "déjà écartée" || c.nom === "persistance").map(c => el("small", ` · ${c.nom === "persistance" ? "" : c.nom + " "}${c.valeur}`)), revoir = n.decision === "revoir";
     rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
-    txt.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : fx(n.vol_ml, 1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), " ", el("span", `Proposé : ${PROPOSE[prop]}`, "prop"), revoir ? el("b", " Votre décision : à revoir") : "");
+    txt.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : fx(n.vol_ml, 1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), " ", el("span", `Proposé : ${PROPOSE[prop]}`, "prop"), ...memo, revoir ? el("b", " Votre décision : à revoir") : "");
     row.append(txt, acts);
     // la proposition de l'appli et la décision du lecteur restent deux choses distinctes : rien n'est décidé sans un clic par fixation
     const ok = el("button", "Accepter la proposition"), rv = el("button", "À revoir");
@@ -353,7 +354,8 @@ const PROPOSE = { suivre: "suivre", ecarter: "écarter", revoir: "à revoir" }; 
 const fixBar = el("div"); fixBar.hidden = true;
 fixBar.innerHTML = `<p class="hint"></p>` + aide("revue-fix", "« Proposé » est le résultat de règles tirées de critères publiés (détail au survol de la classe) : ce n'est ni une probabilité ni un avis médical, et rien n'est décidé sans vous. " +
   "« Accepter la proposition » l'applique à cette seule fixation, puis passe à la suivante ; « Suivre », « Écarter » et « À revoir » permettent un autre choix. " +
-  "Une fixation à revoir reste dans la liste ; une fixation écartée n'est plus listée à cette date. Chaque décision est gardée dans la carte du patient avec la proposition du moment.", "Comment revoir les fixations");
+  "Une fixation à revoir reste dans la liste ; une fixation écartée n'est plus listée à cette date (recochez ✓ dans l'onglet Fixations pour y revenir) ; aux autres dates, elle est toujours listée, avec la mention « déjà écartée le … ». " +
+  "« Présente à n dates sur N » : dates de la liste des séances où ce point atteint le seuil, à titre d'information. Chaque décision est gardée dans la carte du patient avec la proposition du moment.", "Comment revoir les fixations");
 $("fnew").before(fixBar);
 function renderFixBar() {
   const L = fmap && fres ? fres.new : [], n = L.filter(x => !x.decision).length, tot = fres ? fres.new_total : 0;
@@ -370,11 +372,17 @@ async function decideFix(n, d, accepte = false) {  // d : suivre, ecarter, revoi
     const r = d === "suivre" ? await refUpdate("add", { vox: n.peak, accepte }) : d === "annuler" ? await refUpdate("unignore", { vox: n.peak })
       : await refUpdate("ignore", { vox: n.peak, verdict: d, accepte });
     if (r.error) return fsay(r.error, true);
+    if (fmap && fres === run) {  // case ✓ du tableau : suit la décision, plus un ancien choix du navigateur
+      fmap.ignores = r.ignores;
+      const m = valMap();
+      for (const p of [n.peak, n.detection]) if (p) delete m[p.join(",")];
+      valSave(m);
+    }
     if (d === "revoir") n.decision = d; else if (d === "annuler") delete n.decision; else { run.new.splice(i, 1); run.new_total--; }
     if (d === "suivre") {  // mesurée par le serveur au point : pas de nouveau suivi
       run.rows[r.id] = r.measure;
       await showMap(); loadData();
-    } else if (fres === run) renderFollow();
+    } else if (fres === run) { renderFollow(); renderRefs(); }
     fsay(`Fixation SUVmax ${n2(n.suv_max)} : ${{ suivre: `suivie (${r.id})`, ecarter: "écartée", revoir: "à revoir", annuler: "décision annulée" }[d]}.`);
     if (fres === run && d !== "annuler") nextFix(d === "revoir" ? i + 1 : i, focus);  // sinon : une autre séance s'est ouverte entre-temps
   } finally { fixBusy = false; fixAt = performance.now(); }

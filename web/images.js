@@ -319,15 +319,56 @@ function ux2ThrText(p) {
 // Identifiant d'un point : sa position de pic (z,y,x).
 const lesId = l => l.peak.join(",");
 // Validation PERCIST : le serveur retire déjà les voxels des organes à fixation physiologique (et leur marge) ; un point à leur contact est seulement signalé (physio) ;
-// le choix de l'utilisateur, mémorisé dans le navigateur par dossier, l'emporte. Champ valide absent (organes pas encore calculés) : retenu.
+// le choix de l'utilisateur l'emporte. Champ valide absent (organes pas encore calculés) : retenu.
+// Choix rangé dans la carte du patient quand elle existe (fixation écartée à cette date, op « ignore » / « unignore ») ; sinon, et pour
+// ce que la carte ne sait pas dire (point retenu malgré une zone exclue, lésion suivie), dans le navigateur, par dossier.
 let percist = {};
-const valKey = () => "val:" + $("folder").value.trim();
-const valMap = () => JSON.parse(lsGet(valKey()) || "{}");
-const isValid = (l, m = valMap()) => m[lesId(l)] ?? l.valide ?? true;
-function toggleValid(l) {
-  const m = valMap();
-  m[lesId(l)] = !isValid(l, m);
-  lsSet(valKey(), JSON.stringify(m));
+// clé du navigateur : empreinte du dossier, jamais son chemin (il peut porter un nom)
+const valHash = s => { let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (const ch of s) { const c = ch.codePointAt(0); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); a ^= b >>> 15; }
+  return "val:" + [a, b].map(x => (x >>> 0).toString(16).padStart(8, "0")).join(""); };
+const valKey = () => valHash($("folder").value.trim());
+try {  // anciennes clés « val:<chemin> » : reprises sous leur empreinte, puis effacées
+  for (const k of Object.keys(localStorage)) if (k.startsWith("val:") && !/^val:[0-9a-f]{16}$/.test(k)) {
+    const h = valHash(k.slice(4));
+    if (lsGet(h) == null) lsSet(h, lsGet(k));
+    localStorage.removeItem(k);
+  }
+} catch {}
+// {pic: retenu ?} ; 0 : écarté dans la carte (relu d'elle à chaque fois, recopié dans le navigateur pour l'avatar 3D), false : choix du navigateur
+function valMap() {
+  const m = JSON.parse(lsGet(valKey()) || "{}");
+  if (!fmap) return m;
+  for (const id in m) if (m[id] === 0) delete m[id];
+  for (const x of fmap.ignores || []) {
+    if (x.date !== examDate() || (x.verdict || "ecarter") !== "ecarter") continue;
+    let best = null, bd = REF_MM;  // le point le plus proche seulement : son voisin garde son propre choix
+    for (const l of lesionList) { const d = mmBetween(l.peak, x.vox || []); if (d <= bd) { bd = d; best = l; } }
+    if (best) m[lesId(best)] ??= 0;
+  }
+  return m;
+}
+const isValid = (l, m = valMap()) => !!(m[lesId(l)] ?? l.valide ?? true);
+const valSave = m => { const s = JSON.stringify(m); if (s !== (lsGet(valKey()) || "{}")) lsSet(valKey(), s); };
+let valBusy = false;
+async function toggleValid(l) {
+  if (valBusy) return;
+  const m0 = valMap(), v = !isValid(l, m0), liste = lesionList, voulu = liste.map(x => x === l ? v : isValid(x, m0)), carte = fmap && !l.inref, key = fkey;
+  if (carte) {
+    valBusy = true;
+    try {
+      const r = await refUpdate(v ? "unignore" : "ignore", { vox: l.peak });
+      if (r.error) { toast(r.error); return renderLesionsKeepFocus(l); }
+      if (fmap && fkey === key) fmap.ignores = r.ignores;
+      if (fkey !== key || lesionList !== liste) return renderLesions();  // autre séance ou autre seuil entre-temps
+      const i = fres && !v ? fres.new.findIndex(n => (n.detection || n.peak).join(",") === lesId(l)) : -1;
+      if (i >= 0) { fres.new.splice(i, 1); fres.new_total--; renderFollow(); }  // écartée ici : plus à revoir dans l'onglet Suivi
+    } finally { valBusy = false; }
+    delete m0[lesId(l)]; valSave(m0);
+  }
+  const m = valMap();  // reste dans le navigateur ce que la carte ne donne pas : ce point, ou un voisin à moins de 10 mm dont elle a remplacé la décision
+  lesionList.forEach((x, i) => { if (isValid(x, m) !== voulu[i] || x === l && !carte) m[lesId(x)] = voulu[i]; });
+  valSave(m);
   renderLesionsKeepFocus(l);
 }
 // Tableau refait : au clavier, la ligne (ou la case ✓) reprend le focus ; à la souris non, ↑ / ↓ ne changeraient plus de coupe (tr exclu, demarrage.js)
@@ -385,6 +426,7 @@ function renderLesions() {
   if (!cols.some(([k]) => k === lesSort.key)) lesSort = LES_SORT0;  // colonne B disparue : tri par défaut
   const { key, dir } = lesSort;
   const vals = valMap(), rp = refPeaks();
+  if (fmap) valSave(vals);
   const own = matchRefs(lesionList, rp, REF_MM);  // point ✓ de chaque lésion suivie (au plus un), les autres proches : « = Lx ? »
   lesionList.forEach(l => { const hit = own.get(l);
     const nr = hit ? null : rp.filter(r => r.peak && mmBetween(r.peak, l.peak) <= NEAR_MM).sort((a, b) => mmBetween(a.peak, l.peak) - mmBetween(b.peak, l.peak))[0];

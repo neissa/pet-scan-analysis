@@ -181,6 +181,7 @@ def _follow(state, vol, key, thr, vmin, q=None):
         if not x or "decision" in n:
             kept.append(n)
     new, total = kept, total - (len(new) - len(kept))
+    _memoire(state, vol, m, date, new[:NEW_MAX], f, thr)
     f.update(rows=rows, date=date, new=new, det=det, q=q)  # new, det, q : ce que le lecteur a sous les yeux quand il décide (`_juge`)
     state.follow = f  # seulement une fois complet : une annulation laisse le suivi précédent intact
     # chaque « Appliquer le suivi » refait la capture de chaque lésion à cette date, tout de suite (sans attendre que la page les demande :
@@ -195,6 +196,35 @@ def _follow(state, vol, key, thr, vmin, q=None):
             "rows": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"]} for k, r in rows.items()},
             "rigid": ri and {"before": round(ri["before"], 3), "after": round(ri["after"], 3), "applied": f["rigid"] is not None,
                              "angles": [round(a, 1) for a in ri["angles"]], "shift_mm": [round(v, 1) for v in ri["shift_mm"]]}}
+
+def _memoire(state, vol, m, date, new, f, thr):
+    """Ce que les autres séances disent des nouvelles fixations affichées, sans toucher à leur classe ni en retirer une :
+    « déjà écartée » par le lecteur à une autre date, à ≤ 15 mm du même point (l'appli propose alors d'écarter) ; « persistance » :
+    dates de la liste des séances où ce point atteint le seuil `thr` (information seule)."""
+    spacing = np.array(vol[1])
+    deja = []  # (position sur cette séance, date) : par le recalage de la référence, comme une lésion suivie
+    for x in m.get("ignores", []):
+        rv = x.get("ref_vox") or (x["vox"] if x["date"] == m["ref_date"] else None)
+        if x["date"] != date and x.get("verdict", "ecarter") == "ecarter" and rv:
+            p = np.array(rv) * (m.get("spacing") or vol[1]) / spacing
+            deja.append((p + rigid_shift(f["rigid"], f["shift"], p), x["date"]))
+    se = state.series
+    r, affichee = se.ref(), se.displayed(vol[4])
+    calee = lambda s: s is r or bool(s.get("T")) and s["T"][0] == r["id"]  # sinon grilles superposées : le point n'est pas le même
+    for n in new:
+        dates = [d for p, d in deja if np.linalg.norm((p - n["peak"]) * spacing) <= 15]
+        cr = []
+        if dates:
+            cr.append({"nom": "déjà écartée", "valeur": "le " + max(dates, key=store.date_key), "effet": ""})
+            n["pertinence_proposition"] = "ecarter"
+        vues = {}
+        for s, v, _ in _point_history(state, vol, n["peak"]) if affichee and calee(affichee) else []:
+            if v is not None and s["date"] and calee(s):
+                vues[s["date"]] = vues.get(s["date"], False) or v >= thr
+        if len(vues) > 1:
+            k = sum(vues.values())
+            cr.append({"nom": "persistance", "valeur": f"présente à {k} date{'s' if k > 1 else ''} sur {len(vues)}", "effet": ""})
+        n["pertinence_detail"] = n["pertinence_detail"] + cr  # copie : la liste est celle du tableau
 
 def _lesions(state, vol, thr, q=None):
     """Points de fixation de la séance A au seuil `thr` (SUV) : organe, classe de pertinence ; sans la séance B.
@@ -330,24 +360,32 @@ def _retro(state, m, key, dates, vol):
         out[d] = {**e, "values": vals}
     return out
 
+def _point_history(state, vol, p):
+    """[(séance, SUVmax d'affichage à ≤ 12 mm, voxel réduit)] du point p (voxel de la séance affichée) dans chaque séance prête de
+    la liste, au même point anatomique (séance affichée -> référence -> séance) ; (séance, None, None) hors champ ; [] sans liste prête."""
+    se = state.series
+    r = se.ref()
+    if r is None or r["status"] != "ready":
+        return []
+    pr, out = np.asarray(se.to_ref(p, vol[4])[0], float), []
+    for s in se.ready():
+        A, b = se.transform(s)
+        q = A @ pr + b
+        inside = all(-0.5 <= v <= n - 0.5 for v, n in zip(q, s["shape"]))
+        out.append((s, *(se.max_at(s, q) if inside else (None, None))))
+    return out
+
 def _evo(state, vol, p, cmap="hot", vmax=None, view="axial"):
     """Vignette (plan `view`) du point p (voxel de la séance affichée) dans chaque séance prête de la liste, au même point
     anatomique (séance affichée -> référence -> séance, `Series.transform`), fenêtre SUV commune : {items [{id, date,
     ref, displayed, can_show, pos (voxel de la séance), suv_max, png (base64) ou None hors champ}], vmax, exact}."""
     se = state.series
-    r = se.ref()
-    if r is None or r["status"] != "ready":
+    r, hist = se.ref(), _point_history(state, vol, p)
+    if not hist:
         return {"error": "Aucune séance prête dans la liste : ajoutez les dossiers du patient (icône dossier), puis réessayez."}
-    pr, exact = se.to_ref(p, vol[4])
-    disp, got = se.displayed(vol[4]), []
-    for s in se.ready():
-        A, b = se.transform(s)
-        q = A @ np.asarray(pr, float) + b
-        inside = all(-0.5 <= v <= n - 0.5 for v, n in zip(q, s["shape"]))
-        v, c = se.max_at(s, q) if inside else (None, None)
-        got.append((s, v, c and series_crop(s, c, v)))
+    disp, got = se.displayed(vol[4]), [(s, v, c and series_crop(s, c, v)) for s, v, c in hist]
     vmax = vmax or max([v for _, v, _ in got if v is not None] + [1.0])  # vmax : fenêtre SUV de la page
-    return {"exact": exact, "vmax": vmax, "items": [
+    return {"exact": disp is not None, "vmax": vmax, "items": [
         {"id": s["id"], "date": s["date"], "ref": s is r, "displayed": s is disp, "can_show": bool(s["folder"]),
          "pos": crop and crop["pos"], "suv_max": v,
          "png": crop and base64.b64encode(thumb_png(crop, view, vmax, cmap)).decode()} for s, v, crop in got]}
@@ -615,7 +653,8 @@ def _juge(state, vol):
             l = note(r)
         e = relevance.entree(l, ctx(l))
         s = relevance.score(**e)
-        return {"classe": s["classe"], "motifs": relevance.motifs(s["criteres"]), "proposition": s["proposition"], "entree": e}
+        return {"classe": s["classe"], "motifs": relevance.motifs(s["criteres"]), "entree": e,
+                "proposition": n["pertinence_proposition"] if n else s["proposition"]}  # celle de la liste : tient compte des autres dates
     return juge
 
 def _journal(m, date, vox, decision, v, accepte=False):
@@ -755,7 +794,7 @@ def _ref_maj(state, path, req, vol):
         if followed:
             _thumb_put(key, date, {lid: thumb_crop(suv, ctv, spacing, cur, seen["suv_max"])})
         store.save_map(key, m)
-        return {"ok": True, "id": lid, "measure": {**_vals(seen), "peak": seen["peak"]}}
+        return {"ok": True, "id": lid, "ignores": m["ignores"], "measure": {**_vals(seen), "peak": seen["peak"]}}
     elif req["op"] == "place":  # « c'est cette lésion » / « replacer ici » : voxel exact de la lésion sur la séance affichée
         les = {l["id"]: l for l in m["lesions"]}[req["id"]]
         cur = [int(v) for v in req["vox"]]
@@ -804,12 +843,17 @@ def _ref_maj(state, path, req, vol):
         if v is None:
             return {"error": "Point hors de l'image : cliquez dans le volume, puis réessayez."}
         _oublier(m, date, cur, spacing)
-        m["ignores"].append({"date": date, "vox": cur, "verdict": verdict, "classe": v["classe"], "motifs": v["motifs"]})
+        rv = _to_ref_vox(state, m, vol, date, cur, f if followed else None)  # même point à la référence : reconnu aux autres dates
+        m["ignores"].append({"date": date, "vox": cur, "verdict": verdict, "classe": v["classe"], "motifs": v["motifs"], **({"ref_vox": rv} if rv else {})})
         _journal(m, date, cur, verdict, v, req.get("accepte") is True)
+        store.save_map(key, m)
+        return {"ok": True, "ignores": m["ignores"]}
     elif req["op"] == "unignore":  # décision annulée : la fixation est de nouveau proposée
         cur = [int(v) for v in req["vox"]]
         if _oublier(m, date, cur, spacing) and (v := _juge(state, vol)(cur)):
             _journal(m, date, cur, "annuler", v)
+        store.save_map(key, m)
+        return {"ok": True, "ignores": m["ignores"]}
     elif req["op"] == "pe_non_cible":  # RECIST : progression sans équivoque des non-cibles, jugée par le lecteur
         m["dates"][req["date"]]["pe_non_cible"] = bool(req["value"])
     else:
