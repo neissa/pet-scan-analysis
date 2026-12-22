@@ -48,6 +48,7 @@ def _hu_at(ctv, peak):
     return None if ctv is None else float(np.median(ctv[tuple(slice(max(0, p - 1), p + 2) for p in peak)]))
 
 
+REPRIS = ("organe", "exclu", "excretion", "pertinence", "pertinence_classe", "pertinence_proposition", "pertinence_detail")
 NEW_SCAN, NEW_MAX = 100, 30  # nouvelles fixations : mesurées (par SUVmax décroissant), puis affichées (par pertinence)
 
 
@@ -73,7 +74,7 @@ def rigid_shift(rigid, shift, vox):
 
 
 def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
-          ref_spacing=None, liver=None, rigid=None, tick=None, why=None, date=None, floor=VOL_FLOOR_SUV):
+          ref_spacing=None, liver=None, rigid=None, tick=None, why=None, date=None, floor=VOL_FLOOR_SUV, det=None):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
     par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
@@ -88,7 +89,9 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     de la 1re séance) est mesurée et placée à son point d'origine tel quel, sans décalage ; les autres sont recentrées depuis leur origine.
     why : `petscan.excluder` ; lésion suivie en zone exclue : raison ajoutée à ses drapeaux ; nouvelle fixation : champ
     « exclu », placée après les autres (signalée, jamais supprimée).
-    floor : plancher (SUV) du seuil de volume (`petscan.vol_floor`)."""
+    floor : plancher (SUV) du seuil de volume (`petscan.vol_floor`).
+    det : fixations déjà détectées à ce seuil et annotées (`followup._lesions`) : une nouvelle fixation en reprend organe et
+    pertinence_* (même verdict que le tableau). Sans elles : `analyze`, puis classe d'après `liver` et la densité CT seules."""
     tick = tick or (lambda step, f: None)
     why = why or (lambda p: None)
     ure = ureter_paths(labels, spacing) if labels is not None else []
@@ -134,7 +137,9 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
         # une lésion suivie couvre au moins 20 mm autour de son pic (davantage si elle est grosse)
         found = [(np.array(r["peak"]), max(20.0, 10 * (3 * (r["vol_ml"] or 0) / (4 * np.pi)) ** (1 / 3) + 10)) for r in rows.values() if r]
         near = lambda p: any(np.linalg.norm((p - f) * sp) < rad for f, rad in found)
-        det = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels, peak=False)
+        par_pic = det is not None and {tuple(les["peak"]): les for les in det}
+        if det is None:
+            det = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels, peak=False)
         # Mesurées d'avance sur plusieurs fils : les NEW_SCAN premières candidates loin des lésions suivies. La boucle garde sa
         # règle (candidate proche d'une nouvelle déjà retenue : écartée) et reprend ces mesures ; les rares suivantes se mesurent en série.
         ahead = [i for i, les in enumerate(det) if les["mtv_ml"] >= vmin and not near(np.array(les["peak"]))][:NEW_SCAN]
@@ -148,6 +153,11 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
             if len(new) >= NEW_SCAN:  # shortcut: au-delà, comptées sans être mesurées ni dédoublonnées entre elles
                 continue
             r = pre[i] if i in pre else meas(p)
-            new.append(relevance.annotate({**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}, {**(liver or {}), "hu": _hu_at(ctv, r["peak"])}))
+            n = {**_vals(r), "peak": r["peak"], "exclu": why(r["peak"])}
+            if par_pic:  # la mesure se recentre à ≤ 12 mm : parfois sur le pic d'une autre fixation du tableau
+                src = par_pic.get(tuple(r["peak"]), les)
+                new.append({**n, "detection": src["peak"], **{k: src[k] for k in REPRIS if k in src}})
+            else:
+                new.append(relevance.annotate(n, {**(liver or {}), "hu": _hu_at(ctv, r["peak"])}))
             found.append((np.array(r["peak"]), 20.0))
     return rows, sorted(new, key=lambda n: (bool(n["exclu"]), -n["pertinence"])), total

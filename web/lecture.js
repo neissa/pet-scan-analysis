@@ -101,8 +101,9 @@ function navTarget() {
 }
 function navStep(d, name = navTarget()) {
   const n = NAV[name];
-  if (name === "new" && !(fmap && fres)) n.seq = [];
-  if (!n.seq.length) return announce(`${n.what} : aucun dans le tableau affiché`);
+  // listes vidées au changement de séance ou de patient, sans nouveau rendu du tableau
+  if ({ les: !lesionList.length, ref: !fmap, new: !(fmap && fres), node: !nodeList.length }[name]) n.seq = [];
+  if (!n.seq.length) { navMark(name); return announce(`${n.what} : aucun dans le tableau affiché`); }
   let i = n.seq.findIndex(o => navId(o) === navId(n.cur));
   i = i < 0 ? (d > 0 ? 0 : n.seq.length - 1) : clamp(i + d, 0, n.seq.length - 1);
   n.cur = n.seq[i]; navActive = name;
