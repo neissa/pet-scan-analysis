@@ -68,11 +68,11 @@ def heterogeneite(ref, dates):
     base = (dates.get(r0) or {}).get("values", {})
     out = {}
     for d, e in dates.items():
-        if d == r0:
+        if date_key(d) <= date_key(r0):
             continue
         cat = {"baisse": [], "stable": [], "hausse": [], "non_evaluable": []}
         for l in ref["lesions"]:
-            if l.get("status") != "valide" or l.get("since", r0) != r0:
+            if l.get("status") != "valide" or date_key(l.get("since", r0)) > date_key(r0):
                 continue
             vb, vc = base.get(l["id"]), e["values"].get(l["id"])
             if _why(vb) or _why(vc):
@@ -139,11 +139,13 @@ def sequence(meth, ref, dates):
 
 def couverture(lesions, r):
     """Pertinence de l'avis selon la méthode : lésions prises en compte / lésions suivies au total. RECIST ne compte que ses cibles
-    (`cibles` : noms) ; PERCIST, les lésions validées. {prises, total, pct, niveau} ; None sans lésion. Heuristique, pas une probabilité."""
+    (`cibles` : noms) ; PERCIST, les lésions comparées à la dernière date (`prises` du détail) ; à défaut, les lésions validées.
+    {prises, total, pct, niveau} ; None sans lésion. Heuristique, pas une probabilité."""
     total = len(lesions)
     if not total:
         return None
-    prises = len(r["cibles"]) if "cibles" in r else sum(l.get("status") == "valide" for l in lesions)
+    last = (r.get("details") or [{}])[-1]
+    prises = len(r["cibles"]) if "cibles" in r else last.get("prises", sum(l.get("status") == "valide" for l in lesions))
     pct = round(100 * prises / total)
     return {"prises": prises, "total": total, "pct": pct, "niveau": "haute" if pct >= 75 else "moyenne" if pct >= 40 else "faible"}
 

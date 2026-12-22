@@ -60,7 +60,7 @@ def _date(d, e, r0, base, valid, warns, units=()):
     bv, cv = base["values"], e["values"]
     use, excl = [], []
     for l in valid:
-        if l.get("since", r0) != r0:
+        if date_key(l.get("since", r0)) > date_key(r0):
             continue
         vb, vc = bv.get(l["id"]), cv.get(l["id"])
         w = _why(vb) or _why(vc)  # exclue aux deux dates si signalée à l'une : comparaison homogène
@@ -70,17 +70,18 @@ def _date(d, e, r0, base, valid, warns, units=()):
             use.append((l["name"], vb, vc))
             if vc is None:
                 warns.append(f"{d} : {l['name']} hors champ, non mesurée")
+        elif l.get("since", r0) != r0:
+            warns.append(f"{l['name']} : présente avant la référence mais non mesurée à la référence, non comparée (ni comptée comme nouvelle)")
     news = []
     for l in valid:
-        s = l.get("since", r0)
-        if s != r0 and date_key(s) <= date_key(d):
+        if date_key(r0) < date_key(l.get("since", r0)) <= date_key(d):
             w = _why(cv.get(l["id"]))  # retenue par l'utilisateur : comptée même si non mesurée à cette date
             if w:
                 excl.append(f"{l['name']} (nouvelle, {w})")
             else:
                 news.append(l["name"])
-    out = {"date": d, "provisoire": bool(e.get("provisoire")), "exclues": excl, "nouvelles": news}
     cur = [(n, vc) for n, _, vc in use if vc]
+    out = {"date": d, "provisoire": bool(e.get("provisoire")), "exclues": excl, "nouvelles": news, "prises": len(cur)}
     if not use or not cur:
         return {**out, "statut": "NE", "libelle": LIBELLES["NE"],
                 "texte": "Aucune lésion de référence utilisable" if not use else "Aucune lésion suivie mesurée à cette date"}
@@ -118,6 +119,8 @@ def _date(d, e, r0, base, valid, warns, units=()):
         warns.append(f"{d} : volume en hausse avec SUL en baisse ({', '.join(down)}) : pas compté comme progression, à examiner")
     if news or grow or (dpct >= 30 and dabs >= 0.8):
         st = "PMP"
+    elif liver and b <= (lb or lv)["mean"]:  # déjà au niveau du foie à la référence : aucune réponse à mesurer
+        st = "NE"
     elif liver and max(v[key] for _, v in cur) <= liver["mean"]:
         st = "RMC"
     elif dpct <= -30 and dabs <= -0.8:
@@ -128,6 +131,8 @@ def _date(d, e, r0, base, valid, warns, units=()):
             warns.append(f"{d} : sans référence foie, la réponse complète n'est pas évaluable")
     unit = "SULpeak" if key == "sul_peak" else "SULmax"
     txt = f"Cible {unit} : {tb[0]} {f2(b)} → {tc[0]} {f2(c)} ({dpct:+.0f} %, {'+' if dabs >= 0 else ''}{f2(dabs)})"
+    if st == "NE":
+        txt += " ; cible de référence non mesurable (SUL au niveau du foie ou en dessous)"
     if news:
         txt += " ; nouvelle(s) lésion(s) retenue(s) : " + ", ".join(news)
     if grow:
@@ -164,11 +169,11 @@ def compare(ref, dates, ctx):
         warns.append("SUL de repli (SUV poids) pour au moins une date : taille ou sexe absents des en-têtes")
     details, hist = [], [(r0, None)]
     for d, e in dates.items():
-        if d != r0:
+        if date_key(d) > date_key(r0):  # une séance antérieure à la référence n'est pas un suivi
             warns += _acq(base.get("acq"), e.get("acq"), d)
             x = _date(d, e, r0, base, valid, warns, [u.get("unit") or ref.get("unit") for u in (base, e)])
             t = x.pop("_t", None)
-            if t and date_key(d) > date_key(r0):  # nadir : depuis la référence incluse
+            if t:  # nadir : depuis la référence incluse
                 _nadir(x, hist, warns)
                 hist.append((d, t))
             details.append(x)
