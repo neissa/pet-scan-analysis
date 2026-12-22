@@ -58,6 +58,37 @@ def test_annotate_sort_order():
     assert [l["pertinence"] for l in les] == [0, 2, 1]
 
 
+def test_proposition_table():
+    from petscan import EXCL_BONE, EXCL_SPLEEN, EXCL_ZONES
+    cas = (("suivre", TISSU, CTX), ("suivre", TISSU, {"sang": CTX["sang"]}),
+           ("ecarter", {**TISSU, "sul_max": 0.9}, CTX), ("ecarter", {**TISSU, "organe": "dans Vessie"}, CTX),
+           ("revoir", TISSU, {**CTX, "hu": -100.0}), ("revoir", {**TISSU, "physio": "Vessie"}, CTX),
+           ("revoir", {**TISSU, "sul_peak": 2.5}, CTX),
+           ("revoir", TISSU, {}), ("revoir", {**TISSU, "organe": "dans Vessie"}, None),       # ni foie ni sang : jamais « écarter »
+           ("revoir", {**TISSU, "sul_peak": None, "sul_max": 0.9}, CTX),                      # SULpeak absent
+           ("revoir", {**TISSU, "exclu": EXCL_BONE}, CTX), ("revoir", {**TISSU, "flags": [EXCL_SPLEEN]}, CTX),
+           *(("revoir", {**TISSU, "sul_max": 0.9, "exclu": z}, CTX) for z in EXCL_ZONES))     # zone exclue : ni suivre ni écarter
+    for attendu, les, ctx in cas:
+        assert score(les, ctx)["proposition"] == attendu, (les, ctx)
+        assert relevance.annotate(dict(les), ctx)["pertinence_proposition"] == attendu
+    assert relevance.PROPOSITIONS == {"suivre": "suivre", "ecarter": "écarter", "revoir": "à revoir"}
+    assert relevance.VERSION == 1
+
+
+def test_excluded_zone_read_from_flags():
+    """Lésion suivie : `tracking.track` range la zone exclue dans `flags`, sans champ `exclu`."""
+    from petscan import EXCL_BONE, EXCL_EDGE, EXCL_HEAD
+    for z in (EXCL_EDGE, EXCL_HEAD):
+        assert score({**TISSU, "flags": [z]}, CTX) == score({**TISSU, "exclu": z}, CTX)
+    assert score({**TISSU, "flags": [EXCL_BONE]}, CTX)["classe"] == "haute"
+
+
+def test_mean_without_max_does_not_crash():
+    les = {k: v for k, v in TISSU.items() if k != "suv_max"}
+    assert score(les, CTX)["classe"] == "haute"
+    assert score({**les, "suv_max": None}, CTX)["classe"] == "haute"
+
+
 def test_lesions_route_adds_relevance():
     from test_petscan import _phantom
     from test_viewer import _get, _server
