@@ -12,7 +12,7 @@ function toast(msg, opt = {}) {
 }
 // ===== Widget de chargement : une seule file d'attente pour toutes les opérations en cours, dans l'ordre d'arrivée =====
 // busy(id, msg, pct, cancel) met en file l'opération id (ou met à jour sa ligne) ; msg vide = terminée, ligne retirée.
-// pct 0..1 : barre déterminée, sinon indéterminée. cancel ("load", "compare", "follow", "series") : bouton « Annuler »
+// pct 0..1 : barre déterminée, sinon indéterminée. cancel ("load", "compare", "follow", "series", "cache", "ia") : bouton « Annuler »
 // (annulation coopérative côté serveur, /cancel : l'arrêt a lieu à la fin de l'étape en cours). Chaque nouvelle étape est
 // annoncée une fois (jamais chaque pourcentage) ; le compte en tête dit combien d'opérations attendent leur fin.
 function busy(id, msg, pct = null, cancel = "") {

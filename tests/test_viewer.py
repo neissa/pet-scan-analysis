@@ -966,7 +966,7 @@ def test_get_routes_table_covers_data_and_mutating_routes():
     """Table de routes GET : toute route de données et toute route qui change l'état y figure (sinon 404 silencieux)."""
     import viewer
     h = make_handler(State())
-    assert set(viewer.DATA_ROUTES) <= set(h.routes) and set(viewer.MUTATING_GET) <= set(h.routes)
+    assert set(viewer.DATA_ROUTES) <= set(h.routes) | set(h.posts) and set(viewer.MUTATING_GET) <= set(h.routes)  # /ia/avis, /ia/cle : POST
     assert h.routes["/img"][1] and not h.routes["/status"][1]  # /img exige un volume, /status non
 
 

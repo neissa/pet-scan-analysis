@@ -120,6 +120,7 @@ def motifs(criteres):
 
 _DATE = re.compile(r"^\d{2}/\d{2}/\d{4}$")  # seule forme de date rendue par `bilan` (une carte peut venir d'un fichier importé)
 DECISIONS = ("suivre", "ecarter", "revoir")  # « annuler » retire la décision : la fixation n'est plus comptée
+AVIS_IA = ("suivre", "ecarter", "revoir", "indetermine")  # second avis par IA (avis_ia.py) connu à la décision : champ `ia` du journal
 
 
 def bilan(cartes, regles=VERSION, mm=10):
@@ -128,12 +129,13 @@ def bilan(cartes, regles=VERSION, mm=10):
     carte)]. De chaque journal `decisions`, seule la dernière décision de chaque fixation compte (même date, à ≤ mm d'après
     l'espacement enregistré à cette date, à défaut celui de la carte ; « annuler » la retire) et `score` est rejoué sur son
     `entree` avec les règles d'aujourd'hui. Rend {regles, decisions, patients, seances, seances_revues, illisibles (entrées
-    abîmées, non comptées), classe_decision et proposition_decision {ligne: {décision: nombre}}, retenues_faibles,
-    hautes_ecartees, changements} ; ces trois listes : [{patient, date, decision, classe, motifs}], `changements` (classe
+    abîmées, non comptées), classe_decision, proposition_decision et ia_decision (décisions prises avec un second avis IA
+    connu, champ `ia`) {ligne: {décision: nombre}}, retenues_faibles, hautes_ecartees, changements} ; ces trois listes :
+    [{patient, date, decision, classe, motifs}], `changements` (classe
     enregistrée sous une autre version que `regles` et différente de la classe rejouée) avec `avant` et `regles` en plus."""
     table = lambda lignes: {l: dict.fromkeys(DECISIONS, 0) for l in lignes}
     out = {"regles": regles, "decisions": 0, "patients": 0, "seances": 0, "seances_revues": 0, "illisibles": 0,
-           "classe_decision": table(CLASSES), "proposition_decision": table((*PROPOSITIONS, "inconnue")),
+           "classe_decision": table(CLASSES), "proposition_decision": table((*PROPOSITIONS, "inconnue")), "ia_decision": table(AVIS_IA),
            "retenues_faibles": [], "hautes_ecartees": [], "changements": []}
     for nom, m in cartes:
         garde = []  # dernière décision de chaque fixation
@@ -150,6 +152,8 @@ def bilan(cartes, regles=VERSION, mm=10):
             c, p = x["rejoue"]["classe"], x.get("proposition")
             out["classe_decision"][c][x["decision"]] += 1
             out["proposition_decision"][p if p in PROPOSITIONS else "inconnue"][x["decision"]] += 1
+            if x.get("ia") in AVIS_IA:
+                out["ia_decision"][x["ia"]][x["decision"]] += 1
             ligne = {"patient": nom, "date": x["date"] if _DATE.match(str(x["date"])) else "?", "decision": x["decision"], "classe": c, "motifs": motifs(x["rejoue"]["criteres"])}
             if c == "faible" and x["decision"] == "suivre":
                 out["retenues_faibles"].append(ligne)

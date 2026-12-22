@@ -4,11 +4,12 @@ const lsFav = () => lsKeys().filter(k => /^(fav|val):/.test(k));  // choix ✓ p
 let dataSt = { d: null, refs: [] };  // dernier inventaire : description de chaque choix du menu de suppression
 async function loadData() {
   const s = await loadSecu();
-  for (const id of ["ddel", "dwhat", "xkey", "xdir", "xgo", "dcalc", "dcalcrebuild"]) $(id).disabled = !s.ouvert;
+  for (const id of ["ddel", "dwhat", "xkey", "xdir", "xgo", "dcalc", "dcalcrebuild", "dia", "diacle", "diajournal"]) $(id).disabled = !s.ouvert;
+  syncIa(s.ouvert ? await getJson("/settings").catch(() => ({})) : {});
   if (s.ouvert && s.verrou) { $("dcalc").disabled = true; $("dcalc").checked = false; }  // protection posée : cache non chiffré, donc inactif
   if (!s.ouvert) {
     $("dinv").innerHTML = "<li>Données verrouillées : saisissez la phrase secrète ci-dessous pour les voir.</li>";
-    $("dwhat").replaceChildren(); $("xkey").replaceChildren(); $("dlist").textContent = ""; return;
+    $("dwhat").replaceChildren(); $("xkey").replaceChildren(); $("dlist").textContent = $("dialist").textContent = ""; return;
   }
   const [d, refs] = await Promise.all([getJson("/data"), getJson("/refs")]);
   dataSt = { d, refs: refs.refs };
@@ -24,7 +25,8 @@ async function loadData() {
   if (!s.verrou) $("dcalc").checked = d.calc.on;
   const keep = $("dwhat").value;
   $("dwhat").innerHTML = refs.refs.map(r => `<option value="patient:${r.key}">Carte de suivi · patient ${r.key.slice(0, 8)} (réf. ${esc(r.ref_date)})</option>`).join("") +
-    `<option value="calc">Cache de calculs (organes, ganglions, MIP)</option><option value="fav">Choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
+    `<option value="calc">Cache de calculs (organes, ganglions, MIP)</option><option value="ia_journal">Journal des envois du second avis IA</option>` +
+    `<option value="ia_cle">Clé de l'API du second avis IA</option><option value="fav">Choix ✓ (navigateur)</option><option value="all">Tout effacer (appli et navigateur)</option>`;
   if ([...$("dwhat").options].some(o => o.value === keep)) $("dwhat").value = keep;
   dataPreview();
 }
@@ -34,6 +36,8 @@ function dataDesc(what, key) {
   return what === "patient" ? (r ? `Carte de suivi du patient ${key.slice(0, 8)} : ${r.n} lésion(s), ${r.dates.length} date(s), référence du ${r.ref_date}.` : "Carte de suivi.")
     : what === "calc" ? "Calculs gardés sur disque (organes, ganglions, MIP) des séances ouvertes dans cette session et du dossier de données de l'appli ; ils seront recalculés à la prochaine ouverture."
     : what === "fav" ? "Choix ✓ des points de fixation, gardés par le navigateur pour chaque dossier."
+    : what === "ia_journal" ? "Journal des envois du second avis par IA : jour, hôte, modèle, tailles et chiffres envoyés (ni images ni clé)."
+    : what === "ia_cle" ? "Clé de l'API du second avis par IA gardée par l'appli (la variable d'environnement PETSCAN_IA_KEY, elle, n'est pas touchée)."
     : "Toutes les cartes de suivi, réglages de l'appli, et tout ce que garde le navigateur (choix ✓, préférences d'affichage).";
 }
 async function dataPreview() {
@@ -71,6 +75,50 @@ for (const id of CALC_BOXES) $(id).onchange = async () => {
   const r = await getJson(`/settings?calc_cache=${$(id).checked ? 1 : 0}`).catch(() => ({}));
   syncCalc(!!r.calc_cache);  // sans réponse (données verrouillées) : décochée, le cache est alors inactif
   if (id === "dcalc") loadData();
+};
+// --- Second avis par IA (avis_ia.py) : éteint par défaut ; seule fonction de l'appli qui envoie quelque chose hors de cet appareil.
+// La case dit exactement ce qui sort et vers quel hôte ; l'envoi lui-même se fait dans l'onglet Suivi, après un aperçu (suivi.js) ---
+const IA_CONSENT = "Activer le second avis par IA ?\n\nQuand vous cliquerez sur « Second avis IA » puis confirmerez l'aperçu, et seulement alors, " +
+  "l'appli enverra par Internet à api.anthropic.com (API Claude d'Anthropic) :\n" +
+  "• pour 8 nouvelles fixations au plus par envoi : des chiffres arrondis (SULpeak, SULmax, SUV moyen, volume, densité CT au pic, rapports au foie " +
+  "et au sang), l'organe, les drapeaux, la classe, les critères et la proposition de l'appli ;\n" +
+  "• deux vignettes par fixation (TEP et CT, 8 cm autour du pic), sans texte incrusté.\n\n" +
+  "Jamais : identité, date, dossier, nom ou note de lésion, position, machine, poids, activité. Les vignettes restent des images médicales : " +
+  "elles quittent cet appareil et sont traitées et conservées par Anthropic selon les conditions du compte de votre clé. " +
+  "L'avis reçu n'est ni une décision ni un avis médical.";
+const iaSet = el("fieldset", null, "layers");
+iaSet.innerHTML = `<legend>Second avis par IA</legend><label class="check"><input type="checkbox" id="dia" aria-describedby="diahint"> <span>Second avis par IA</span></label>` +
+  `<p id="diahint" class="hint">Désactivé par défaut. Coché, un bouton « Second avis IA » apparaît près des nouvelles fixations du suivi : il montre d'abord ` +
+  `ce qui serait envoyé, et rien ne part sans votre confirmation (ni au démarrage, ni à l'ouverture d'une séance).</p><p id="diakey" class="hint" role="status"></p>` +
+  `<div class="btns"><button id="diacle" type="button">Enregistrer la clé de l'API…</button><button id="diajournal" type="button">Journal des envois</button></div>` +
+  `<div id="dialist" class="hint"></div>`;
+$("dcalcrebuild").parentElement.after(iaSet);
+function syncIa(r) {  // r : réponse de /settings (jamais la clé, seulement sa présence) ; sans réponse : éteint
+  $("dia").checked = iaOn = !!r.ia;
+  $("diakey").textContent = r.cle_presente ? "Clé de l'API enregistrée (jamais affichée ni exportée)." : "Aucune clé de l'API : l'aperçu reste possible, pas l'envoi.";
+  renderFixBar();
+}
+getJson("/settings").then(syncIa).catch(() => {});  // au chargement : seulement le réglage local, aucun envoi
+$("dia").onchange = async () => {
+  const on = $("dia").checked;
+  if (on && !await ux2dConfirm(IA_CONSENT, { titre: "Second avis par IA", ok: "Activer" })) { $("dia").checked = false; return; }
+  syncIa(await getJson(`/settings?ia=${on ? 1 : 0}`).catch(() => ({})));
+};
+$("diacle").onclick = async () => {
+  const c = await ux2dPrompt("Clé de l'API Claude (Anthropic). Elle est gardée dans le dossier de données de l'appli (chiffrée si le chiffrement est actif), " +
+    "jamais renvoyée à la page ni exportée, et s'efface par « Supprimer… ». Si la variable d'environnement PETSCAN_IA_KEY existe, c'est elle qui sert.",
+    "", { titre: "Clé de l'API du second avis", ok: "Enregistrer" });
+  if (!c) return;
+  const r = await post("/ia/cle", { cle: c.trim() });
+  if (r.error) return toast(r.error);
+  toast("Clé de l'API enregistrée.", { ok: true }); loadData();
+};
+$("diajournal").onclick = async () => {
+  const j = await getJson("/ia/journal").catch(() => null);
+  if (!Array.isArray(j)) return toast(j && j.error || OFFLINE);
+  $("dialist").innerHTML = !j.length ? "<p>Aucun envoi.</p>" : `<p>${pl(j.length, "envoi")} (200 derniers gardés ; se vide par « Supprimer… », Journal des envois) :</p>` +
+    j.slice().reverse().map((e, i) => `<p>${esc(e.le)} · ${esc(e.hote)} · ${esc(e.modele)} · ${pl(+e.fixations, "fixation")}, ${pl(+e.images, "vignette")}, ${ko(+e.octets)}</p>` +
+      aide("ia-journal-" + i, esc(JSON.stringify(e.charge)), "Chiffres envoyés")).join("");
 };
 // Vider puis recalculer la séance affichée : organes, ganglions et MIP repartent de zéro (toasts d'arrière-plan)
 $("dcalcrebuild").onclick = async () => {

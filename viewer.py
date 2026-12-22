@@ -77,7 +77,8 @@ import totalseg  # organes à la demande par TotalSegmentator (environnement ext
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan")
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan",
+               "/ia/apercu", "/ia/journal", "/ia/avis", "/ia/cle")  # second avis par IA (avis_ia.py) : les deux derniers sont des POST
 
 
 def _pet_pref():
@@ -99,7 +100,7 @@ def _org_pref():
         return ""
     return m if m in ("regles", "totalseg") else ""
 # routes GET qui changent l'état : refusées si la requête vient d'un autre site (Sec-Fetch-Site)
-MUTATING_GET = ("/open", "/browse", "/subdirs", "/ctseries", "/petseries","/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow", "/cancel")
+MUTATING_GET = ("/open", "/browse", "/subdirs", "/ctseries", "/petseries","/compare", "/autoalign", "/data/delete", "/data/calc", "/settings", "/follow", "/cancel", "/ia/apercu")
 _STARTED = time.time()
 # build interne : lancé depuis le source (python viewer.py), ni application packagée ni Android ; seul build à offrir « Relancer le serveur »
 DEV = not getattr(sys, "frozen", False) and not (hasattr(sys, "getandroidapilevel") or "ANDROID_DATA" in os.environ)
@@ -393,7 +394,8 @@ class State:
         self._refct = (None, None)  # (dossier, CT) de la séance de référence du suivi, relu une fois
         # --- progression et annulation des calculs longs : drapeau coopératif vérifié entre deux étapes (lecture d'un lot de
         # fichiers, lésion suivante) ; jamais pendant l'écriture du résultat, donc l'état reste celui d'avant l'annulation ---
-        self.cancel = {w: threading.Event() for w in ("load", "compare", "follow", "series", "cache")}
+        self.cancel = {w: threading.Event() for w in ("load", "compare", "follow", "series", "cache", "ia")}
+        self.ia, self.ia_run = None, False  # second avis par IA (avis_ia.py) : aperçu montré en attente d'envoi ; envoi en cours
         self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
         self.series = Series(self.cancel["series"], self._series_ready)  # pool de N séances : A et B y sont choisies
         self.gen = 0  # change à chaque volume affiché : clé du cache d'images (un id() d'array peut resservir après libération)
@@ -1116,8 +1118,43 @@ def make_handler(state):
 
         @route("/settings")
         def _get_settings(self, q, vol):
-            store.set_config(**{k: q[k] == "1" for k in ("calc_cache",) if k in q})
-            return self._json({"calc_cache": store.config()["calc_cache"]})
+            kw = {k: q[k] == "1" for k in ("calc_cache", "ia") if k in q}
+            if kw:  # simple lecture (la page la fait à son chargement) : rien n'est écrit
+                store.set_config(**kw)
+            c = store.config()  # la clé du second avis IA n'est jamais renvoyée : seulement sa présence
+            return self._json({"calc_cache": c["calc_cache"], "ia": c["ia"] is True, "cle_presente": bool(store.ia_key())})
+
+        # --- Second avis par IA (avis_ia.py, importé à l'usage) : éteint par défaut ; rien ne part sans un clic confirmé ---
+        @route("/ia/apercu", vol=True)  # ce qui partirait, exactement (chiffres, vignettes, consigne) : aucun envoi
+        def _get_ia_apercu(self, q, vol):
+            import avis_ia
+            try:
+                return self._json(avis_ia.apercu(state, vol))
+            except avis_ia.Erreur as e:
+                return self._json({"error": str(e)}, e.code)
+
+        @route("/ia/journal")  # envois faits : jour, hôte, modèle, tailles et chiffres envoyés (ni images ni clé)
+        def _get_ia_journal(self, q, vol):
+            return self._json(store.ia_log())
+
+        def _ia_post(self, path):
+            n = int(self.headers.get("Content-Length", 0))
+            req = json.loads(self.rfile.read(n)) if 0 < n <= 10_000 else {}
+            if path == "/ia/cle":  # clé en corps POST, jamais dans une URL ; écrite par store, jamais relue par la page
+                try:
+                    store.set_ia_key(req.get("cle"))
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
+                return self._json({"cle_presente": True})
+            import avis_ia
+            state.cancel["ia"].clear()
+            state.ia_run = True
+            try:  # la page n'envoie que le jeton de l'aperçu confirmé : tout le reste vient de l'état du serveur
+                return self._json(avis_ia.avis(state, state.vol, req.get("jeton"), state.cancel["ia"].is_set))
+            except avis_ia.Erreur as e:
+                return self._json({"error": str(e)}, e.code)
+            finally:
+                state.ia_run = False
 
         @route("/refs")  # références mémorisées et celle du patient courant (pseudonymes, jamais l'identité)
         def _get_refs(self, q, vol):
@@ -1223,7 +1260,7 @@ def make_handler(state):
             if what not in state.cancel:
                 raise ValueError("annulation inconnue")
             running = {"load": state.status == "loading", "compare": state.cmp_status == "loading", "follow": state.ftask is not None,
-                       "series": state.series.busy, "cache": bool(state.cjob and state.cjob["running"])}[what]
+                       "series": state.series.busy, "cache": bool(state.cjob and state.cjob["running"]), "ia": state.ia_run}[what]
             if running:
                 state.cancel[what].set()
             return self._json({"cancelling": running})
@@ -1569,6 +1606,8 @@ def make_handler(state):
             fn = POSTS.get(path)
             if fn is None:
                 return self.send_error(404)
+            if path in DATA_ROUTES and not store.session_ok(self._token()):
+                return self._locked()
             try:
                 return fn(self, path)
             except store.Locked:
@@ -1716,7 +1755,7 @@ def make_handler(state):
             pass
 
     POSTS = {"/organs/compute": H._post_organs, "/cache/rebuild": H._post_cache, "/cache/delete": H._post_cache, "/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
-             "/work/save": H._work_post, "/work/load": H._work_post, "/work/suivi": H._work_suivi,
+             "/work/save": H._work_post, "/work/load": H._work_post, "/work/suivi": H._work_suivi, "/ia/avis": H._ia_post, "/ia/cle": H._ia_post,
              **dict.fromkeys(("/ref/define", "/ref/update", "/ref/record"), H._post_vol),
              **dict.fromkeys(("/secu/enable", "/secu/unlock", "/secu/lock", "/secu/disable"), H._secu_post),
              **dict.fromkeys(("/srs/add", "/srs/remove", "/srs/reset", "/srs/ref", "/srs/retry", "/srs/show", "/srs/compare", "/srs/clean"), H._srs_post)}

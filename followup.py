@@ -181,6 +181,9 @@ def _follow(state, vol, key, thr, vmin, q=None):
         if not x or "decision" in n:
             kept.append(n)
     new, total = kept, total - (len(new) - len(kept))
+    for n in new:  # second avis IA déjà reçu sur cette séance (avis_ia) : réaffiché tel quel, sans effet sur l'ordre ni sur les totaux
+        if tuple(n["peak"]) in f.get("ia", ()):
+            n["ia"] = f["ia"][tuple(n["peak"])]
     _memoire(state, vol, m, date, new[:NEW_MAX], f, thr)
     f.update(rows=rows, date=date, new=new, det=det, q=q)  # new, det, q : ce que le lecteur a sous les yeux quand il décide (`_juge`)
     state.follow = f  # seulement une fois complet : une annulation laisse le suivi précédent intact
@@ -664,15 +667,16 @@ def _juge(state, vol):
             l = note(r)
         e = relevance.entree(l, ctx(l))
         s = relevance.score(**e)
-        return {"classe": s["classe"], "motifs": relevance.motifs(s["criteres"]), "entree": e,
+        ia = f.get("ia", {}).get(tuple(vox))  # second avis IA connu du lecteur au moment de décider (jamais envoyé par la page)
+        return {"classe": s["classe"], "motifs": relevance.motifs(s["criteres"]), "entree": e, **({"ia": ia["proposition"]} if ia else {}),
                 "proposition": n["pertinence_proposition"] if n else s["proposition"]}  # celle de la liste : tient compte des autres dates
     return juge
 
 def _journal(m, date, vox, decision, v, accepte=False):
     """Ajoute la décision au journal de la carte (ajout seul : une décision changée en ajoute une autre). source : « proposition »
     si le lecteur a accepté celle de l'appli, « lecteur » sinon. proposition : celle affichée, que `entree` seule ne redonne pas
-    toujours (« déjà écartée » à une autre date)."""
-    m.setdefault("decisions", []).append({
+    toujours (« déjà écartée » à une autre date). ia : second avis par IA connu à ce moment (relevance.AVIS_IA), pour le bilan."""
+    m.setdefault("decisions", []).append({**({"ia": v["ia"]} if v.get("ia") in relevance.AVIS_IA else {}),
         "date": date, "vox": vox, "decision": decision, "source": "proposition" if accepte and decision == v["proposition"] else "lecteur",
         "proposition": v["proposition"], "classe": v["classe"], "entree": v["entree"], "regles": relevance.VERSION, "algo": calc_cache.ALGO_VERSION, "le": time.strftime("%d/%m/%Y")})
 
