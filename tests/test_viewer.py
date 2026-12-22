@@ -66,7 +66,7 @@ def _server(state):
     return srv
 
 
-def _get(srv, path, host=None, site=None):
+def _get(srv, path, host=None, site="same-origin"):  # comme le navigateur ; site=None : client sans Sec-Fetch-Site
     c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
     c.request("GET", path, headers={"Host": host or f"127.0.0.1:{srv.server_port}", **({"Sec-Fetch-Site": site} if site else {})})
     r = c.getresponse()
@@ -209,7 +209,11 @@ def test_compare_modes_lesions_status_and_measure():
     suv, spacing, ctv = demo()
     state = State()
     state.set(suv, spacing, ctv)
-    assert json.loads(_get(_server(state), "/cstatus")[1])["ready"] is False
+    srv = _server(state)
+    try:
+        assert json.loads(_get(srv, "/cstatus")[1])["ready"] is False
+    finally:
+        srv.shutdown()
     state.cmp = {"suv": suv * 0.5, "ctv": ctv, "patient": {"Date de l'examen": "04/09/2026"}, "folder": "b",
                  "shift": (1, 0, 0), "score": 0.7}  # séance B : moitié moins de captation, déjà recalée
     srv = _server(state)
@@ -380,7 +384,7 @@ def test_android_env_index_and_config(tmp_path, monkeypatch):
     assert out.stdout.strip() == str(tmp_path / "netscan"), out.stderr
 
 
-def _post(srv, path, obj, site=None):
+def _post(srv, path, obj, site="same-origin"):
     c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
     h = {"Host": f"127.0.0.1:{srv.server_port}", "Content-Type": "application/json", **({"Sec-Fetch-Site": site} if site else {})}
     c.request("POST", path, body=json.dumps(obj), headers=h)
@@ -834,14 +838,16 @@ def test_restart_only_on_internal_build(monkeypatch):
         c.request("POST", "/restart", body="{}", headers={"Host": f"127.0.0.1:{srv.server_port}", "Sec-Fetch-Site": "same-origin"})
         return c.getresponse().status
 
-    monkeypatch.setattr(viewer, "DEV", False)  # appli packagée ou Android : route absente
-    assert post() == 404 and not called
-    monkeypatch.setattr(viewer, "DEV", True)
-    assert post() == 200
-    time.sleep(0.8)
-    assert called == [1]
-    assert _get(srv, "/info")[0] == 200  # le serveur de test répond toujours (la relance est simulée)
-    srv.shutdown()
+    try:
+        monkeypatch.setattr(viewer, "DEV", False)  # appli packagée ou Android : route absente
+        assert post() == 404 and not called
+        monkeypatch.setattr(viewer, "DEV", True)
+        assert post() == 200
+        assert _wait(lambda: called)
+        assert called == [1]
+        assert _get(srv, "/info")[0] == 200  # le serveur de test répond toujours (la relance est simulée)
+    finally:
+        srv.shutdown()
 
 
 def test_subdirs_lists_session_folders(tmp_path):
@@ -857,18 +863,14 @@ def test_subdirs_lists_session_folders(tmp_path):
 
 
 def test_subdirs_single_session_vs_batch(tmp_path):
-    import pydicom
-    from pydicom.dataset import FileDataset, FileMetaDataset
-    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+    from pydicom.dataset import Dataset
+    from dicom_synth import _save
 
     def dcm(path, study, date):
         path.parent.mkdir(parents=True, exist_ok=True)
-        m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
-        m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"; m.MediaStorageSOPInstanceUID = generate_uid()
-        d = FileDataset(str(path), {}, file_meta=m, preamble=b"\0" * 128)
+        d = Dataset()
         d.StudyInstanceUID, d.StudyDate = study, date
-        d.is_little_endian, d.is_implicit_VR = True, False
-        d.save_as(str(path))
+        _save(str(path), d, "1.2.840.10008.5.1.4.1.1.2")
 
     import viewer
     one = tmp_path / "une"            # tep + ct du même examen : une séance
@@ -881,15 +883,13 @@ def test_subdirs_single_session_vs_batch(tmp_path):
 
 def test_filtered_header_keeps_every_field_used(tmp_path):
     import pydicom
-    from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
-    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+    from pydicom.dataset import Dataset
+    from dicom_synth import _save
     from patient import patient_info
     from petscan import _HEADER_TAGS, _header
 
-    m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
-    m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.128"; m.MediaStorageSOPInstanceUID = generate_uid()
     path = str(tmp_path / "pet")
-    d = FileDataset(path, {}, file_meta=m, preamble=b"\0" * 128)
+    d = Dataset()
     rp = Dataset()
     rp.Radiopharmaceutical, rp.RadionuclideTotalDose, rp.RadiopharmaceuticalStartTime = "FDG", "200000000", "080000"
     values = {"Modality": "PT", "SeriesInstanceUID": "1.2", "ImagePositionPatient": [0, 0, 0], "ConvolutionKernel": "STANDARD",
@@ -901,8 +901,7 @@ def test_filtered_header_keeps_every_field_used(tmp_path):
     assert set(values) == set(_HEADER_TAGS)
     for k, v in values.items():
         setattr(d, k, v)
-    d.is_little_endian, d.is_implicit_VR = True, False
-    d.save_as(path)
+    _save(path, d, "1.2.840.10008.5.1.4.1.1.128")
     full, slim = pydicom.dcmread(path), _header(path)
     assert patient_info([slim]) == patient_info([full]) and len(patient_info([slim])) == 19  # tous les libellés présents
     assert all(slim.get(k) == full.get(k) for k in _HEADER_TAGS)
@@ -910,17 +909,14 @@ def test_filtered_header_keeps_every_field_used(tmp_path):
 
 def test_session_root_is_parent_holding_pet_and_ct(tmp_path):
     import viewer
-    from pydicom.dataset import FileDataset, FileMetaDataset
-    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+    from pydicom.dataset import Dataset
+    from dicom_synth import _save
 
     def dcm(path, study, date="20260101"):
         path.parent.mkdir(parents=True, exist_ok=True)
-        m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
-        m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"; m.MediaStorageSOPInstanceUID = generate_uid()
-        d = FileDataset(str(path), {}, file_meta=m, preamble=b"\0" * 128)
+        d = Dataset()
         d.StudyInstanceUID, d.StudyDate = study, date
-        d.is_little_endian, d.is_implicit_VR = True, False
-        d.save_as(str(path))
+        _save(str(path), d, "1.2.840.10008.5.1.4.1.1.2")
 
     dcm(tmp_path / "ex" / "tep" / "1", "1.1"); dcm(tmp_path / "ex" / "ct" / "1", "1.1")
     dcm(tmp_path / "ex" / ".netscan_cache" / "1", "9.9")  # le cache disque n'est pas une séance et ne casse pas le regroupement
@@ -943,8 +939,8 @@ def test_subdirs_groups_pet_and_ct_by_patient_and_date():
 def test_subdirs_ignores_hidden_cache_and_unreadable_files(tmp_path):
     """Séance avec « .netscan_cache » (écrit en premier) et un fichier non DICOM : date et modalité lues sur le DICOM, cache non compté."""
     import viewer
-    from pydicom.dataset import FileDataset, FileMetaDataset
-    from pydicom.uid import ExplicitVRLittleEndian, generate_uid
+    from pydicom.dataset import Dataset
+    from dicom_synth import _save
 
     seance = tmp_path / "2025_06_19"
     (seance / ".netscan_cache").mkdir(parents=True)
@@ -952,12 +948,9 @@ def test_subdirs_ignores_hidden_cache_and_unreadable_files(tmp_path):
     (seance / "tep").mkdir()
     (seance / "tep" / "0_bruit.bin").write_bytes(b"pas du DICOM")     # illisible : on passe au fichier suivant
     path = seance / "tep" / "1"
-    m = FileMetaDataset(); m.TransferSyntaxUID = ExplicitVRLittleEndian
-    m.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"; m.MediaStorageSOPInstanceUID = generate_uid()
-    d = FileDataset(str(path), {}, file_meta=m, preamble=b"\0" * 128)
+    d = Dataset()
     d.StudyInstanceUID, d.StudyDate, d.Modality = "1.1", "20250619", "PT"
-    d.is_little_endian, d.is_implicit_VR = True, False
-    d.save_as(str(path))
+    _save(str(path), d, "1.2.840.10008.5.1.4.1.1.2")
 
     r = viewer.subdirs(str(tmp_path))
     g = r["groupes"][0]
@@ -965,7 +958,7 @@ def test_subdirs_ignores_hidden_cache_and_unreadable_files(tmp_path):
     assert r["dirs"][0]["n"] == 2  # tep/0_bruit.bin et tep/1 ; pas le fichier du cache
     # « ct/ » lu avant « tep/ » (ordre alphabétique) : un fichier par dossier de série, la séance est « TEP + CT »
     (seance / "ct").mkdir()
-    d.Modality = "CT"; d.save_as(str(seance / "ct" / "1"))
+    d.Modality = "CT"; _save(str(seance / "ct" / "1"), d, "1.2.840.10008.5.1.4.1.1.2")
     assert viewer.subdirs(str(tmp_path))["groupes"][0]["modalites"] == ["CT", "PT"]
 
 
@@ -1245,5 +1238,254 @@ def test_avatar_shapes_half_local_max():
         assert json.loads(body[4:4 + n])[0]["dans"] == [["Foie", 59]]  # lésion à cheval : part dans l'organe
         for bad in ("1,2,3", "1,2,3,99", "x", ";".join(["1,1,1,0"] * 201)):
             assert _get(srv, "/avatar/shapes?p=" + bad)[0] == 400, bad
+    finally:
+        srv.shutdown()
+
+
+def test_mutating_routes_without_fetch_metadata_check_origin_or_referer():
+    """Navigateur sans Sec-Fetch-Site : Origin, sinon Referer, doit être l'adresse locale ; sans aucun des deux, pas de suppression."""
+    srv = _server(State())
+    here = f"http://127.0.0.1:{srv.server_port}"
+
+    def status(method, path, **h):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request(method, path, body="{}" if method == "POST" else None, headers=h)
+        r = c.getresponse()
+        r.read()
+        return r.status
+    try:
+        for method, path in (("POST", "/srs/reset"), ("GET", "/cancel?what=load"), ("GET", "/data/delete?what=all&confirm=1")):
+            assert status(method, path, Origin="http://evil.example") == 403, path
+            assert status(method, path, Origin="null") == 403, path
+            assert status(method, path, Referer="http://evil.example/127.0.0.1") == 403, path
+            assert status(method, path, Origin="http://127.0.0.1:1") == 403, path                   # autre service local
+            assert status(method, path, Referer=here + "/") == 200, path                            # ancienne WebView : la page elle-même
+            assert status(method, path, Origin=here) == 200, path
+            assert status(method, path, **{"Sec-Fetch-Site": "cross-site", "Origin": here}) == 403, path
+        assert status("POST", "/srs/reset") == 200                                                  # client sans navigateur
+        assert status("GET", "/data/delete?what=all&confirm=1") == 403
+    finally:
+        srv.shutdown()
+
+
+def test_post_unexpected_error_is_json(monkeypatch):
+    import viewer
+    state = State()
+    state.set(*demo())
+    monkeypatch.setattr(viewer.store, "set_config", lambda **k: (_ for _ in ()).throw(OSError("disque plein C:/secret")))
+    srv = _server(state)
+    try:
+        r = _post(srv, "/organs/compute?method=regles", {})
+        assert "relancez" in r["error"] and "secret" not in r["error"]
+    finally:
+        srv.shutdown()
+
+
+def test_ct_change_during_compare_and_mip_does_not_block_them(monkeypatch):
+    """Autre série CT choisie pendant le chargement de B et le calcul du MIP : même TEP, les deux vont au bout."""
+    import viewer
+    suv, sp, ct = demo()
+    state = State()
+    monkeypatch.setattr(state, "_mips", lambda vol: None)     # MIP lancé à la main plus bas
+    monkeypatch.setattr(state, "_organs", lambda vol, uid: None)
+    state.set(suv, sp, ct)
+    state.cts = {"series": {}, "origin": None, "choices": [], "uid": "1"}
+    pre = {"suv": suv * 0.5, "spacing": sp, "ct": ct, "patient": {}}
+
+    def swap(*a):
+        state._swap_ct("2", ct.copy())
+        return (0, 0, 0), 1.0
+    monkeypatch.setattr(viewer, "estimate_shift", swap)
+    gen = state.gen
+    state.cmp_status = "loading"
+    state._load_compare("b", state.vol, pre)
+    assert state.cmp_status == "ready" and state.cmp["folder"] == "b"
+    assert state.gen > gen                                     # images de l'ancienne séance B oubliées
+
+    def frames(sub, angles):
+        for k, a in enumerate(angles):
+            if k == 1:
+                state._swap_ct("3", ct.copy())
+            yield a, suv[:, 0]
+    monkeypatch.setattr(viewer, "mip_frames", frames)
+    saved = []
+    monkeypatch.setattr(viewer.calc_cache, "save_mips", lambda *a: saved.append(1))
+    State._mips(state, state.vol)
+    assert len(state.mips) == 35 and saved == [1]
+    old = state.vol
+    state.set(suv.copy(), sp, ct)                              # autre séance : l'ancien fil s'arrête et n'écrit rien
+    State._mips(state, old)
+    assert state.mips is None and saved == [1]
+
+
+def test_same_study_shown_again_drops_running_compare_and_mip(monkeypatch):
+    """Séance A réaffichée depuis la liste (même tableau TEP) pendant le chargement de B : B n'est pas posée ; l'ancien MIP s'arrête."""
+    import viewer
+    suv, sp, ct = demo()
+    state = State()
+    monkeypatch.setattr(state, "_mips", lambda vol: None)     # MIP lancé à la main plus bas
+    state.set(suv, sp, ct)
+    pre = {"suv": suv * 0.5, "spacing": sp, "ct": ct, "patient": {}}
+
+    def again(*a):
+        state.set(suv, sp, ct)
+        return (0, 0, 0), 1.0
+    monkeypatch.setattr(viewer, "estimate_shift", again)
+    state.cmp_status = "loading"
+    state._load_compare("b", state.vol, pre)
+    assert state.cmp is None and state.cmp_status == "idle"
+
+    def frames(sub, angles):
+        for k, a in enumerate(angles):
+            if k == 1:
+                state.set(suv, sp, ct)
+            yield a, suv[:, 0]
+    monkeypatch.setattr(viewer, "mip_frames", frames)
+    saved = []
+    monkeypatch.setattr(viewer.calc_cache, "save_mips", lambda *a: saved.append(1))
+    State._mips(state, state.vol)
+    assert state.mips is None and saved == []
+
+
+def test_failed_organ_segmentation_is_unavailable_not_computing_forever(monkeypatch):
+    import viewer
+    state = State()
+    state.set(*demo())
+    monkeypatch.setattr(viewer, "segment_organs", lambda *a, **k: 1 / 0)
+    srv = _server(state)
+    try:
+        assert json.loads(_get(srv, "/organs")[1])["status"] == "computing"
+        state._organs(state.vol, None)
+        o = json.loads(_get(srv, "/organs")[1])
+        assert o["status"] == o["nodes"] == "unavailable" and "impossible" in o["message"]
+        p = json.loads(_get(srv, "/percist")[1])
+        assert p["computing"] is False and "impossible" in p["ref_msg"]
+        n = json.loads(_get(srv, "/nodes")[1])
+        assert n["status"] == "unavailable" and n["error"]
+        body = _get(srv, "/avatar/data")[1]
+        assert json.loads(body[4:4 + int.from_bytes(body[:4], "little")])["organs"] == "unavailable"
+        monkeypatch.setattr(viewer, "segment_organs", lambda suv, *a, **k: (suv.astype("uint8") * 0, {}))
+        assert _post(srv, "/organs/compute?method=regles", {}) == {"ok": True}      # nouvel essai possible
+        assert _wait(lambda: not state.job["running"])
+        assert json.loads(_get(srv, "/organs")[1])["status"] == "ready"
+        state.set(*demo())
+        assert json.loads(_get(srv, "/organs")[1])["status"] == "computing"         # autre séance : échec oublié
+    finally:
+        srv.shutdown()
+
+
+def test_image_cache_emptied_when_generation_changes(monkeypatch):
+    import viewer
+    calls = []
+    monkeypatch.setattr(viewer, "render_study", lambda *a: calls.append(1) or b"x" * 600_000)
+    monkeypatch.setattr(viewer, "CACHE_MB", 1)               
+    state = State()
+    state.set(*demo())
+    srv = _server(state)
+    cache = dict(zip(srv.RequestHandlerClass._get_img.__code__.co_freevars, srv.RequestHandlerClass._get_img.__closure__))["cached"].cell_contents
+    images = dict(zip(cache.__code__.co_freevars, cache.__closure__))["cache"].cell_contents
+    try:
+        url = "/img?view=axial&i=30&vmax=10"
+        _get(srv, url), _get(srv, url)
+        assert len(calls) == 1 and len(images) == 1
+        state.set(*demo())
+        monkeypatch.setattr(viewer, "CACHE_MB", 1024)
+        _get(srv, url)
+        assert len(calls) == 2 and len(images) == 1            # l'image de la séance précédente n'est plus en mémoire
+    finally:
+        srv.shutdown()
+
+
+def test_img_refuses_nan_and_bounds_window():
+    state = State()
+    state.set(*demo())
+    srv = _server(state)
+    try:
+        for bad in ("vmax=nan", "vmax=inf", "vmax=10&x0=nan", "vmax=10&y0=nan", "vmax=10&alpha=nan", "vmax=10&split=nan", "vmax=10&z=nan"):
+            assert _get(srv, "/img?view=axial&i=30&" + bad)[0] == 400, bad
+        low = _get(srv, "/img?view=axial&i=30&vmax=0")
+        assert low[0] == 200 and low[1] == _get(srv, "/img?view=axial&i=30&vmax=0.5")[1]
+    finally:
+        srv.shutdown()
+
+
+def test_front_mip_projected_once_and_freed_with_its_volume():
+    import gc
+    import numpy as np
+    import render as r
+    vol = np.random.default_rng(0).random((6, 7, 8)).astype(np.float32)
+    k = id(vol)
+    want = vol.max(axis=1)
+    assert np.array_equal(r._slice(vol, "mip", 0), want[::-1]) and r._front(vol) is r._front(vol)
+    assert np.array_equal(r._slice_off(vol, "mip", 0, (1, 0, 0))[::-1][:-1], want[1:])
+    del vol
+    gc.collect()
+    assert k not in r._FRONT
+
+
+def test_organs_overlay_same_pixels_as_whole_image():
+    import matplotlib.colors
+    import numpy as np
+    from scipy import ndimage
+    from organs import ORGANS
+    from render import _organs_overlay
+    lab = np.zeros((40, 50), np.uint8)
+    lab[0:12, 0:15], lab[10:30, 12:40], lab[35:40, 44:50], lab[20, 5], lab[33:36, 2:9] = 4, 6, 9, 5, 200   # bords, contact, pixel seul, id inconnu
+    rgb = np.random.default_rng(0).random((40, 50, 3)).astype(np.float32) * 255
+    want = rgb.copy()
+    for oid in np.unique(lab):
+        if oid in ORGANS:
+            col, m = np.array(matplotlib.colors.to_rgb(ORGANS[oid][1]), np.float32) * 255, lab == oid
+            want[m] = 0.72 * want[m] + 0.28 * col
+            want[m & ~ndimage.binary_erosion(m, iterations=2)] = col
+    assert np.array_equal(_organs_overlay(rgb.copy(), lab), want)
+
+
+def test_refused_work_file_leaves_session_list_untouched(tmp_path, monkeypatch):
+    """Fichier de travail abîmé ou trop long : refusé avant de vider la liste ; trop long : déjà refusé à l'enregistrement."""
+    import viewer
+    dirs = [f"s{k}" for k in range(viewer.SERIES_MAX + 1)]
+    for d in dirs:
+        (tmp_path / d).mkdir()
+    file = tmp_path / "t.netscan"
+    monkeypatch.setattr(viewer, "BROWSE", True)
+    monkeypatch.setattr(viewer, "browse", lambda *mode: str(file))
+    state = State()
+    monkeypatch.setattr(state.series, "_kick", lambda: None)   # pas de lecture des dossiers vides
+    kept = state.series.add(str(tmp_path / dirs[0]))
+    suivi = {"ref_date": "01/04/2026", "folder": 0, "lesions": [{"id": "L1", "vox": [1, 2, 3]}], "dates": {"01/04/2026": {"values": {}}}}
+    good = {"format": "netscan-travail", "recon": "", "folders": dirs[:2], "a": 0, "b": 1, "ref": None, "page": {}, "suivi": suivi}
+    without = lambda d, k: {x: v for x, v in d.items() if x != k}
+    bad = [{**good, "folders": dirs}, {**good, "folders": [dirs[0]] * 2}, {**good, "a": 2}, {**good, "a": None}, {**good, "a": -1}, {**good, "b": 5},
+           {**good, "ref": "0"}, {**good, "page": None}, *(without(good, k) for k in ("a", "b", "ref", "page")),
+           *({**good, "suivi": s} for s in (without(suivi, "ref_date"), {**suivi, "folder": 9}, {**suivi, "lesions": [{"id": "x", "vox": [1, 2, 3]}]},
+                                            {**suivi, "lesions": [{"id": "L1"}]}, {**suivi, "dates": {"01/04/2026": None}}, []))]
+    srv = _server(state)
+    try:
+        for w in bad:
+            file.write_text(json.dumps(w), encoding="utf-8")
+            assert "error" in _post(srv, "/work/load", {}), w
+            assert [s["id"] for s in state.series.items] == [kept] and not getattr(state, "work_wait", False), w
+        file.write_text(json.dumps(good), encoding="utf-8")
+        r = _post(srv, "/work/load", {})
+        assert [state.series.get(r[k])["folder"] for k in "ab"] == [str(tmp_path / d) for d in dirs[:2]] and r["suivi"]
+        for d in dirs[2:viewer.SERIES_MAX]:
+            state.series.add(str(tmp_path / d))
+        state.set(*demo(), {}, str(tmp_path / dirs[-1]))        # liste pleine et séance affichée hors liste
+        file.unlink()
+        assert "plus de 16" in _post(srv, "/work/save", {"page": {}})["error"] and not file.exists()
+    finally:
+        srv.shutdown()
+
+
+def test_refs_ignores_damaged_map():
+    import store
+    ok = {"ref_date": "01/04/2026", "lesions": [], "dates": {"01/04/2026": {"values": {}}}}
+    store.save_map("a" * 64, ok)
+    store.save_map("b" * 64, {"lesions": [], "dates": {}})     # sans ref_date
+    srv = _server(State())
+    try:
+        st, body = _get(srv, "/refs")
+        assert st == 200 and [r["key"] for r in json.loads(body)["refs"]] == ["a" * 64]
     finally:
         srv.shutdown()

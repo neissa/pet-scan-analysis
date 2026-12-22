@@ -1,5 +1,6 @@
 """Rendu des coupes, MIP et vignettes : fonctions pures sur des tableaux numpy, sans état ni serveur."""
 import io
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import matplotlib
@@ -28,9 +29,21 @@ UP = 2  # sur-échantillonnage (le navigateur réduit ensuite : plus net qu'un a
 ROWCOL = {"axial": (1, 2), "coronal": (0, 2), "sagittal": (0, 1), "mip": (0, 2)}  # axes (ligne, colonne)
 
 
+_FRONT = {}  # {id(volume): (référence faible, MIP de face)} : oublié avec son volume
+
+
+def _front(vol):
+    """MIP de face du volume (z, x), projeté une seule fois : un volume affiché n'est jamais modifié en place."""
+    k = id(vol)
+    hit = _FRONT.get(k)
+    if hit is None or hit[0]() is not vol:
+        hit = _FRONT[k] = (weakref.ref(vol, lambda _: _FRONT.pop(k, None)), vol.max(axis=1))
+    return hit[1]
+
+
 def _slice(vol, view, i):
     if view == "mip":
-        return vol.max(axis=1)[::-1]
+        return _front(vol)[::-1]
     img = np.take(vol, i, axis=AXIS[view], mode="clip")
     return img if view == "axial" else img[::-1]  # tête en haut
 
@@ -53,7 +66,7 @@ def _slice_off(vol, view, i, off, fill=0):
     if not any(off):
         return _slice(vol, view, i)
     if view == "mip":
-        return _shift2d(vol.max(axis=1), off[0], off[2], fill)[::-1]
+        return _shift2d(_front(vol), off[0], off[2], fill)[::-1]
     ax = AXIS[view]
     k = i + off[ax]
     if 0 <= k < vol.shape[ax]:
@@ -128,12 +141,12 @@ def _jpeg(rgb):
 
 def _organs_overlay(rgb, lab, names=ORGANS):
     """Teinte translucide + contour de chaque organe (rgb : float32 en 0..255 ; lab : étiquettes de la même taille)."""
-    for oid in np.unique(lab):
-        if oid in names:
+    for oid, box in enumerate(ndimage.find_objects(lab), 1):  # chaque organe dans sa boîte englobante, pas dans l'image entière
+        if box and oid in names:
             col = np.array(matplotlib.colors.to_rgb(names[oid][1]), np.float32) * 255
-            m = lab == oid
-            rgb[m] = 0.72 * rgb[m] + 0.28 * col
-            rgb[m & ~ndimage.binary_erosion(m, iterations=2)] = col
+            m, part = lab[box] == oid, rgb[box]  # part : vue de rgb
+            part[m] = 0.72 * part[m] + 0.28 * col
+            part[m & ~ndimage.binary_erosion(m, iterations=2)] = col
     return rgb
 
 
