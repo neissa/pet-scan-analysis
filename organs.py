@@ -242,22 +242,13 @@ def segment_organs(suv, ct, spacing, step=2, body=None):
 
     # Vessie : dans le bas du volume, au centre, liquide (HU faible) très captant (urine marquée).
     bz = np.zeros(c.shape, bool)
-    if has_lungs and (zl0 - zmin) * sz > 700:  # jambes dans le champ : le bas du corps n'est plus le bassin
-        bz[zr(zl0 - mm(600, sz), zl0 - mm(200, sz))] = True
-    else:
-        bz[zr(zmin, zmin + 0.32 * (zmax - zmin))] = True
+    bz[zr(zmin, zmin + 0.32 * (zmax - zmin))] = True
     # L'urine a ~0-40 HU mais le CT ramené sur la grille TEP est bruité (±20 HU) : la densité ne la sépare pas d'une masse
     # pelvienne ; c'est la fixation, bien plus forte dans l'urine (SUV souvent > 30) que dans une masse, qui la sépare.
-    # La zone retenue a la plus grande somme de SUV² : ni une grosse masse moins fixante, ni un petit foyer plus chaud.
-    # shortcut: une masse à plus de 40 % du SUV max de l'urine et collée à elle reste prise pour la vessie ; contour au CT
-    # natif ou TotalSegmentator si ce cas compte.
-    def urine(m):
-        L, n = ndimage.label(m)
-        return L == 1 + int(np.argmax(ndimage.sum(p * p, L, range(1, n + 1)))) if n else m
-
-    bc = bz & body & (lab == 0) & (np.abs(X - xmid) < mm(70, sx)) & (p >= 8) & (smc > -30) & (smc < 70) & ~bone
+    bc = bz & body & (np.abs(X - xmid) < mm(70, sx)) & (p >= 8) & (smc > -30) & (smc < 70) & ~bone
     if bc.any():
-        bl = urine(ndimage.binary_closing(bc & (p >= max(8.0, 0.4 * p[urine(bc)].max())), iterations=1))
+        bl = _largest(bc)
+        bl = _largest(ndimage.binary_closing(bc & (p >= max(8.0, 0.25 * p[bl].max())), iterations=1))
         if bl.sum() * vox_ml > 3:
             put(bl, 8)
 
@@ -325,9 +316,8 @@ def split_skeleton(lab, spacing, xmid, ymid, zlungs, xlungs, zhead, zbladder):
     ztop = zl0 - 100 / sz  # bas du gril costal
     if zbladder is not None:
         zp = min(zbladder + 160 / sz, ztop)  # crêtes iliaques
-        haut = z > zbladder - 450 / sz  # au-dessus des genoux : la jambe n'est ni fémur ni bassin
-        put(haut & (z <= zbladder + 20 / sz) & (dx > 65), 20)
-        put(haut & (z <= zp), 19)
+        put((z <= zbladder + 20 / sz) & (dx > 65), 20)
+        put(z <= zp, 19)
         ztop = max(ztop, zp)
     beyond = (x < xlungs[0] - 20 / sx) | (x > xlungs[1] + 20 / sx)  # plus en dehors que les poumons
     put((z > ztop) & (beyond | (z > zl1)), 18)
