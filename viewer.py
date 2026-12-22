@@ -77,7 +77,7 @@ import totalseg  # organes à la demande par TotalSegmentator (environnement ext
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries")
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan")
 
 
 def _pet_pref():
@@ -1125,6 +1125,10 @@ def make_handler(state):
             refs = [{"key": k, "ref_date": m["ref_date"], "n": len(m["lesions"]), "dates": sorted(m["dates"], key=store.date_key)}
                     for k, m in store.maps() if _carte_ok(m)]  # une carte abîmée ne prive pas les autres patients de leur suivi
             return self._json({"current": cur if any(r["key"] == cur for r in refs) else None, "refs": refs})
+
+        @route("/bilan")  # propositions de l'appli contre décisions du lecteur, sur toutes les cartes : comptes bruts (relevance.bilan)
+        def _get_bilan(self, q, vol):
+            return self._json(relevance.bilan([(k[:8], m) for k, m in store.maps() if _carte_ok(m)]))
 
         @route("/methods")  # registre des méthodes d'analyse (methods.py) : la page n'en connaît aucune
         def _get_methods(self, q, vol):

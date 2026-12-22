@@ -265,7 +265,7 @@ function renderSteps() {
 // Une ligne par lésion, une colonne par date (référence, dates enregistrées, puis cette séance si elle n'est pas enregistrée) ;
 // variation du SUVmax en % par rapport à la référence et à la date précédente (dernière colonne mesurée).
 function renderFollow() {
-  renderFixBar();
+  renderFixBar(); loadBilan();
   if (!fmap) { $("ftbl").innerHTML = ""; $("fnew").replaceChildren(); $("fcurves").replaceChildren(); return; }
   const cols = fmap.dates_sorted.map(d => ({ d, vals: fmap.dates[d].values || {} }));
   if (fres && !fmap.dates[fres.date]) cols.push({ d: fres.date + " (cette séance)", vals: fres.rows, cur: true });
@@ -348,6 +348,27 @@ function renderFollow() {
     return row;
   }));
   navSync("new", fres ? fres.new : []);
+}
+// --- Bilan des décisions (GET /bilan, toutes les cartes) : ce que l'appli classait contre ce que le lecteur a décidé. Des comptes
+// bruts, jamais un taux : le lecteur voyait la proposition, et les fixations d'un même patient ne sont pas indépendantes ---
+const bilanBox = el("div"); $("fcurves").before(bilanBox);
+let bilanRun = 0;
+async function loadBilan() {
+  const run = ++bilanRun, b = await getJson("/bilan").catch(() => null);
+  if (run !== bilanRun) return;  // une demande plus récente est partie
+  if (!b || b.error || !(b.decisions || b.illisibles)) return bilanBox.replaceChildren();
+  const D = ["suivre", "ecarter", "revoir"], s = k => k > 1 ? "s" : "", rf = b.retenues_faibles.length, he = b.hautes_ecartees.length;
+  const tab = (t, noms) => Object.entries(t).map(([k, v]) => `${noms[k] || k} : ${D.map(d => v[d]).join(" / ")}`).join(" ; ");
+  const cas = L => L.length ? L.map(x => `patient ${esc(x.patient)}, ${esc(x.date)}` + (x.avant !== undefined ? ` (${REL[x.avant] || "classe inconnue"} → ${REL[x.classe]}, règles v${+x.regles || 0})`
+    : x.motifs.length ? ` (${x.motifs.map(esc).join(", ")})` : "")).join(" ; ") : "aucune";
+  bilanBox.innerHTML = `<p class="hint">Bilan des décisions : ${pl(b.decisions, "décision")} sur ${pl(b.patients, "patient")} et ${pl(b.seances, "séance")} ` +
+    `(${pl(b.seances_revues, "revue")}) : ${rf} suivie${s(rf)} classée${s(rf)} « ${REL.faible} », ${he} « ${REL.haute} » écartée${s(he)}.</p>` +
+    aide("bilan", "Dernière décision de chaque fixation, sur toutes les cartes de cet appareil, la classe étant recalculée avec les règles actuelles. Ce sont des comptes, pas une mesure de justesse : " +
+      "vous décidiez en voyant la proposition, et les fixations d'un même patient se ressemblent (le nombre de patients compte plus que celui des décisions). " +
+      `Par classe (suivre / écarter / à revoir) : ${tab(b.classe_decision, REL)}. Par proposition : ${tab(b.proposition_decision, PROPOSE)}. ` +
+      `Suivies classées « ${REL.faible} » : ${cas(b.retenues_faibles)}. « ${REL.haute} » écartées : ${cas(b.hautes_ecartees)}. ` +
+      `Classe changée depuis la décision (autres règles) : ${cas(b.changements)}.` + (b.illisibles ? ` ${pl(b.illisibles, "entrée")} du journal illisible${s(b.illisibles)}, non comptée${s(b.illisibles)}.` : ""),
+      "Détail du bilan");
 }
 // --- Revue des nouvelles fixations : l'appli propose, le lecteur décide une fixation à la fois ; la décision est gardée dans la carte ---
 const PROPOSE = { suivre: "suivre", ecarter: "écarter", revoir: "à revoir" };  // relevance.PROPOSITIONS
