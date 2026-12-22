@@ -42,6 +42,26 @@ def test_front_files_in_every_package():
     assert 'resolve("web")' in gradle and 'getAssets().list("web")' in java
 
 
+def test_release_waits_for_pytest_and_falls_back_without_keystore():
+    yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    jobs = dict(re.findall(r"^  (\w+):\n((?:    .*\n|\n)+)", yml.split("\njobs:\n")[1], re.M))
+    assert "pytest -q" in jobs["tests"]
+    assert all("    needs: tests\n" in jobs[j] for j in ("windows", "linux", "android"))
+    assert "    needs: [windows, linux, android]\n" in jobs["publish"]
+    assert "sleep" not in yml and yml.count("--retry-connrefused") == 2  # attente bornée, pas de délai fixe
+    assert "NETSCAN_KEYSTORE_FILE: " not in yml  # posée seulement si le secret existe : sinon clé debug
+    assert re.search(r'if \[ -n "\$KS_B64" \]; then\n.*base64 -d.*\n.*NETSCAN_KEYSTORE_FILE=.*GITHUB_ENV', yml)
+
+
+def test_apk_versions_are_the_tested_ones():
+    """numpy, scipy et matplotlib : mêmes versions dans l'APK et dans les tests « apk » (tests.yml, release.yml)."""
+    gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    pins = set(re.findall(r'install\("(\w+==[^"]+)"\)', gradle))
+    assert {p.split("==")[0] for p in pins} == {"numpy", "scipy", "matplotlib"}
+    for f in ("tests.yml", "release.yml"):
+        assert set(re.findall(r'"(\w+==[^"]+)"', (ROOT / ".github" / "workflows" / f).read_text(encoding="utf-8"))) == pins
+
+
 def test_android_copies_root_python_files():
     gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     assert re.search(r'include\("\*\.py"\)', gradle)
