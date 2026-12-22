@@ -9,7 +9,7 @@ import numpy as np
 
 import relevance
 from compare import refine_shift
-from petscan import VOL_FLOOR_SUV, analyze, ct_diameter, measure_at, ureter_paths
+from petscan import VOL_FLOOR_SUV, _urinary_found, analyze, ct_diameter, measure_at, ureter_paths
 
 _FILS = max(1, min(os.cpu_count() or 1, 8))  # fils des mesures de `track` (même borne que les lectures de petscan)
 
@@ -59,7 +59,7 @@ def local_shift(ct_ref, ctv, shift, vox, spacing):
         return d
     c = tuple(min(max(int(v), 0), n - 1) for v, n in zip(vox, ct_ref.shape))
     e, sc = refine_shift(ct_ref, ctv, (0, 0, 0), d, c, tuple(max(8, round(80 / s)) for s in spacing), step=1,
-                         margin=max(1, round(15 / min(spacing))))
+                         margin=tuple(max(1, round(15 / s)) for s in spacing))
     return tuple(a + b for a, b in zip(d, e)) if sc >= 0.5 else d
 
 
@@ -92,11 +92,12 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     tick = tick or (lambda step, f: None)
     why = why or (lambda p: None)
     ure = ureter_paths(labels, spacing) if labels is not None else []
+    urinary = _urinary_found(labels, spacing) if labels is not None else None  # une fois pour toutes les mesures
     cache = {} if cache is None else cache
     rows = {}
     k = [a / b for a, b in zip(ref_spacing or spacing, spacing)]
     n = len(m["lesions"])
-    meas = lambda p: measure_at(suv, spacing, p, factor, labels, ure, floor=floor)
+    meas = lambda p: measure_at(suv, spacing, p, factor, labels, ure, floor=floor, urinary=urinary)
     at = []  # par lésion : (point de mesure, séance d'origine ?)
     ori = {les["id"]: origin_of(les, date, date == m.get("ref_date")) for les in m["lesions"]}
     pos = {les["id"]: [v * s for v, s in zip(les["vox"], k)] for les in m["lesions"] if ori[les["id"]] is None}
@@ -133,7 +134,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
         # une lésion suivie couvre au moins 20 mm autour de son pic (davantage si elle est grosse)
         found = [(np.array(r["peak"]), max(20.0, 10 * (3 * (r["vol_ml"] or 0) / (4 * np.pi)) ** (1 / 3) + 10)) for r in rows.values() if r]
         near = lambda p: any(np.linalg.norm((p - f) * sp) < rad for f, rad in found)
-        det = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels)
+        det = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels, peak=False)
         # Mesurées d'avance sur plusieurs fils : les NEW_SCAN premières candidates loin des lésions suivies. La boucle garde sa
         # règle (candidate proche d'une nouvelle déjà retenue : écartée) et reprend ces mesures ; les rares suivantes se mesurent en série.
         ahead = [i for i, les in enumerate(det) if les["mtv_ml"] >= vmin and not near(np.array(les["peak"]))][:NEW_SCAN]

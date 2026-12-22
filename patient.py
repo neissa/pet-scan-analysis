@@ -3,7 +3,7 @@ Affichage local uniquement : jamais écrites sur disque ni journalisées."""
 from pathlib import Path
 
 import petscan
-from petscan import _header, _scan, _seconds, pet_series, recon_of, sul_info
+from petscan import _header, _scan, _seconds, injection_time, inside, pet_series, recon_of, sul_info
 
 AGE_UNITS = {"Y": "ans", "M": "mois", "W": "sem.", "D": "j"}
 SEX = {"M": "Homme", "F": "Femme", "O": "Autre"}
@@ -53,7 +53,7 @@ def patient_info(headers, acq_min=None):
     if rp is not None:
         put("Radiopharmaceutique", g(rp, "Radiopharmaceutical"))
         put("Activité injectée", f"{float(g(rp, 'RadionuclideTotalDose')) / 1e6:.0f} MBq" if g(rp, "RadionuclideTotalDose") else "")
-        inj = g(rp, "RadiopharmaceuticalStartTime")
+        inj = injection_time(rp)
         put("Heure d'injection", _time(inj) if inj else "")
         acq = [acq_min] if acq_min else [g(s, "AcquisitionTime") for s in headers if g(s, "AcquisitionTime")]
         if inj and acq:  # temps d'incorporation = début d'acquisition - injection
@@ -85,10 +85,11 @@ def pet_files_of(folder):
 
 def read_patient_sul(folder, pet):
     """(infos patient, `sul_info`) d'après un seul fichier PET (`pet_files_of`) : ~0,01 s au lieu de ~5 s à froid ; None si le fichier
-    manque (dossier modifié : relire alors tout le dossier)."""
+    manque (dossier modifié : relire alors tout le dossier) ou si son chemin, lu dans le cache, sort du dossier."""
     if not pet or not pet.get("file"):
         return None
-    h = _header(Path(folder) / pet["file"].replace("\\", "/"))  # chemin écrit sous Windows, relu sur Android
+    p = inside(folder, pet["file"])
+    h = p and _header(p)
     if h is None:
         return None
     return patient_info([h], pet.get("acq")), sul_info(h.get("PatientWeight"), h.get("PatientSize"), h.get("PatientSex"))

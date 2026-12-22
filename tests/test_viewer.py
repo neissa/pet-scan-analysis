@@ -892,7 +892,7 @@ def test_filtered_header_keeps_every_field_used(tmp_path):
     d = FileDataset(path, {}, file_meta=m, preamble=b"\0" * 128)
     rp = Dataset()
     rp.Radiopharmaceutical, rp.RadionuclideTotalDose, rp.RadiopharmaceuticalStartTime = "FDG", "200000000", "080000"
-    values = {"Modality": "PT", "SeriesInstanceUID": "1.2", "ImagePositionPatient": [0, 0, 0], "ConvolutionKernel": "STANDARD",
+    values = {"Modality": "PT", "SeriesInstanceUID": "1.2", "SOPInstanceUID": "1.2.3", "ImagePositionPatient": [0, 0, 0], "ConvolutionKernel": "STANDARD",
               "SeriesDescription": "s", "AcquisitionTime": "090000", "PatientName": "TEST^Fictif", "PatientID": "X",
               "PatientBirthDate": "20000101", "PatientSex": "F", "PatientAge": "026Y", "PatientWeight": "60", "PatientSize": "1.7",
               "StudyDate": "20260101", "StudyTime": "083000", "StudyDescription": "e", "RadiopharmaceuticalInformationSequence": [rp],
