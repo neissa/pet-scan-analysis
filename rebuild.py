@@ -7,9 +7,9 @@ import totalseg
 from nodes import detect_nodes
 from organs import segment_organs
 from patient import pet_files_of
-from petscan import _headers_cache, ct_choices, ct_series, default_ct_uid, liver_reference, load_ct, load_suv, n_workers
+from petscan import ct_choices, ct_series, default_ct_uid, liver_reference, load_ct, load_suv, n_workers
 from render import ANGLES, mip_frames
-from series import factor, reduce
+from series import factor, forget_headers, reduce
 
 NOMS = {"volume": "volume complet", "pool": "liste des séances", "mip": "MIP", "regles": "organes (règles)",
         "totalseg": "organes TotalSegmentator"}
@@ -34,9 +34,10 @@ def start(state, ids, groups):
         return "Le cache de calculs est désactivé : cochez « Garder les calculs » dans Données enregistrées."
     if totalseg.python() is None:
         groups = [g for g in groups if g != "totalseg"]
-    todo = sessions(state, ids)
+    # séance pas encore lue (en attente, annulée, en erreur) : date et patient inconnus, à ne pas écrire dans le cache
+    todo = [s for s in sessions(state, ids) if s.get("status", "ready") == "ready"]
     if not groups or not todo:
-        return "Rien à recréer : aucune séance dans la liste, ou TotalSegmentator absent de cet appareil."
+        return "Rien à recréer : aucune séance prête dans la liste, ou TotalSegmentator absent de cet appareil."
     groups = [g for g in NOMS if g in groups]  # ordre fixe : le volume d'abord
     state.cancel["cache"].clear()
     state.cjob = {"running": True, "done": 0, "total": len(todo) * len(groups), "step": "Préparation…", "errors": []}
@@ -50,13 +51,13 @@ def _run(state, job, todo, groups):
             if state.cancel["cache"].is_set():
                 break
             _session(state, job, s, groups)
+            forget_headers(s["folder"])
             vol = state.vol
             if vol is not None and vol[4] == s["folder"]:
                 state.reload_calc()  # la séance affichée relit ce qui vient d'être écrit
     finally:
         job["running"] = False
         state.cancel["cache"].clear()
-        _headers_cache.clear()
 
 
 def _session(state, job, s, groups):
@@ -80,24 +81,27 @@ def _session(state, job, s, groups):
         if state.cancel["cache"].is_set():
             return
         job["step"] = f"{date} : {NOMS[g]}…"
+        ok = True
         try:
             if g == "volume":
-                calc_cache.delete(folder, g)  # `save_full` n'écrase pas un volume à jour
-                calc_cache.save_full(folder, fp, suv, ct, sp, origin, uid, ct_choices(cts, origin) if cts else [], pet_files_of(folder))
+                ok = calc_cache.save_full(folder, fp, suv, ct, sp, origin, uid, ct_choices(cts, origin) if cts else [], pet_files_of(folder), force=True)
             elif g == "pool":
                 k = factor(suv.shape, ct is not None)
                 q, c = reduce(suv, ct, k)
-                calc_cache.delete(folder, g)
-                calc_cache.save_reduced(folder, fp, q, c, {"spacing": [float(v) for v in sp], "shape": list(suv.shape), "k": k,
-                                                           "suv_max": float(suv.max()), "date": s["date"], "pid": s["pid"]})
-                state.series.retry(s["id"])  # réalignement, qui réécrit son cache
+                ok = calc_cache.save_reduced(folder, fp, q, c, {"spacing": [float(v) for v in sp], "shape": list(suv.shape), "k": k,
+                                                                "suv_max": float(suv.max()), "date": s["date"], "pid": s["pid"]})
+                if ok:
+                    calc_cache.delete(folder, g, ("align",))  # le recalage du suivi, que rien ne recrée ici, est gardé
+                    state.series.retry(s["id"])  # réalignement, qui réécrit son cache
             elif g == "mip":
                 k = 1 if n_workers() > 1 else 2
-                calc_cache.save_mips(folder, fp, dict(mip_frames(suv[:, ::k, ::k], [a for a in ANGLES if a])))
+                ok = calc_cache.save_mips(folder, fp, dict(mip_frames(suv[:, ::k, ::k], [a for a in ANGLES if a])))
             elif ct is None:
                 job["errors"].append(f"{date} : pas de CT, {NOMS[g]} impossibles.")
             else:
                 _organs(folder, uid, suv, ct, sp, g)
+            if not ok:
+                job["errors"].append(f"{date} : {NOMS[g]} non enregistré (espace disque insuffisant ou dossier protégé) ; le cache précédent est gardé.")
         except RuntimeError as e:  # motif lisible de TotalSegmentator
             job["errors"].append(f"{date} : {e}")
         except Exception:

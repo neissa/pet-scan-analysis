@@ -6,6 +6,7 @@ dossier (nombre, taille et date des fichiers), de la série CT et de ALGO_VERSIO
 import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -89,7 +90,8 @@ def _read_as(folder, sig, pref):
                 pet = json.loads((d / "full.json").read_text(encoding="utf-8")).get("pet") or {}
                 recon = pet.get("recon")
                 if recon is None and pet.get("file"):
-                    h = petscan._header(Path(folder) / pet["file"].replace("\\", "/"))
+                    p = petscan.inside(folder, pet["file"])  # chemin relu du disque : jamais hors du dossier
+                    h = p and petscan._header(p)
                     recon = h and str(h.get("ReconstructionMethod", "") or "").strip()
                 ok = recon == pref
             except (OSError, ValueError, AttributeError):
@@ -110,7 +112,8 @@ def _note_recon(folder, fp):
             pet = meta.get("pet") or {}
             if "recon" in pet or not pet.get("file"):
                 return
-            h = petscan._header(Path(folder) / pet["file"].replace("\\", "/"))
+            p = petscan.inside(folder, pet["file"])
+            h = p and petscan._header(p)
             if h is None:
                 return
             meta["pet"] = {**pet, "recon": str(h.get("ReconstructionMethod", "") or "").strip()}
@@ -158,14 +161,16 @@ _LOCK = threading.RLock()  # les fils (volume, liste, MIP, organes) mettent le m
 
 
 def _read(d):
-    """Manifeste de d ; {} s'il n'existe pas ; None s'il existe mais reste illisible (Windows refuse la lecture pendant un
-    os.replace d'un autre fil) : en écrire un à partir de {} effaçait toutes les autres entrées (organes TotalSegmentator perdus)."""
+    """Manifeste de d ; {} s'il n'existe pas ou s'il est abîmé (coupure pendant l'écriture : à réécrire) ; None s'il existe mais
+    reste illisible (Windows refuse la lecture pendant un os.replace d'un autre fil) : en écrire un à partir de {} effaçait toutes
+    les autres entrées (organes TotalSegmentator perdus)."""
     for i in range(5):
         try:
-            return json.loads((d / MANIFEST).read_text(encoding="utf-8"))
-        except FileNotFoundError:
+            m = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
+            return m if isinstance(m, dict) else {}
+        except (FileNotFoundError, ValueError):
             return {}
-        except (OSError, ValueError):
+        except OSError:
             time.sleep(0.05 * (i + 1))
     return None
 
@@ -215,16 +220,45 @@ def _savez(path, arrays):
         np.savez_compressed(f, **arrays)
 
 
+_KIND_LOCKS = {}  # {(dossier de cache, résultat): verrou} : deux fils n'écrivent jamais le même résultat en même temps
+
+
+def _kind_lock(d, kind):
+    return _KIND_LOCKS.setdefault((str(d), kind), threading.RLock())
+
+
+def _commit(d, kind, fp, writes):
+    """Écrit les fichiers {nom: écriture(chemin)} de `kind` puis note `fp` ; True si c'est fait. Tout est d'abord écrit à côté (un
+    échec garde l'ancien résultat), puis l'entrée d'une autre empreinte est retirée avant le premier remplacement : jamais de
+    nouvelles données annoncées sous l'ancienne empreinte."""
+    tmps = [d / f"{name}.tmp" for name in writes]
+    with _kind_lock(d, kind):
+        try:
+            for tmp, write in zip(tmps, writes.values()):
+                write(tmp)
+            _edit(d, lambda m: m.get(kind) not in (None, fp) and m.pop(kind))
+            if _manifest(d).get(kind) not in (None, fp):
+                return False
+            for tmp, name in zip(tmps, writes):
+                os.replace(tmp, d / name)
+            return _edit(d, lambda m: m.update({kind: fp})) is not False
+        finally:
+            for tmp in tmps:
+                try:
+                    tmp.unlink()
+                except OSError:  # déjà mis en place
+                    pass
+
+
 def save(folder, kind, fp, **arrays):
-    """Enregistre `arrays` (tableaux numpy) sous `kind`. Sans effet si le cache est inactif ; disque plein ou lecture seule : on garde seulement la mémoire."""
-    if not fp:
-        return
+    """Enregistre `arrays` (tableaux numpy) sous `kind` ; True si c'est fait. Sans effet si le cache est inactif (l'empreinte a pu être
+    calculée avant que l'option soit décochée) ; disque plein ou lecture seule : on garde seulement la mémoire."""
+    if not fp or not enabled():
+        return False
     try:
-        d = _slot(folder)
-        _atomic(d / f"{kind}.npz", lambda p: _savez(p, arrays))
-        _edit(d, lambda m: m.update({kind: fp}))
+        return _commit(_slot(folder), kind, fp, {f"{kind}.npz": lambda p: _savez(p, arrays)})
     except OSError:
-        pass
+        return False
 
 
 def load(folder, kind, fp):
@@ -254,25 +288,34 @@ def full_cached(folder, fp):
     return bool(fp) and any(_manifest(d).get("full") == fp for d in (_inside(folder), _outside(folder)))
 
 
-def save_full(folder, fp, suv, ct, spacing, origin, uid, choices, pet=None):
+def room_for_full(folder, need):
+    """Place pour un volume complet de `need` octets : il doit rester le double, l'ancien volume (remplacé) compté comme libre."""
+    d = _slot(folder)
+    old = sum((d / n).stat().st_size for n in _files_of(d, "full") if (d / n).is_file())
+    return shutil.disk_usage(d).free + old >= 2 * need
+
+
+def save_full(folder, fp, suv, ct, spacing, origin, uid, choices, pet=None, force=False):
     """Enregistre le volume complet : suv (float32), ct (int16 ou None) et ce qu'il faut pour le remonter sans le DICOM (espacement,
-    origine DICOM, série CT choisie, séries CT proposées). Sans effet si le cache est inactif, déjà écrit ou si le disque est trop juste."""
-    if not fp or full_cached(folder, fp):
-        return
+    origine DICOM, série CT choisie, séries CT proposées) ; True s'il est sur disque. Sans effet si le cache est inactif, si le disque est trop juste ou si le
+    volume est déjà écrit (sauf force : recréation)."""
+    if not fp or not enabled():
+        return False
     try:
         d = _slot(folder)
-        need = suv.nbytes + (0 if ct is None else ct.nbytes)
-        if shutil.disk_usage(d).free < 2 * need:
-            return
-        _atomic(d / "full_suv.npy", lambda t: _npy(t, np.ascontiguousarray(suv, np.float32)))
-        if ct is not None:
-            _atomic(d / "full_ct.npy", lambda t: _npy(t, np.ascontiguousarray(ct, np.int16)))
         meta = {"spacing": [float(v) for v in spacing], "origin": [[float(v) for v in origin[0]], float(origin[1]), float(origin[2])],
                 "uid": uid, "has_ct": ct is not None, "choices": choices, "pet": pet or {}}
-        _atomic(d / "full.json", lambda t: t.write_text(json.dumps(meta), encoding="utf-8"))
-        _edit(d, lambda m: m.update(full=fp))
+        writes = {"full_suv.npy": lambda t: _npy(t, np.ascontiguousarray(suv, np.float32)),
+                  "full_ct.npy": lambda t: _npy(t, np.ascontiguousarray(ct, np.int16)),
+                  "full.json": lambda t: t.write_text(json.dumps(meta), encoding="utf-8")}
+        if ct is None:
+            del writes["full_ct.npy"]
+        with _kind_lock(d, "full"):  # deux lectures du même dossier : la seconde trouve le volume déjà écrit
+            if full_cached(folder, fp) and not force:
+                return True
+            return room_for_full(folder, suv.nbytes + (0 if ct is None else ct.nbytes)) and _commit(d, "full", fp, writes)
     except (OSError, ValueError, TypeError):
-        pass
+        return False
 
 
 def open_full(folder, fp):
@@ -424,6 +467,16 @@ def _load_copied(folder, uid, sig=None):
     return None
 
 
+def _organ_info(v):
+    """Fiche d'un organe relue du disque, envoyée à la page : nombres, nom court et couleur #rrggbb seulement."""
+    out = {k: x for k, x in v.items() if isinstance(x, (int, float))}
+    if "nom" in v:
+        out["nom"] = str(v["nom"])[:80]
+    if "couleur" in v:
+        out["couleur"] = v["couleur"] if re.fullmatch(r"#[0-9a-fA-F]{6}", str(v["couleur"])) else "#888888"
+    return out
+
+
 def load_organs(folder, fp, method=None, uid=None, sig=None):
     """Organes de `method` ; sans méthode, les derniers calculés. TotalSegmentator : aussi depuis un dossier copié.
     sig : `signature` déjà lue (évite un nouveau parcours du dossier)."""
@@ -434,7 +487,7 @@ def load_organs(folder, fp, method=None, uid=None, sig=None):
         z = _load_copied(folder, uid, sig)
     if not z:
         return None
-    res = (z["labels"], {int(k): v for k, v in json.loads(str(z["info"])).items()})
+    res = (z["labels"], {int(k): _organ_info(v) for k, v in json.loads(str(z["info"])).items()})
     return (*res, z["detail"]) if "detail" in z else res
 
 
@@ -448,7 +501,7 @@ def load_nodes(folder, fp, method="regles", uid=None):
 
 
 def save_mips(folder, fp, frames):
-    save(folder, "mips", fp, **{str(a): f for a, f in frames.items()})
+    return save(folder, "mips", fp, **{str(a): f for a, f in frames.items()})
 
 
 def load_mips(folder, fp):
@@ -459,7 +512,7 @@ def load_mips(folder, fp):
 def save_reduced(folder, fp, q, c, meta):
     """Séance réduite du pool (`series.reduce` : TEP uint8, CT uint8 ou None) et ses nombres (espacement, forme, k, SUV max).
     Changer `series.reduce`, `factor` ou les constantes de réduction demande d'incrémenter ALGO_VERSION."""
-    save(folder, "reduced", fp, suv=q, ct=np.zeros(0, np.uint8) if c is None else c, meta=np.array(json.dumps(meta)))
+    return save(folder, "reduced", fp, suv=q, ct=np.zeros(0, np.uint8) if c is None else c, meta=np.array(json.dumps(meta)))
 
 
 def load_reduced(folder, fp):
@@ -532,8 +585,9 @@ def inventory(folder):
         except (OSError, ValueError, KeyError):
             pass
     uids = [uid] + [u for u in uids if u != uid]
-    fp = fingerprint(folder)
-    fpo = {fingerprint(folder, u) for u in uids} - {None}
+    sig = signature(folder)  # un seul parcours du dossier (~2,5 s sur la carte SD d'un téléphone)
+    fp = fingerprint(folder, sig=sig)
+    fpo = {fingerprint(folder, u, sig) for u in uids} - {None}
     out = {}
     for group, kinds in GROUPS.items():
         size = 0
@@ -549,7 +603,7 @@ def inventory(folder):
         if size:
             etat = "ok" if any(v in want for m in marks for k, v in m.items() if k == main or k.startswith(main + "@")) else "perime"
             if etat == "perime" and group == "totalseg" and any(
-                    v == _copy_key(folder, u) for m in marks for k, v in m.items() if k.startswith("organs_totalseg_copie") for u in uids):
+                    v == _copy_key(folder, u, sig) for m in marks for k, v in m.items() if k.startswith("organs_totalseg_copie") for u in uids):
                 etat = "ok"
             if etat == "perime" and group in ("regles", "totalseg") and not known:
                 etat = "present"
@@ -557,14 +611,15 @@ def inventory(folder):
     return out
 
 
-def delete(folder, group):
-    """Supprime un groupe de `GROUPS` pour ce dossier ; renvoie le nombre de fichiers supprimés."""
+def delete(folder, group, kinds=None):
+    """Supprime un groupe de `GROUPS` (ou seulement ses résultats `kinds`) pour ce dossier ; renvoie le nombre de fichiers supprimés."""
+    kinds = kinds or GROUPS[group]
     n = 0
     for d in (_inside(folder), _outside(folder)):
         if not d.is_dir():
             continue
-        _edit(d, lambda m: [m.pop(k) for kind in GROUPS[group] for k in [k for k in m if k == kind or k.startswith((kind + "@", kind + "_copie"))]])
-        for kind in GROUPS[group]:
+        _edit(d, lambda m: [m.pop(k) for kind in kinds for k in [k for k in m if k == kind or k.startswith((kind + "@", kind + "_copie"))]])
+        for kind in kinds:
             for name in _files_of(d, kind):
                 try:
                     (d / name).unlink()
