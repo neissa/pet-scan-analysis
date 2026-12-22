@@ -67,20 +67,28 @@ def _fernet():
 
 
 def _load(path, f=False):
-    """Contenu (octets, déchiffré) ou None. Un fichier resté en clair (migration interrompue) reste lisible."""
+    """Contenu (octets, déchiffré) ; None si le fichier n'existe pas, OSError s'il existe mais est illisible (le prendre
+    pour absent le ferait écraser). Un fichier resté en clair (migration interrompue) reste lisible."""
     f = _fernet() if f is False else f
     try:
-        b = path.read_bytes()
-    except OSError:
+        with _LOCK:  # Windows refuse de remplacer un fichier en cours de lecture (`_put`)
+            b = path.read_bytes()
+    except FileNotFoundError:
         return None
     try:
         return f.decrypt(b) if f and b.startswith(b"gAAAAA") else b  # « gAAAAA » : en-tête d'un jeton Fernet
     except InvalidToken:
-        return None
+        raise OSError("fichier de données chiffré illisible") from None
 
 
-def _read(path, default):
-    b = _load(path)
+def _read(path, default, strict=False):
+    """JSON du fichier, ou `default` ; strict (avant une écriture) : OSError si le fichier existe mais est illisible."""
+    try:
+        b = _load(path)
+    except OSError:
+        if strict:
+            raise
+        return default
     try:
         return default if b is None else json.loads(b)
     except ValueError:
@@ -90,37 +98,49 @@ def _read(path, default):
 def _put(path, data, f):
     """Écriture atomique : fichier temporaire puis remplacement (jamais de fichier à moitié écrit). Chiffré AVANT
     l'écriture du temporaire : aucun octet en clair sur le disque quand le chiffrement est actif."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(f.encrypt(data) if f else data)
-    os.replace(tmp, path)
+    with _LOCK:  # un seul fil écrit le temporaire
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(f.encrypt(data) if f else data)
+        os.replace(tmp, path)
 
 
 def _write(path, obj, raw=False):
-    _put(path, (obj if raw else json.dumps(obj, ensure_ascii=False)).encode("utf-8"), _fernet())
+    with _LOCK:  # le chiffreur ne change pas entre sa lecture et l'écriture (enable / disable)
+        _put(path, (obj if raw else json.dumps(obj, ensure_ascii=False)).encode("utf-8"), _fernet())
 
 
-def config():
+def config(strict=False):
     """Réglages ; l'ancienne liste de dossiers ouverts récemment est oubliée (elle disparaît du fichier à la prochaine écriture)."""
-    cfg = {"calc_cache": True, **_read(DIR / "config.json", {})}
+    cfg = {"calc_cache": True, **_read(DIR / "config.json", {}, strict)}
     cfg.pop("recent", None), cfg.pop("recent_on", None)
     return cfg
 
 
 def set_config(**kw):
-    _write(DIR / "config.json", {**config(), **kw})
+    with _LOCK:  # lecture et écriture d'un bloc : pas de réglage perdu entre deux requêtes
+        _write(DIR / "config.json", {**config(strict=True), **kw})
 
 
 def _salt(create):
+    """Sel local ; absent : créé si create, sinon None. Illisible ou vide : jamais régénéré, None en lecture, OSError si create."""
     p = DIR / "salt"
-    b = _load(p)
-    if b:
-        return b.decode("ascii").strip()
-    if not create:
-        return None
-    s = secrets.token_hex(32)
-    _write(p, s, raw=True)
-    return s
+    with _LOCK:
+        try:
+            b = _load(p)
+        except OSError:
+            if create:
+                raise
+            return None
+        if b:
+            return b.decode("ascii").strip()
+        if not create:
+            return None
+        if b is not None:  # vide : un nouveau sel rendrait toutes les cartes introuvables
+            raise OSError("sel local illisible")
+        s = secrets.token_hex(32)
+        _write(p, s, raw=True)
+        return s
 
 
 def patient_key(patient, create=False):
@@ -138,7 +158,7 @@ def _pfile(key):
 
 
 def load_map(key):
-    m = _read(_pfile(key), None)
+    m = _read(_pfile(key), None, strict=True)  # illisible n'est pas « absente » : /ref/define l'écraserait
     for l in (m or {}).get("lesions", []):  # ancien statut « à valider » (retiré) : une lésion de la carte est validée
         if l.get("status") == "a_valider":
             l["status"] = "valide"
@@ -200,7 +220,7 @@ def align_ref(pid):
             return None
         refs = config().get("align_ref")
         return refs.get(_ref_id(pid)) if refs else None
-    except Locked:
+    except (Locked, OSError):
         return None
 
 
@@ -209,13 +229,14 @@ def set_align_ref(pid, date):
     try:
         if not pid or not session_ok(_S["token"], touch=False):
             return
-        refs = dict(config().get("align_ref") or {})
-        if date is None and not refs:
-            return  # rien à oublier : pas d'écriture
-        k = _ref_id(pid)
-        refs.pop(k, None) if date is None else refs.update({k: date})
-        set_config(align_ref=refs)
-    except Locked:
+        with _LOCK:
+            refs = dict(config(strict=True).get("align_ref") or {})
+            if date is None and not refs:
+                return  # rien à oublier : pas d'écriture
+            k = _ref_id(pid)
+            refs.pop(k, None) if date is None else refs.update({k: date})
+            set_config(align_ref=refs)
+    except (Locked, OSError):  # simple préférence : non gardée, le changement de référence en cours continue
         pass
 
 
@@ -251,12 +272,16 @@ def inventory():
 
 
 def delete(what, key=None):
-    """Supprime un patient ou tout ; renvoie le nombre de fichiers supprimés."""
+    """Supprime un patient ou tout ; renvoie le nombre de fichiers supprimés. Un fichier verrouillé n'arrête pas les autres :
+    OSError à la fin, avec le nombre de fichiers restants."""
     if what not in ("patient", "all"):
         raise ValueError("suppression inconnue")
-    files = _files(what, key)
+    files, restants = _files(what, key), 0
     for p in files:
-        p.unlink()
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            restants += 1
     if what == "all":
         for d in sorted((p for p in DIR.rglob("*") if p.is_dir()), reverse=True) + [DIR]:
             try:
@@ -264,6 +289,8 @@ def delete(what, key=None):
             except OSError:
                 pass
         lock()  # securite.json supprimé avec le reste : plus de verrou ni de clé
+    if restants:
+        raise OSError(f"{restants} fichier(s) non supprimé(s)")
     return len(files)
 
 
@@ -294,6 +321,14 @@ def _data_files():
     return [p for p in _files("all") if p.name != SECU and not p.name.endswith(".tmp") and p.relative_to(DIR).parts[0] != "cache"]
 
 
+def _contents(f):
+    """[(fichier, octets)] avant une migration ; ValueError si l'un est illisible : la migration le rendrait irrécupérable."""
+    try:
+        return [(p, _load(p, f)) for p in _data_files()]
+    except OSError:
+        raise ValueError("Un fichier de données est illisible : protection inchangée, rien n'a été modifié. Réessayez.") from None
+
+
 def enable(phrase, chiffre=True, idle_min=15):
     """Pose le verrou (phrase secrète de 8 caractères au moins, session expirée après idle_min minutes d'inactivité) et,
     si chiffre, chiffre en place tout le dossier de données. Renvoie le jeton de la session ouverte."""
@@ -309,7 +344,7 @@ def enable(phrase, chiffre=True, idle_min=15):
             raise ValueError("Protection déjà active : retirez-la d'abord pour en changer.")
         s = {"version": 1, "salt": secrets.token_hex(16), **SCRYPT, "chiffre": bool(chiffre), "idle_min": idle}
         key, s["verif"] = _derive(phrase, s)
-        contents = [(p, _load(p, None)) for p in _data_files()]  # lus en clair avant la bascule
+        contents = _contents(None)  # lus en clair avant la bascule
         _put(DIR / SECU, json.dumps(s).encode(), None)  # dès ici, un fichier encore clair reste lisible (migration interrompue)
         _S["fernet"] = Fernet(key) if chiffre else None
         if chiffre:
@@ -365,7 +400,7 @@ def disable():
     """Retire le verrou (session ouverte seulement, contrôlée par le serveur) et déchiffre en place tout le dossier."""
     with _LOCK:
         f = _fernet()
-        contents = [(p, _load(p, f)) for p in _data_files()]
+        contents = _contents(f)
         for p, b in contents:
             if b is not None:
                 _put(p, b, None)

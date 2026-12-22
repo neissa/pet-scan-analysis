@@ -384,7 +384,8 @@ def _table(pg, m, dates):
     rows, node = [], False  # une lésion marquée ganglion a un petit axe mesuré : troisième ligne dans ses cases, lignes plus hautes
     for l in m["lesions"]:
         vs = [(dates[d].get("values") or {}).get(l["id"]) for d in order]
-        base = next((v for v in vs if v), None)  # référence, ou première date mesurée (nouvelle lésion)
+        # référence de la carte (pas forcément la première date), ou première date mesurée (nouvelle lésion)
+        base = ((dates.get(m["ref_date"]) or {}).get("values") or {}).get(l["id"]) or next((v for v in vs if v), None)
         ss = [_short(v) if l.get("ganglion") else None for v in vs]
         i0 = next((i for i, s in enumerate(ss) if s), None)  # première date où le petit axe est mesuré
         cells, tones, prev = [], [], None
@@ -392,7 +393,7 @@ def _table(pg, m, dates):
             sym, tone = _trend(v, base) or ("", "black")
             cells.append("—" if not v else f"{sym + ' ' if sym else ''}{_f2(v.get('suv_max'))} · pk {_f2(v.get('sul_peak'))}" +
                          (" !" if v.get("flags") else "") + (" ‡" if v.get("retro") else "") +
-                         f"\nréf {pc(_pct(v, vs[0]) if v is not vs[0] else None)} · préc {pc(_pct(v, prev))}")
+                         f"\nréf {pc(_pct(v, base) if v is not base else None)} · préc {pc(_pct(v, prev))}")
             if ss[i] is not None:
                 node = True
                 pa = f"{ss[i]:.1f}".replace(".", ",")

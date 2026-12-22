@@ -68,11 +68,11 @@ def heterogeneite(ref, dates):
     base = (dates.get(r0) or {}).get("values", {})
     out = {}
     for d, e in dates.items():
-        if d == r0:
+        if date_key(d) <= date_key(r0):
             continue
         cat = {"baisse": [], "stable": [], "hausse": [], "non_evaluable": []}
         for l in ref["lesions"]:
-            if l.get("status") != "valide" or l.get("since", r0) != r0:
+            if l.get("status") != "valide" or date_key(l.get("since", r0)) > date_key(r0):
                 continue
             vb, vc = base.get(l["id"]), e["values"].get(l["id"])
             if _why(vb) or _why(vc):
@@ -123,14 +123,16 @@ def pertinence(ref, dates, last):
 
 def sequence(meth, ref, dates):
     """Avis de séance à séance : chaque date comparée à la PRÉCÉDENTE (la précédente sert de référence), dans l'ordre
-    chronologique ; [{de, a, statut, libelle, texte, ...}]. Les lésions déjà présentes à la date précédente (retenues
+    chronologique, depuis la référence ; [{de, a, statut, libelle, texte, ...}]. Les lésions déjà présentes à la date précédente (retenues
     depuis la référence ou ajoutées avant elle) sont comparées, celles ajoutées plus tard comptent comme nouvelles.
     Le dernier élément est l'avis de la dernière séance, donné à titre d'information (l'avis officiel reste vs la référence)."""
     ds = list(dates)
     out = []
     for prev, cur in zip(ds, ds[1:]):
+        if date_key(prev) < date_key(ref["date"]):  # comme l'avis officiel : rien avant la référence
+            continue
         les = [{**l, "since": prev} if date_key(l.get("since", ref["date"])) <= date_key(prev) else l for l in ref["lesions"]]
-        r = meth.compare({**ref, "date": prev, "lesions": les}, {prev: dates[prev], cur: dates[cur]}, {})
+        r = meth.compare({**ref, "date": prev, "lesions": les}, {prev: dates[prev], cur: dates[cur]}, {"sequence": prev != ref["date"]})
         x = (r.get("details") or [{}])[-1]
         out.append({"de": prev, "a": cur, "statut": r.get("statut"), "libelle": r.get("libelle"), "texte": x.get("texte", ""),
                     "variation_pct": x.get("variation_pct"), "nouvelles": x.get("nouvelles", []), "avertissements": r.get("avertissements", [])})
@@ -139,11 +141,13 @@ def sequence(meth, ref, dates):
 
 def couverture(lesions, r):
     """Pertinence de l'avis selon la méthode : lésions prises en compte / lésions suivies au total. RECIST ne compte que ses cibles
-    (`cibles` : noms) ; PERCIST, les lésions validées. {prises, total, pct, niveau} ; None sans lésion. Heuristique, pas une probabilité."""
+    (`cibles` : noms) ; PERCIST, les lésions comparées à la dernière date (`prises` du détail) ; à défaut, les lésions validées.
+    {prises, total, pct, niveau} ; None sans lésion. Heuristique, pas une probabilité."""
     total = len(lesions)
     if not total:
         return None
-    prises = len(r["cibles"]) if "cibles" in r else sum(l.get("status") == "valide" for l in lesions)
+    last = (r.get("details") or [{}])[-1]
+    prises = len(r["cibles"]) if "cibles" in r else last.get("prises", sum(l.get("status") == "valide" for l in lesions))
     pct = round(100 * prises / total)
     return {"prises": prises, "total": total, "pct": pct, "niveau": "haute" if pct >= 75 else "moyenne" if pct >= 40 else "faible"}
 
