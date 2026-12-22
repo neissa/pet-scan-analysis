@@ -528,6 +528,22 @@ def test_table_opinion_stays_on_its_row_and_is_noted_with_the_decision(monkeypat
         srv.shutdown()
 
 
+def test_lesions_route_returns_its_own_list(monkeypatch):
+    """/lesions rend la liste de SA requête (jamais `les_last` relu, qu'une requête simultanée a pu remplacer) ; les colonnes de la
+    séance B partent à la page sans être écrites dans `les_last`."""
+    state, vol, srv, c, les = _tableau(monkeypatch)
+    try:
+        miennes = [dict(l) for l in les[:1]]
+        state.les_last = (vol[0], 3.0, les)                                # une autre requête (seuil 3) est passée entre-temps
+        assert followup._ia_lignes(state, state.organs, vol[0], 2.5, miennes) == miennes
+        state.cmp = {"suv": vol[0]}
+        avec_b = c.get("/lesions?thr=2.5")[1]
+        assert all(l["suv_b"] == l["suv_max"] and l["delta_pct"] == 0 for l in avec_b)
+        assert all("suv_b" not in l and "delta_pct" not in l for l in state.les_last[2])
+    finally:
+        srv.shutdown()
+
+
 def test_table_preview_is_stale_after_another_threshold(monkeypatch):
     vus = _faux(monkeypatch, _oppose)
     state, vol, srv, c, les = _tableau(monkeypatch)

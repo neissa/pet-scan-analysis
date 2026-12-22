@@ -19,6 +19,7 @@ def test_build_vide_la_liste_de_la_seance_precedente():
     """Une nouvelle séance n'hérite pas des points et des cibles de l'ancienne tant que /lesions n'a pas répondu."""
     b = _segment("async function build(info)", "\n}\n")
     assert "lesionList = []; lesRows = [];" in b and '$("tbl").replaceChildren()' in b
+    assert '$("iatbl").hidden = true; $("iatblbox").pour = null; $("iatblbox").replaceChildren();' in b  # ni bouton ni aperçu IA de l'ancienne séance
 
 
 def test_suppression_lit_la_reponse_du_serveur():

@@ -1433,12 +1433,14 @@ def make_handler(state):
                 if not ref:
                     return self._json({"error": "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."})
                 q["thr"] = ref["seuil_suv"]
-            les = followup._lesions(state, vol, float(q["thr"]), q)
-            state.les_last = (suv, float(q["thr"]), les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
+            thr = float(q["thr"])
+            les = followup._lesions(state, vol, thr, q)
+            state.les_last = (suv, thr, les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
             rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
-            if state.cmp:
-                _add_b(les, state.cmp["suv"], spacing, rel=rel, native=state.cmp.get("native"))
-            return self._json(followup._ia_lignes(state, org))  # second avis IA déjà reçu sur ce tableau : champ « ia » en plus, rien d'autre
+            cmp = state.cmp
+            if cmp:  # colonnes de la séance B sur des copies : `les_last` (PDF) garde le tableau seul
+                les = _add_b([dict(l) for l in les], cmp["suv"], spacing, rel=rel, native=cmp.get("native"))
+            return self._json(followup._ia_lignes(state, org, suv, thr, les))  # second avis IA déjà reçu sur ce tableau : champ « ia » en plus, rien d'autre
 
         @route("/exclzone", vol=True)  # découpes à dessiner sur les vues : bord (mm) et indice z du bas de la tête
         def _get_exclzone(self, q, vol):

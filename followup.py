@@ -249,11 +249,10 @@ def _lesions(state, vol, thr, q=None):
             lesion["valide"] = False
     return les
 
-def _ia_lignes(state, org):
-    """Le tableau affiché (`les_last`) tel qu'il part à la page : chaque ligne avec le second avis IA (avis_ia) déjà reçu pour son
+def _ia_lignes(state, org, suv, thr, les):
+    """Le tableau `les` de la requête (jamais `les_last` relu : un autre /lesions a pu le remplacer) tel qu'il part à la page : chaque ligne avec le second avis IA (avis_ia) déjà reçu pour son
     pic, gardé dans `state.ia_tab` tant que le tableau porte sur la même séance, le même seuil et les mêmes organes. Copies :
     `les_last` (PDF, décisions) ne porte jamais l'avis ; « désaccord » est relu contre la proposition affichée."""
-    suv, thr, les = state.les_last
     t = state.ia_tab
     if not (t and t["vol"] is suv and t["thr"] == thr and t["org"] is org):
         t = state.ia_tab = {"vol": suv, "thr": thr, "org": org, "avis": {}}

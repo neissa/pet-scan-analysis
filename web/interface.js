@@ -133,7 +133,7 @@ async function build(info) {
   shape = info.shape; spacing = info.spacing;
   rev++;  // autre séance : nouvelles URL d'images (même URL = le navigateur peut resservir l'image de la séance précédente, ex. MIP de face)
   ms.length = 0; pending = null; lastMove = null; marker = null; showRes(); zeroOffsets();
-  lesionList = []; lesRows = []; $("tbl").replaceChildren();  // points de l'ancienne séance : plus cliquables avant la réponse de /lesions (lesions() plus bas)
+  lesionList = []; lesRows = []; $("tbl").replaceChildren(); $("iatbl").hidden = true; $("iatblbox").pour = null; $("iatblbox").replaceChildren();  // points de l'ancienne séance : plus cliquables avant la réponse de /lesions (lesions() plus bas)
   if (playTimer) { clearInterval(playTimer); playTimer = 0; }
   // grille : une ligne par séance (3 vues), puis une seule série de curseurs de coupe par colonne ; le zoom est dans la barre d'outils (#zr)
   $("views").innerHTML = ROWS.map(r => `<div class="vrow${r === "a" ? "" : " cmponly"}"${r === "a" ? "" : " hidden"}>` +
