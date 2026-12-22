@@ -1,0 +1,28 @@
+# NETScan en local : docker compose up -d --build            -> http://127.0.0.1:8000
+# Avec le tunnel :   docker compose --profile tunnel up -d   (voir le README : Cloudflare Access obligatoire)
+# Réglages dans .env (modèle : .env.example).
+services:
+  netscan:
+    build: .
+    init: true  # récolte les processus de lecture DICOM
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${NETSCAN_PORT:-8000}:8000"  # jamais publié sur le réseau local
+    environment:
+      PETSCAN_HOSTS: ${NETSCAN_HOST:-}
+    volumes:
+      - "${DICOM_DIR:?Indiquez DICOM_DIR (dossier des examens) dans .env}:/data"
+      - netscan-data:/home/netscan/.netscan
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    # --url : origine d'un tunnel créé en ligne de commande ; un tunnel configuré dans le tableau de bord garde sa propre règle
+    command: tunnel --no-autoupdate --url http://netscan:8000 run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [netscan]
+
+volumes:
+  netscan-data:

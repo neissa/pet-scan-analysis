@@ -1,0 +1,6 @@
+# liste blanche : rien d'autre n'entre dans l'image (ni DICOM, ni .env, ni dist/)
+*
+!*.py
+!pyproject.toml
+!LICENSE
+!web

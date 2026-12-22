@@ -119,6 +119,31 @@ def test_routes_before_and_after_loading_and_host_check():
         srv.shutdown()
 
 
+def test_public_host_only_if_listed_and_behind_access(monkeypatch):
+    """Tunnel : le nom public n'est accepté que s'il est dans PETSCAN_HOSTS et que Cloudflare Access a posé son jeton."""
+    import viewer
+    srv = _server(State())
+
+    def get(host, **h):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("GET", "/info", headers={"Host": host, "Sec-Fetch-Site": "same-origin", **h})
+        r = c.getresponse()
+        r.read()
+        return r.status
+
+    try:
+        jwt = {"Cf-Access-Jwt-Assertion": "x.y.z"}
+        assert get("scan.example.org", **jwt) == 403  # pas de nom public par défaut
+        monkeypatch.setattr(viewer, "HOSTS", ("scan.example.org",))
+        assert get("scan.example.org") == 403  # Access pas en place : refusé
+        assert get("scan.example.org", **jwt) == 200
+        assert get("evil.example", **jwt) == 403
+        assert get(f"127.0.0.1:{srv.server_port}") == 200  # l'accès local reste sans condition
+        assert get(f"127.0.0.1:{srv.server_port}", **{"Cf-Ray": "1"}) == 403  # tunnel qui réécrit Host : pas local pour autant
+    finally:
+        srv.shutdown()
+
+
 def test_invalid_folder_keeps_current_volume(tmp_path):
     state = State()
     state.set(*demo())

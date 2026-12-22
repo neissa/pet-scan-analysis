@@ -24,3 +24,6 @@ android/local.properties
 *.jks
 *.keystore
 keystore-password.txt
+
+# Docker : réglages locaux (jeton du tunnel)
+.env

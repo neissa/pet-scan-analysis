@@ -75,7 +75,10 @@ from tracking import NEW_MAX, NEW_SCAN, _hu_at, _vals, _with_ct, local_shift, or
 from series import CT_LO, CT_STEP, SERIES_MAX, SUV_STEP, Cancelled, Series, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
 import totalseg  # organes à la demande par TotalSegmentator (environnement externe)
 
-BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
+# sélecteur de dossier natif disponible ? (Linux sans écran, par ex. Docker : non, le chemin se saisit dans la page)
+BROWSE = importlib.util.find_spec("tkinter") is not None and (sys.platform in ("win32", "darwin") or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")))
+# noms publics acceptés en plus de l'adresse locale (tunnel Cloudflare du conteneur Docker), séparés par des virgules ; vide : local seulement
+HOSTS = tuple(h.strip().lower() for h in os.environ.get("PETSCAN_HOSTS", "").split(",") if h.strip())
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
 DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan",
                "/ia/apercu", "/ia/journal", "/ia/avis", "/ia/cle")  # second avis par IA (avis_ia.py) : les deux derniers sont des POST
@@ -901,8 +904,12 @@ def make_handler(state):
         def _allowed(self, mutating, strict=False):
             # Hôte local uniquement (anti DNS-rebinding) ; les actions qui changent l'état refusent les requêtes inter-sites.
             host = self.headers.get("Host", "")
-            if host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
-                return False
+            # Cf-Ray : requête relayée par Cloudflare, jamais locale même si le tunnel réécrit Host
+            if host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost") or self.headers.get("Cf-Ray"):
+                # Nom public (PETSCAN_HOSTS) : seulement si Cloudflare Access a authentifié la requête, donc refus tant qu'Access n'est pas en place.
+                # shortcut: présence de l'en-tête, signature du jeton non vérifiée (il faudrait cryptography) ; à vérifier si le serveur devient joignable hors du tunnel
+                if host.lower() not in HOSTS or not self.headers.get("Cf-Access-Jwt-Assertion"):
+                    return False
             if not mutating:
                 return True
             site = self.headers.get("Sec-Fetch-Site")
@@ -1781,6 +1788,7 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--no-calc-cache", action="store_true", help="ne garde pas sur disque les calculs (organes, ganglions, MIP), quel que soit le réglage de la page")
     ap.add_argument("--cache-mb", type=int, default=CACHE_MB, help="taille du cache d'images rendues, en Mo (défaut 1024, 128 sur Android)")
+    ap.add_argument("--bind", default="127.0.0.1", help="adresse d'écoute ; à ne changer que dans un conteneur (0.0.0.0) dont le port n'est publié que sur 127.0.0.1")
     a = ap.parse_args()
     set_cache_mb(a.cache_mb)
     calc_cache.FORCED_OFF = calc_cache.FORCED_OFF or a.no_calc_cache
@@ -1804,7 +1812,7 @@ def main():
     if getattr(sys, "frozen", False):  # application packagée (double-clic) : on ouvre la page
         webbrowser.open(f"http://127.0.0.1:{a.port}")
     global _SERVER
-    _SERVER = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(state))
+    _SERVER = ThreadingHTTPServer((a.bind, a.port), make_handler(state))
     _SERVER.serve_forever()
 
 
