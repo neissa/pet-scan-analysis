@@ -306,17 +306,21 @@ def render_study(a, b, cmp, split, view, i, vmax, cmap, spacing, mode, alpha, bo
 THUMB_ZOOM = 3  # agrandissement des vignettes (rendu net à l'affichage)
 
 
-def thumb_png(crop, view, vmax, cmap="hot"):
-    """PNG d'une vignette (`render_rgb` : fusion TEP sur CT, TEP seul sans CT), croix de repère autour du centre."""
+def thumb_png(crop, view, vmax, cmap="hot", seul=None):
+    """PNG d'une vignette (`render_rgb` : fusion TEP sur CT, TEP seul sans CT), croix de repère autour du centre.
+    seul ("pet" ou "ct") : cette couche seule, sans croix ni aucun texte incrusté (date, n° de coupe, SUVmax) : vignette
+    envoyée au second avis par IA (`avis_ia`)."""
     suv, ct = crop[view]
     # agrandie x3 (spline cubique pour le TEP, linéaire pour le CT) : sinon le recadrage à la taille native, étiré par le navigateur, est flou
     z = tuple(1 if n == 1 else THUMB_ZOOM for n in suv.shape)
     sp = tuple(s / f for s, f in zip(crop["spacing"], z))
     suv = np.clip(ndimage.zoom(suv, z, order=3), 0, None)
     ct = None if ct is None else ndimage.zoom(ct, z, order=1)
-    rgb = render_rgb(suv, view, 0, vmax, cmap, sp, ct, "fusion" if ct is not None else "pet", 0.7)
+    rgb = render_rgb(suv, view, 0, vmax, cmap, sp, ct, seul or ("fusion" if ct is not None else "pet"), 0.7)
     # même format quelle que soit la grille de la séance (résolution, version réduite, coupe) : image, croix et textes identiques
     rgb = np.array(Image.fromarray(np.ascontiguousarray(rgb, dtype=np.uint8)).resize((THUMB_PX, THUMB_PX), Image.LANCZOS))  # array : copie modifiable
+    if seul:
+        return _png(rgb)
     h, w = rgb.shape[:2]
     rgb = _cross(rgb, h // 2, w // 2, max(3, h // 12), max(4, h // 8))
     # toujours : n° de la coupe montrée (à partir de 1, comme l'écran) en bas à droite, SUVmax de la lésion à cette date

@@ -362,7 +362,7 @@ def test_review_goes_to_the_next_undecided_fixation():
     """Le bloc de revue exécuté sans navigateur : décision, compteur, fixation suivante, double clic, autre séance ouverte entre-temps."""
     js = """
 const appels = [], vus = [], dit = [];
-const noeud = () => ({ hidden: false, firstChild: {}, children: [], before() {}, contains: () => false });
+const noeud = () => ({ hidden: false, firstChild: {}, children: [], before() {}, after() {}, append() {}, replaceChildren() {}, contains: () => false });
 const boite = noeud(), $ = () => boite, el = noeud, aide = () => "", document = { activeElement: null };
 const n2 = String, pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`, loadData = () => {}, renderFollow = () => renderFixBar(), renderRefs = () => {}, valMap = () => ({}), valSave = () => {}, showMap = async () => renderFixBar();
 const fsay = t => dit.push(t), announce = t => dit.push(t), navTo = (nom, i) => vus.push(fres.new[i].suv_max);

@@ -236,11 +236,16 @@ def _commit(d, kind, fp, writes):
         try:
             for tmp, write in zip(tmps, writes.values()):
                 write(tmp)
-            _edit(d, lambda m: m.get(kind) not in (None, fp) and m.pop(kind))
+            old = _edit(d, lambda m: m.get(kind) not in (None, fp) and m.pop(kind))
             if _manifest(d).get(kind) not in (None, fp):
                 return False
-            for tmp, name in zip(tmps, writes):
-                os.replace(tmp, d / name)
+            for n, (tmp, name) in enumerate(zip(tmps, writes)):
+                try:
+                    os.replace(tmp, d / name)
+                except OSError:  # fichier projeté par une lecture (Windows) : rien n'est remplacé, l'ancien résultat reste le sien
+                    if not n and old:
+                        _edit(d, lambda m: m.setdefault(kind, old))
+                    raise
             return _edit(d, lambda m: m.update({kind: fp})) is not False
         finally:
             for tmp in tmps:
@@ -289,7 +294,10 @@ def full_cached(folder, fp):
 
 
 def room_for_full(folder, need):
-    """Place pour un volume complet de `need` octets : il doit rester le double, l'ancien volume (remplacé) compté comme libre."""
+    """Place pour un volume complet de `need` octets : il doit rester le double, l'ancien volume (remplacé) compté comme libre.
+    Faux si le cache est inactif, sans rien créer dans le dossier de la séance."""
+    if not enabled():
+        return False
     d = _slot(folder)
     old = sum((d / n).stat().st_size for n in _files_of(d, "full") if (d / n).is_file())
     return shutil.disk_usage(d).free + old >= 2 * need

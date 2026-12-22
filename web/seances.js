@@ -256,8 +256,8 @@ $("wsave").onclick = async () => {
     r = await post("/work/save", { ...body, replace: true }).catch(() => ({ error: OFFLINE }));
   $("wsave").disabled = false;
   if (r.error) return wsay(r.error, true);
-  wsay(r.cancelled || r.exists ? "" : `Travail « ${r.name} » enregistré.`);
-  if (r.name && !browseOk) toast(`Travail « ${r.name} » enregistré dans le dossier choisi.`, { ok: true });
+  wsay(r.cancelled || r.exists ? "" : r.avertissement || `Travail « ${r.name} » enregistré.`, !!r.avertissement);  // écrit, mais incomplet
+  if (r.name && !browseOk && !r.avertissement) toast(`Travail « ${r.name} » enregistré dans le dossier choisi.`, { ok: true });
 };
 // attend que la séance id de la liste soit lue et qu'aucun chargement de A ne soit en cours
 async function workWait(id) {

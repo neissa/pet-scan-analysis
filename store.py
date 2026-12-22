@@ -113,7 +113,7 @@ def _write(path, obj, raw=False):
 
 def config(strict=False):
     """Réglages ; l'ancienne liste de dossiers ouverts récemment est oubliée (elle disparaît du fichier à la prochaine écriture)."""
-    cfg = {"calc_cache": True, **_read(DIR / "config.json", {}, strict)}
+    cfg = {"calc_cache": True, "ia": False, **_read(DIR / "config.json", {}, strict)}  # ia : second avis par IA (avis_ia.py), éteint par défaut
     cfg.pop("recent", None), cfg.pop("recent_on", None)
     return cfg
 
@@ -121,6 +121,39 @@ def config(strict=False):
 def set_config(**kw):
     with _LOCK:  # lecture et écriture d'un bloc : pas de réglage perdu entre deux requêtes
         _write(DIR / "config.json", {**config(strict=True), **kw})
+
+
+# --- Second avis par IA (avis_ia.py) : clé de l'API et journal des envois, fichiers du dossier de données comme les autres
+# (chiffrés si le chiffrement est actif, listés par `inventory`, supprimés par `delete`) ---
+IA = {"ia_cle": "ia.json", "ia_journal": "ia_journal.json"}  # choix de suppression (`_files`, `delete`) -> fichier
+_IA_CLE = re.compile(r"^[\x21-\x7e]{8,300}$")  # elle part dans un en-tête HTTP : ni espace ni saut de ligne
+
+
+def ia_key():
+    """Clé de l'API : variable d'environnement PETSCAN_IA_KEY d'abord, sinon fichier du dossier de données ; « » si absente
+    ou mal formée. Jamais renvoyée à la page, ni exportée, ni journalisée, ni écrite dans les réglages."""
+    c = os.environ.get("PETSCAN_IA_KEY", "").strip()
+    if not c:
+        f = _read(DIR / IA["ia_cle"], {})
+        c = f.get("cle") if isinstance(f, dict) else ""
+    return c if isinstance(c, str) and _IA_CLE.match(c) else ""
+
+
+def set_ia_key(cle):
+    if not (isinstance(cle, str) and _IA_CLE.match(cle)):
+        raise ValueError("Clé refusée : 8 à 300 caractères, sans espace ni saut de ligne. Collez-la de nouveau, puis réessayez.")
+    _write(DIR / IA["ia_cle"], {"cle": cle})
+
+
+def ia_log(entree=None, garde=200):
+    """Journal des envois du second avis (les `garde` derniers) ; `entree` y est d'abord ajoutée."""
+    with _LOCK:
+        j = _read(DIR / IA["ia_journal"], [], strict=entree is not None)
+        j = j if isinstance(j, list) else []
+        if entree is not None:
+            j = (j + [entree])[-garde:]
+            _write(DIR / IA["ia_journal"], j)
+        return j
 
 
 def _salt(create):
@@ -190,7 +223,7 @@ def _vocab():
             "flags": {"excrétion possible", petscan.BELOW, petscan.WINDOW, *petscan.EXCL_ZONES},
             "cancer": set(methods.CANCERS), "methode": set(methods.REGISTRY), "physio": organes, "exclu": set(petscan.EXCL_ZONES),
             "verdict": {"ecarter", "revoir"}, "decision": {"suivre", "ecarter", "revoir", "annuler"}, "source": {"proposition", "lecteur"},
-            "proposition": {"suivre", "ecarter", "revoir"},
+            "proposition": {"suivre", "ecarter", "revoir"}, "ia": set(relevance.AVIS_IA),
             "classe": set(relevance.CLASSES), "motifs": set(relevance.MOTIFS)}
 
 
@@ -269,8 +302,8 @@ def maps():
 
 
 def _files(what="all", key=None):
-    if what == "patient":
-        p = _pfile(key)
+    if what == "patient" or what in IA:
+        p = _pfile(key) if what == "patient" else DIR / IA[what]
         return [p] if p.is_file() else []
     return sorted(p for p in DIR.rglob("*") if p.is_file()) if DIR.is_dir() else []
 
@@ -289,9 +322,9 @@ def inventory():
 
 
 def delete(what, key=None):
-    """Supprime un patient ou tout ; renvoie le nombre de fichiers supprimés. Un fichier verrouillé n'arrête pas les autres :
-    OSError à la fin, avec le nombre de fichiers restants."""
-    if what not in ("patient", "all"):
+    """Supprime un patient, la clé ou le journal du second avis IA (`IA`), ou tout ; renvoie le nombre de fichiers supprimés.
+    Un fichier verrouillé n'arrête pas les autres : OSError à la fin, avec le nombre de fichiers restants."""
+    if what not in ("patient", "all", *IA):
         raise ValueError("suppression inconnue")
     files, restants = _files(what, key), 0
     for p in files:

@@ -127,7 +127,7 @@ def test_reglages_et_carte_illisibles_jamais_ecrases(monkeypatch):
     store.save_map(k, {"lesions": []})
     with monkeypatch.context() as mp:
         _illisible(mp, "config.json", f"{k}.json")
-        assert store.config() == {"calc_cache": True}  # lecture seule : réglages par défaut
+        assert store.config() == {"calc_cache": True, "ia": False}  # lecture seule : réglages par défaut
         with pytest.raises(OSError):
             store.set_config(calc_cache=False)
         with pytest.raises(OSError):                   # « absente » laisserait /ref/define l'écraser
