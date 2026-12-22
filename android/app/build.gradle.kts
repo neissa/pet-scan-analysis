@@ -67,10 +67,11 @@ chaquopy {
         version = "3.10"  // seule version pour laquelle le dépôt Chaquopy fournit scipy (1.8.1)
         hostPython?.let { buildPython(it) }
         pip {
-            install("numpy")
-            install("scipy")
+            // mêmes versions que la ligne « apk » de tests.yml et release.yml
+            install("numpy==1.23.*")
+            install("scipy==1.8.1")
             install("pydicom")
-            install("matplotlib")
+            install("matplotlib==3.6.*")
             install("pillow")
         }
     }

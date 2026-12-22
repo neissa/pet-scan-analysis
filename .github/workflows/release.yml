@@ -13,7 +13,25 @@ permissions:
   contents: read
 
 jobs:
+  # mêmes versions que tests.yml, qui ne tourne pas sur un tag : rien n'est construit ni publié si pytest échoue
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { python: "3.10", apk: true }  # versions fournies par Chaquopy dans l'APK
+          - { python: "3.13", apk: false }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - if: matrix.apk
+        run: pip install "numpy==1.23.*" "scipy==1.8.1" "matplotlib==3.6.*"
+      - run: pip install -e ".[chiffrement]" pytest
+      - run: pytest -q
+
   windows:
+    needs: tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +43,7 @@ jobs:
         shell: bash
         run: |
           ./dist/PetScan/PetScan.exe --demo --port 8041 &
-          sleep 15
-          curl -sf http://127.0.0.1:8041/methods > /dev/null
+          curl -sf --max-time 10 --retry 60 --retry-delay 2 --retry-max-time 120 --retry-connrefused http://127.0.0.1:8041/methods > /dev/null
           taskkill //F //IM PetScan.exe
       - run: |
           Copy-Item LICENSE dist/PetScan/LICENSE
@@ -36,6 +53,7 @@ jobs:
         with: { name: PetScan-win64, path: PetScan-win64.zip }
 
   linux:
+    needs: tests
     runs-on: ubuntu-22.04  # glibc ancienne : l'exécutable tourne sur les distributions plus récentes
     steps:
       - uses: actions/checkout@v4
@@ -46,8 +64,7 @@ jobs:
       - name: Contrôle de l'exécutable
         run: |
           ./dist/PetScan/PetScan --demo --port 8041 &
-          sleep 15
-          curl -sf http://127.0.0.1:8041/methods > /dev/null
+          curl -sf --max-time 10 --retry 60 --retry-delay 2 --retry-max-time 120 --retry-connrefused http://127.0.0.1:8041/methods > /dev/null
           kill %1
       - run: |
           cp LICENSE three.LICENSE dist/PetScan/
@@ -56,6 +73,7 @@ jobs:
         with: { name: PetScan-linux, path: PetScan-linux-x86_64.tar.gz }
 
   android:
+    needs: tests
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -71,11 +89,16 @@ jobs:
       - name: Clé de signature fixe
         env:
           KS_B64: ${{ secrets.NETSCAN_KEYSTORE_B64 }}
-        run: echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/netscan.jks"
-      - name: APK de debug (signé avec la clé fixe)
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/netscan.jks"
+            echo "NETSCAN_KEYSTORE_FILE=$RUNNER_TEMP/netscan.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret NETSCAN_KEYSTORE_B64 absent : APK signé avec la clé debug, sans mise à jour possible par-dessus une version publiée"
+          fi
+      - name: APK de debug (signé avec la clé fixe si elle existe)
         working-directory: android
         env:
-          NETSCAN_KEYSTORE_FILE: ${{ runner.temp }}/netscan.jks
           NETSCAN_KEYSTORE_PASSWORD: ${{ secrets.NETSCAN_KEYSTORE_PASSWORD }}
           NETSCAN_KEY_ALIAS: netscan
         run: |
