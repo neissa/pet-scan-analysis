@@ -5,6 +5,7 @@ Seuls les voxels du CT passent par un dossier temporaire (`netscan-ts-*`), suppr
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -299,7 +300,11 @@ def _run(ct, spacing):
                 lines = log.read().decode("utf-8", "replace").strip().splitlines()
                 if lines and "insufficient available CPU RAM" in lines[-1]:
                     raise RuntimeError("TotalSegmentator a manqué de mémoire vive : fermez d'autres applications, puis réessayez.")
-                raise RuntimeError("TotalSegmentator a échoué : " + (lines[-1][:300] if lines else f"code {code}"))
+                why = lines[-1][:300] if lines else ""
+                if re.search(r"[\\/]", why):  # un chemin local (nom du compte) : le type d'erreur seul va à la page
+                    kind = re.match(r"[\w.]+(?=:)", why)
+                    why = kind[0] if kind else ""
+                raise RuntimeError("TotalSegmentator a échoué : " + (why or f"code {code}"))
         global last_device
         last_device = (tmp / "device.txt").read_text() if (tmp / "device.txt").is_file() else ""
         out = np.zeros(ct.shape, np.uint8)

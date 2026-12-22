@@ -45,7 +45,7 @@ def detect_nodes(ct, suv, spacing, organs_labels, liver=None, stats=None, body=N
     if crop and body.any():
         ext = [np.flatnonzero(body.any(axis=a)) for a in ((1, 2), (0, 2), (0, 1))]
         box = tuple(slice(max(0, e[0] - 2), e[-1] + 3) for e in ext)  # marge de 2 voxels : rien de ce qui compte ne touche le bord de la boîte
-        o0 = tuple(s.start for s in box)
+        o0 = tuple(int(s.start) for s in box)  # int : « coupe » part en JSON, qui refuse np.int64
         ct, suv, lab, body = ct[box], suv[box], lab[box], body[box]
     soft = body & (ct >= HU_TISSU[0]) & (ct <= HU_TISSU[1]) & (lab == 0)
     # fond : SUV médian des tissus mous hors organes (muscles surtout) ; pas la couronne, où la graisse fixe très peu
