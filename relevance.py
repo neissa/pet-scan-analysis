@@ -24,6 +24,10 @@ HU_GRAISSE, HU_AIR = (-190, -10), -500
 # shortcut: seuils empiriques repris de l'ancien indice (réglés sur une seule séance) ; ils ne font que demander une vérification
 SPIKE_SUV, SPIKE_Q = 15.0, 2.0
 A_VERIFIER, FOND = "à vérifier", "fond"
+# motifs mémorisés avec une décision : noms des critères de `score` qui peuvent porter un effet (vocabulaire fermé, exporté)
+MOTIFS = ("intensité", "localisation", "excrétion possible", "zone exclue", "pic focal très intense", "volume", "densité CT au pic")
+# champs d'une fixation lus par `score` : avec le contexte, tout ce qu'il faut pour rejouer une décision (`entree`)
+_LUS = ("suv_max", "suv_mean", "sul_max", "sul_peak", "mtv_ml", "vol_ml", "physio", "organe", "contact", "flags", "exclu")
 
 
 def _nombre(v):
@@ -99,6 +103,17 @@ def score(lesion, ctx=None):
     exclue = any(z in EXCL_ZONES for z in (lesion.get("exclu"), *flags))  # hors calcul PERCIST : ne jamais proposer de suivre
     proposition = "revoir" if mesurable is None or exclue else {"haute": "suivre", "faible": "ecarter"}.get(classe, "revoir")
     return {"classe": classe, "rang": RANG[classe], "proposition": proposition, "criteres": cr}
+
+
+def entree(lesion, ctx=None):
+    """Entrées de `score` à ranger avec une décision : `score(**entree(lesion, ctx))` rend le même résultat, sans l'image."""
+    ref = lambda r: r and {"mean": r["mean"], "sd": r["sd"]}
+    return {"lesion": {k: lesion[k] for k in _LUS if k in lesion},
+            "ctx": {k: ref(v) if k in ("foie", "sang") else v for k, v in (ctx or {}).items()}}
+
+
+def motifs(criteres):
+    return [c["nom"] for c in criteres if c["effet"]]
 
 
 def annotate(lesion, ctx=None):
