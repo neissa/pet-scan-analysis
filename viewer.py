@@ -31,6 +31,7 @@ import importlib.util
 import io
 import json
 import itertools
+import math
 import os
 import re
 import subprocess
@@ -67,16 +68,16 @@ from petscan import (warm_pool, _scaled, analyze, blood_pool_reference, ct_choic
 import followup
 from followup import NO_REF, _cmap, _view, _vmax, to_mm
 import relevance
-from render import (ANGLES, AXIS, CMAPS, MIP_MIN, ROWCOL, THUMB_ZOOM, UP, _add_b, _angle, _cross, _diff_rgb, _jpeg, _lut, _organ_at_peak, _png,
+from render import (ANGLES, AXIS, CMAPS, MIP_MIN, ROWCOL, THUMB_ZOOM, UP, _FRONT, _add_b, _angle, _cross, _diff_rgb, _jpeg, _lut, _organ_at_peak, _png,
                     _slice, _slice_off, _up, bar, measure, mip_frames, render, render_rgb, render_study, thumb_png)
 from thumbs import (series_thumb, THUMB_MM, _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, thumb_crop)
 from tracking import NEW_MAX, NEW_SCAN, _hu_at, _vals, _with_ct, local_shift, origin_of, rigid_shift, track
-from series import CT_LO, CT_STEP, SUV_STEP, Cancelled, Series, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
+from series import CT_LO, CT_STEP, SERIES_MAX, SUV_STEP, Cancelled, Series, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
 import totalseg  # organes à la demande par TotalSegmentator (environnement externe)
 
 BROWSE = importlib.util.find_spec("tkinter") is not None  # sélecteur de dossier natif disponible ?
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/dragon.stl", "/petseries")
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries")
 
 
 def _pet_pref():
@@ -175,7 +176,7 @@ def avatar_data(state, vol):
             parts.append(vol_org[::k, ::k, ::k][:n[0], :n[1], :n[2]].astype(np.uint8))
     head = json.dumps({"shape": list(n), "full": list(suv.shape), "spacing": [float(s) * k for s in spacing], "k": k, "suv_step": SUV_STEP,
                        "ct_lo": CT_LO, "ct_step": CT_STEP, "ct": ct is not None,
-                       "organs": "unavailable" if ct is None else "ready" if org else "computing",
+                       "organs": state.org_status(vol, org),
                        "organes": {i: {"nom": nm, "couleur": c} for i, (nm, c) in names.items()}, "os": list(bones)}).encode()
     return len(head).to_bytes(4, "little") + head + b"".join(p.tobytes() for p in parts)
 
@@ -211,11 +212,13 @@ def avatar_shapes(state, vol, q):
     return len(head).to_bytes(4, "little") + head + b"".join(cubes)
 
 
-CACHE_MB = int(os.environ.get("PETSCAN_CACHE_MB") or 1024)  # cache d'images rendues, en Mo (option --cache-mb)
+CACHE_MB = int(os.environ.get("PETSCAN_CACHE_MB") or (128 if "ANDROID_DATA" in os.environ else 1024))  # cache d'images rendues, en Mo (option --cache-mb)
 # --- suivi multi-dates : carte de lésions de référence mesurée à chaque séance ---
 # Messages d'erreur renvoyés à la page (_json({"error": …})) : une phrase, ce qui ne va pas puis que faire
 NO_VOLUME = "Aucune séance ouverte : ouvrez d'abord un dossier DICOM."
+ORG_FAILED = "Segmentation des organes impossible sur cette séance : le reste de l'analyse reste disponible."
 BAD_REQUEST = "Requête invalide : rechargez la page, puis réessayez."
+UNEXPECTED = "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."
 NOT_FOLDER = "Dossier introuvable : vérifiez le chemin ou choisissez le dossier avec le sélecteur."
 HTTP_ERRORS = {403: "Requête refusée : ouvrez NETScan depuis son adresse locale (http://127.0.0.1), puis réessayez.",
                404: "Adresse inconnue du serveur local : rechargez la page ; si l'erreur revient, quittez puis relancez NETScan "
@@ -228,6 +231,18 @@ HTTP_ERRORS = {403: "Requête refusée : ouvrez NETScan depuis son adresse local
 # Captées quand le suivi est appliqué à la séance affichée (pics déjà recalés par /follow, aucun recalage refait), quand la
 # référence est créée ou complétée depuis la séance affichée, et tirées des séances de la liste (version réduite) pour les
 # dates de la carte qui y figurent. En mémoire seulement, jamais sur disque.
+
+
+def _carte_ok(m):
+    """Champs d'une carte de suivi lus par /refs."""
+    return isinstance(m, dict) and isinstance(m.get("ref_date"), str) and isinstance(m.get("lesions"), list) and isinstance(m.get("dates"), dict)
+
+
+def _suivi_ok(m):
+    """Suivi lu dans un fichier de travail (venu d'ailleurs) : forme sans laquelle /avis ou /follow échoueraient."""
+    return (_carte_ok(m) and all(isinstance(l, dict) and re.match(r"^L\d+$", str(l.get("id"))) and isinstance(l.get("vox"), list) and len(l["vox"]) == 3
+                                  and all(type(c) in (int, float) for c in l["vox"]) for l in m["lesions"])
+            and all(isinstance(d, dict) and isinstance(d.get("values"), dict) for d in m["dates"].values()))
 
 
 _SEANCE = re.compile(r"^(a|b|d:\d{4}-\d{2}-\d{2}|s:\d{1,6})$")  # s:<id> : séance du pool (series.py)
@@ -359,6 +374,7 @@ class State:
         self.vol = None
         self.work_map = None  # suivi du travail ouvert, en attente du patient affiché (/work/suivi)
         self.organs = None  # (labels, infos[, detail TotalSegmentator]) du volume courant, calculés en arrière-plan
+        self.org_failed = None  # tuple `vol` dont la segmentation a échoué : « indisponible » au lieu de « en calcul » sans fin
         self.job = None     # dernier recalcul demandé : {folder, uid, method, running, error}
         self.cjob = None    # recréation des caches (rebuild.py) : {running, done, total, step, errors}
         self.mips = None    # {angle: image} du MIP tourné, remplie en arrière-plan
@@ -399,10 +415,11 @@ class State:
         self.follow = None    # dernier suivi appliqué à cette séance : {key, shift, score, method, cache, rows}
         self._ref = (None, None)  # (clé, référence foie PERCIST) calculée à la demande
         self.les_last = None      # (suv, seuil, lésions) du dernier /lesions : le tableau affiché, pour le PDF
-        self.organs = self.mips = self.cts = self.cmp = None
+        self.organs = self.org_failed = self.mips = self.cts = self.cmp = None
         self.cmp_status, self.cmp_message = "idle", ""
         self._ctcache, self._orgcache, self._nodecache = {}, {}, {}
         self._les_cache = {}  # {(volume, seuil, organes, facteur): (suv, organes, lésions)} : détections récentes
+        _FRONT.clear()  # MIP de face des séances précédentes
         self.vol = (suv, spacing, ctv, patient or {}, folder)
         self.gen += 1  # après vol, et la requête lit gen avant vol : jamais l'ancienne image rangée sous la nouvelle clé
         self.status, self.message = "ready", ""
@@ -462,6 +479,8 @@ class State:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
                 calc_cache.save_organs(vol[4], fp, res, uid, sig)
         except Exception:  # une segmentation ratée ne doit pas gêner la visionneuse
+            if self.vol is vol:
+                self.org_failed = vol
             return
         cache[uid] = res
         if self.vol is vol:  # le volume n'a pas changé pendant le calcul
@@ -471,6 +490,12 @@ class State:
             self.nodes_of(vol, res[0])  # ganglions candidats, gardés avec ces organes (la page n'attend pas)
         except Exception:
             pass
+
+    def org_status(self, vol, org):
+        """État des organes `org` de la séance vol pour la page : "ready", "unavailable" (pas de CT ou échec) ou "computing"."""
+        if vol[2] is None or (not org and self.org_failed is vol):
+            return "unavailable"
+        return "ready" if org else "computing"
 
     def follow_pref(self):
         """Met les organes affichés sur la représentation choisie, en arrière-plan."""
@@ -484,7 +509,7 @@ class State:
         vol = self.vol
         if vol is None or vol[2] is None:
             return "Pas de CT sur cette séance : les organes ne peuvent pas être calculés."
-        if self.organs is None:
+        if self.organs is None and self.org_failed is not vol:
             return "Les organes sont encore en calcul : réessayez dans un instant."
         if self.job and self.job["running"]:
             return "Un recalcul des organes est déjà en cours."
@@ -497,7 +522,7 @@ class State:
         try:
             fp = calc_cache.fingerprint(vol[4], job["uid"])
             # passer à l'autre méthode : si elle a déjà été calculée sur cette séance, on la reprend ; le bouton de la méthode affichée recalcule
-            res = calc_cache.load_organs(vol[4], fp, job["method"], job["uid"]) if job["method"] != calc_cache.method_of(self.organs) else None
+            res = calc_cache.load_organs(vol[4], fp, job["method"], job["uid"]) if self.organs is None or job["method"] != calc_cache.method_of(self.organs) else None
             if res is not None:
                 pass
             elif job["method"] == "totalseg":
@@ -558,11 +583,13 @@ class State:
     def _mips(self, vol):
         """MIP de face tourné autour de l'axe vertical, tous les 10°, en pleine résolution (quelques secondes pour les 35 angles).
         Un seul cœur ou Android : grille xy réduite ×2 (4 fois moins de mémoire et de calcul)."""
+        def shown():  # même TEP affiché : un changement de série CT remplace `vol` sans rien changer au MIP
+            return self.vol is not None and self.vol[0] is vol[0]
         try:
             k = 1 if n_workers() > 1 else 2
             sub = vol[0][:, ::k, ::k]
             frames = {}
-            if self.vol is vol:
+            if shown():
                 self.mips = frames  # remplie au fil du calcul : les premiers angles sont déjà utilisables
             fp = self.fp(vol[4])  # le MIP ne dépend pas du CT
             hit = calc_cache.load_mips(vol[4], fp)
@@ -571,10 +598,10 @@ class State:
                 return
 
             for a, img in mip_frames(sub, [a for a in ANGLES if a]):  # l'angle 0 est servi en pleine résolution, sans cache
-                if self.vol is not vol:  # séance remplacée entre-temps : on n'ajoute plus rien
+                if not shown():  # séance remplacée entre-temps : on n'ajoute plus rien
                     return
                 frames[a] = img
-            if self.vol is vol:
+            if shown():
                 calc_cache.save_mips(vol[4], fp, frames)
         except Exception:
             pass
@@ -594,7 +621,7 @@ class State:
         vol = self.vol
         if vol is not None:
             uid = self.cts["uid"] if self.cts else None
-            self.organs = self.mips = None
+            self.organs = self.org_failed = self.mips = None
             self._orgcache, self._nodecache = {}, {}
             threading.Thread(target=self._mips, args=(vol,), daemon=True).start()
             if vol[2] is not None:
@@ -712,9 +739,10 @@ class State:
         except Exception as e:
             self.cmp_status, self.cmp_message = "error", load_error(e)
         else:
-            if self.vol is vol:  # la séance A n'a pas changé pendant le calcul
+            if self.vol[0] is vol[0]:  # la séance A n'a pas changé pendant le calcul (sa série CT a pu changer) ; sinon `set` a déjà tout remis à zéro
                 self.cmp = {"suv": aligned[0], "ctv": aligned[1], "patient": patient, "folder": folder, "shift": shift, "score": score,
                             "warning": warning, "native": native}
+                self.gen += 1  # après cmp : une ancienne séance B n'est jamais servie depuis le cache d'images pour la nouvelle
                 self.cmp_status, self.cmp_message = "ready", ""
         self.cmp_progress = None
 
@@ -785,10 +813,13 @@ class State:
 
 def make_handler(state):
     cache, cache_lock = OrderedDict(), threading.Lock()  # images déjà rendues (coupes revues, coupes voisines préchargées)
-    used = [0]  # octets du cache ; borne : CACHE_MB
+    used, seen = [0], [state.gen]  # octets du cache (borne : CACHE_MB) ; génération de ses images
 
     def cached(key, make):
         with cache_lock:
+            if seen[0] != state.gen:  # séance, organes ou séance B remplacés : les images d'avant ne serviront plus
+                cache.clear()
+                used[0], seen[0] = 0, state.gen
             if key in cache:
                 cache.move_to_end(key)
                 return cache[key]
@@ -849,16 +880,25 @@ def make_handler(state):
             self.close_connection = True
             self._json({"error": HTTP_ERRORS.get(code, BAD_REQUEST)}, code)
 
-        def _allowed(self, mutating):
+        def _allowed(self, mutating, strict=False):
             # Hôte local uniquement (anti DNS-rebinding) ; les actions qui changent l'état refusent les requêtes inter-sites.
-            if self.headers.get("Host", "").rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
+            host = self.headers.get("Host", "")
+            if host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
                 return False
-            return not mutating or self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+            if not mutating:
+                return True
+            site = self.headers.get("Sec-Fetch-Site")
+            if site:
+                return site in ("same-origin", "none")
+            # Navigateur sans Sec-Fetch-Site (anciens Safari et WebView) : Origin, sinon Referer, doit être cette adresse. Ni l'un ni
+            # l'autre : client sans navigateur, ou GET d'un site qui masque son adresse ; refusé si strict (suppression).
+            src = self.headers.get("Origin") or self.headers.get("Referer")
+            return src.split("/")[2:3] == [host] if src else not strict
 
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            if not self._allowed(u.path in MUTATING_GET):
+            if not self._allowed(u.path in MUTATING_GET, strict=u.path == "/data/delete"):
                 return self.send_error(403)
             self._gen = state.gen  # avant vol (voir State.set)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps
@@ -878,7 +918,7 @@ def make_handler(state):
             except (KeyError, ValueError):
                 return self.send_error(400)
             except Exception:  # pas de trace (ni chemin) dans la console ni dans la page : une phrase lisible
-                return self._json({"error": "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."}, 500)
+                return self._json({"error": UNEXPECTED}, 500)
 
         # --- données enregistrées (dossier unique de store.py) : inventaire sans identité, aperçu, suppression ---
         @route("/data")
@@ -967,6 +1007,8 @@ def make_handler(state):
                     if m:  # suivi du patient : le pseudonyme (sel local) change d'un appareil à l'autre, le fichier le transporte
                         f = m.get("folder")
                         work["suivi"] = {**m, "folder": at(f) if f and os.path.isdir(f) else None}
+                    if len(folders) > SERIES_MAX:  # il ne pourrait plus être rouvert
+                        raise ValueError(f"Travail de plus de {SERIES_MAX} séances (la liste, la séance affichée, la séance B et la référence du suivi) : retirez-en de la liste, puis réessayez.")
                     try:
                         work["folders"] = [Path(os.path.relpath(f, base)).as_posix() for f in folders]
                     except ValueError:  # autre lecteur Windows : pas de chemin relatif possible
@@ -985,9 +1027,13 @@ def make_handler(state):
                     return self._json({"error": f"{missing} dossier(s) DICOM introuvable(s) : gardez le fichier à la même place par rapport aux séances. Rien n'a été changé."}, 409)
                 m = w.get("suivi")
                 if m is not None:
-                    if not isinstance(m.get("lesions"), list) or not isinstance(m.get("dates"), dict):
+                    if not _suivi_ok(m):
                         raise ValueError("Fichier de travail refusé : suivi des lésions non valide.")
                     m = {**m, "folder": None if m["folder"] is None else folders[m["folder"]]}
+                pos = lambda i: type(i) is int and 0 <= i < len(folders)
+                if (not pos(w["a"]) or not all(w[k] is None or pos(w[k]) for k in ("b", "ref")) or not isinstance(w["page"], dict)
+                        or len(folders) > SERIES_MAX or len(set(folders)) < len(folders)):  # tout est contrôlé avant de vider la liste
+                    raise ValueError(f"Fichier de travail refusé : liste des séances non valide ({SERIES_MAX} au plus, sans doublon). Rien n'a été changé.")
                 if w["recon"] != _pet_pref():
                     store.set_config(pet_recon=w["recon"])  # mêmes SUV qu'à l'enregistrement
                 se.reset()
@@ -1051,7 +1097,7 @@ def make_handler(state):
         def _get_refs(self, q, vol):
             cur = store.patient_key(vol[3]) if vol else None
             refs = [{"key": k, "ref_date": m["ref_date"], "n": len(m["lesions"]), "dates": sorted(m["dates"], key=store.date_key)}
-                    for k, m in store.maps()]
+                    for k, m in store.maps() if _carte_ok(m)]  # une carte abîmée ne prive pas les autres patients de leur suivi
             return self._json({"current": cur if any(r["key"] == cur for r in refs) else None, "refs": refs})
 
         @route("/methods")  # registre des méthodes d'analyse (methods.py) : la page n'en connaît aucune
@@ -1335,6 +1381,7 @@ def make_handler(state):
             suv, spacing, ctv, patient, folder = vol
             org, si = state.organs, state.sul
             ref, msg = None, ("Référence foie indisponible : pas de CT dans cette séance ; utilisez le seuil manuel." if ctv is None
+                              else "Référence foie indisponible : segmentation des organes impossible sur cette séance ; utilisez le seuil manuel." if state.org_status(vol, org) == "unavailable"
                               else "Référence foie : segmentation des organes en cours…" if org is None else "")
             if org is not None:
                 try:
@@ -1343,7 +1390,7 @@ def make_handler(state):
                     return self._json({"error": "Référence foie impossible à calculer : utilisez le seuil manuel."})
                 msg = ref["msg"] if ref else "Référence foie indisponible : foie introuvable ou trop petit ; utilisez le seuil manuel."
             pool = blood_pool_reference(suv, org[0], spacing, si["factor"]) if org is not None else None
-            return self._json({**si, "ref": ref, "ref_msg": msg, "pool": pool, "computing": ctv is not None and org is None})
+            return self._json({**si, "ref": ref, "ref_msg": msg, "pool": pool, "computing": state.org_status(vol, org) == "computing"})
 
         @route("/img", vol=True)
         def _get_img(self, q, vol):
@@ -1352,8 +1399,12 @@ def make_handler(state):
             z = float(q.get("z", 1))
             if cmap not in CMAPS or mode not in ("pet", "fusion", "ct") or not 1 <= z <= 32:
                 return self.send_error(400)
+            vmax, alpha, x0, y0, split = nums = [float(v) for v in (q["vmax"], q.get("alpha", 0.6), q.get("x0", 0), q.get("y0", 0), q.get("split", 0.5))]
+            if not all(map(math.isfinite, nums)):  # un NaN passerait les bornes ci-dessous et rendrait la clé du cache introuvable
+                return self.send_error(400)
+            vmax, alpha, split = min(max(vmax, 0.5), 100.0), min(max(alpha, 0), 1), round(min(max(split, 0), 1), 3)
             w = 1 / z
-            box = tuple(min(max(float(q.get(k, 0)), 0), 1 - w) for k in ("x0", "y0")) + (w,)
+            box = tuple(min(max(v, 0), 1 - w) for v in (x0, y0)) + (w,)
             org, cmpd, cmpmode = state.organs, state.cmp, q.get("cmp", "a")
             if cmpmode not in ("a", "b", "swipe", "diff"):
                 return self.send_error(400)
@@ -1365,29 +1416,29 @@ def make_handler(state):
                 frame, sp = self._mip_source(q, spacing)
             if frame is False:
                 return self._json({"error": "MIP en cours de calcul : réessayez dans quelques secondes."}, 503)
-            split = round(min(max(float(q.get("split", 0.5)), 0), 1), 3)
             b = (cmpd["suv"], cmpd["ctv"]) if cmpd else None
             labels, names = totalseg.shown(org)[:2] if q.get("organs") == "1" and org else (None, ORGANS)
             i = (_angle(int(q["i"])) if cmpmode == "a" else 0) if q["view"] == "mip" else int(q["i"])
             oa, ob = self._off(q, "oa"), self._off(q, "ob")  # décalages manuels de A et de B
             fmt = "jpg" if q.get("fmt") == "jpg" else "png"  # jpg : défilement ; png : image au repos (sans perte)
-            key = (q["view"], i, float(q["vmax"]), cmap, mode, float(q.get("alpha", 0.6)), box, self._gen, id(suv), id(ctv),
+            key = (q["view"], i, vmax, cmap, mode, alpha, box, self._gen, id(suv), id(ctv),
                    id(labels), cmpmode, split if cmpmode == "swipe" else 0, id(b[0]) if b else 0, oa, ob, fmt)
             return self._send(cached(key, lambda: render_study(
-                (suv, ctv), b, cmpmode, split, q["view"], int(q["i"]), float(q["vmax"]), cmap, sp, mode,
-                float(q.get("alpha", 0.6)), box, labels, frame, oa, ob, fmt, names)),
+                (suv, ctv), b, cmpmode, split, q["view"], int(q["i"]), vmax, cmap, sp, mode,
+                alpha, box, labels, frame, oa, ob, fmt, names)),
                 "image/jpeg" if fmt == "jpg" else "image/png")
 
         @route("/organs", vol=True)
         def _get_organs(self, q, vol):
             suv, spacing, ctv, patient, folder = vol
             org = state.organs
-            nodes = "unavailable" if ctv is None else "ready" if org and state.nodes_of(vol, org[0], compute=False) is not None else "computing"
+            status = state.org_status(vol, org)
+            nodes = "computing" if status == "ready" and state.nodes_of(vol, org[0], compute=False) is None else status
             method, pref, job = "totalseg" if org and len(org) > 2 else "regles", _org_pref(), state.job
             # le calcul d'une autre séance est annoncé si celle-ci l'attend (même représentation à appliquer ensuite)
             if job and job["folder"] != folder and not (job["running"] and method != pref == job["method"]):
                 job = None
-            return self._json({"status": "unavailable" if ctv is None else "ready" if org else "computing", "nodes": nodes,
+            return self._json({"status": status, "message": ORG_FAILED if status == "unavailable" and ctv is not None else "", "nodes": nodes,
                                "method": method, "pref": pref, "totalseg": totalseg.python() is not None,
                                "job": job and {k: job.get(k, "") for k in ("method", "running", "error", "device")},
                                "organes": [dict(id=k, **v) for k, v in (org[1] if org else {}).items()]})
@@ -1401,7 +1452,8 @@ def make_handler(state):
             suv, spacing, ctv, patient, folder = vol
             org = state.organs
             if ctv is None or org is None:
-                return self._json({"status": "unavailable" if ctv is None else "computing", "nodes": []})
+                status = state.org_status(vol, None)
+                return self._json({"status": status, "nodes": [], **({"error": ORG_FAILED} if status == "unavailable" and ctv is not None else {})})
             try:
                 return self._json({"status": "ready", "nodes": state.nodes_of(vol, org[0])})
             except Exception as e:
@@ -1485,7 +1537,14 @@ def make_handler(state):
                 return self.send_error(403)
             path = urlparse(self.path).path
             fn = POSTS.get(path)
-            return self.send_error(404) if fn is None else fn(self, path)
+            if fn is None:
+                return self.send_error(404)
+            try:
+                return fn(self, path)
+            except store.Locked:
+                return self._locked()
+            except Exception:  # comme do_GET : ni trace ni chemin dans la console, une phrase pour la page
+                return self._json({"error": UNEXPECTED}, 500)
 
         def _post_restart(self, path):  # build interne seulement : le serveur se relance, la page se recharge quand il répond de nouveau
             if not DEV:
@@ -1525,7 +1584,7 @@ def make_handler(state):
                 return self._json({"error": err}, 404)
             return self._send(pdf, "application/pdf", extra={"Content-Disposition": 'attachment; filename="suivi.pdf"'})
 
-        def _post_vol(self, path):  # /export.pdf et /ref/* : demandent un volume chargé (les /ref/* aussi le verrou)
+        def _post_vol(self, path):  # /export.pdf et /ref/* : demandent un volume chargé (et le verrou, sauf la page des coupes seule)
             if path.startswith("/ref/") and not store.session_ok(self._token()):
                 return self._locked()
             vol = state.vol
@@ -1556,6 +1615,8 @@ def make_handler(state):
                 split, b = float(st.get("split", 0.5)), ((cmpd["suv"], cmpd["ctv"]) if cmpd else None)
                 oa, ob = (tuple(int(c) for c in st.get(k, (0, 0, 0))) for k in ("oa", "ob"))  # décalages manuels affichés
                 opts = pdf_options(req)  # sections par séance demandées (None : page des coupes seule, comme avant)
+                if opts and not store.session_ok(self._token()):  # elles lisent la carte de suivi du patient
+                    return self._locked()
                 anon = req.get("sans_identite", st.get("sans_identite", True))
                 if not isinstance(anon, bool):
                     raise ValueError("sans_identite")
@@ -1644,7 +1705,7 @@ def main():
     ap.add_argument("--demo", action="store_true", help="volume synthétique")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--no-calc-cache", action="store_true", help="ne garde pas sur disque les calculs (organes, ganglions, MIP), quel que soit le réglage de la page")
-    ap.add_argument("--cache-mb", type=int, default=CACHE_MB, help="taille du cache d'images rendues, en Mo (défaut 1024)")
+    ap.add_argument("--cache-mb", type=int, default=CACHE_MB, help="taille du cache d'images rendues, en Mo (défaut 1024, 128 sur Android)")
     a = ap.parse_args()
     set_cache_mb(a.cache_mb)
     calc_cache.FORCED_OFF = calc_cache.FORCED_OFF or a.no_calc_cache

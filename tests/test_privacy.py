@@ -66,10 +66,10 @@ class Client:
     def __init__(self, srv):
         self.srv, self.cookie = srv, ""
 
-    def req(self, method, path, obj=None, site=None):
+    def req(self, method, path, obj=None, site="same-origin"):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port)
         h = {"Host": f"127.0.0.1:{self.srv.server_port}", "Content-Type": "application/json", "Cookie": self.cookie,
-             **({"Sec-Fetch-Site": site} if site else {})}
+             "Sec-Fetch-Site": site}
         c.request(method, path, body=None if obj is None else json.dumps(obj), headers=h)
         r = c.getresponse()
         sc = r.getheader("Set-Cookie")
@@ -80,7 +80,7 @@ class Client:
         return r.status, (json.loads(body) if r.getheader("Content-Type", "").startswith("application/json") else body)
 
     get = lambda self, path: self.req("GET", path)
-    post = lambda self, path, obj=None, site=None: self.req("POST", path, obj or {}, site)
+    post = lambda self, path, obj=None, site="same-origin": self.req("POST", path, obj or {}, site)
 
 
 def test_routes_encrypt_lock_unlock_without_phrase_in_url():
@@ -146,6 +146,46 @@ def test_lock_without_encryption_token_required_expiry_and_backoff(monkeypatch):
         assert other.get("/data")[0] == 200                          # plus de verrou
     finally:
         srv.shutdown()
+
+
+def test_lock_covers_every_route_reading_the_patient_map(monkeypatch):
+    """Verrou sans chiffrement (rien ne lève Locked) : sans jeton, aucune route GET ou POST n'atteint les cartes de suivi."""
+    import viewer
+    from test_viewer import _server
+    state = viewer.State()
+    suv, sp, ct = viewer.demo()
+    state.set(suv, sp, ct, {**PAT, "Date de l'examen": "01/04/2026"}, "d")
+    state.organs = (ct.astype("uint8") * 0, {})
+    k = _seed()
+    store.save_map(k, {**MAP, "lesions": []})
+    monkeypatch.setattr(viewer, "browse", lambda *a: "")                 # jamais de boîte native dans un test
+    monkeypatch.setattr(viewer, "_restart", lambda: None)
+    srv = _server(state)
+    c, other, read = Client(srv), Client(srv), []
+    views = [{"view": v, "i": 10, "z": 1, "x0": 0, "y0": 0} for v in ("axial", "coronal", "sagittal")]
+    pdf = {"state": {"views": views, "vmax": 10, "cmap": "jet", "mode": "fusion", "alpha": 0.6, "measures": []}}
+    try:
+        assert c.post("/secu/enable", {"phrase": "verrou de test", "chiffre": False})[0] == 200
+        for name in ("load_map", "maps", "export_map", "patient_key"):
+            real = getattr(store, name)
+            monkeypatch.setattr(store, name, lambda *a, _r=real, **kw: read.append(1) or _r(*a, **kw))
+        q = f"?key={k}&lesion=L1&date=01/04/2026&thr=2.5&view=axial&i=30&vmax=10&c=30,30,30&fx=0.4&fy=0.4&cmap=hot&what=all&confirm=1"
+        for path in srv.RequestHandlerClass.routes:
+            st = other.get(path + q)[0]
+            assert not read, path
+            assert st == 423 or path not in viewer.DATA_ROUTES or path == "/refs", path
+        assert {"/thumbs", "/thumb"} <= set(viewer.DATA_ROUTES)
+        for path in srv.RequestHandlerClass.posts:
+            if not path.startswith("/secu/"):
+                other.post(path, {"key": k, "op": "name", "id": "L1", "value": "x", "page": {}, **pdf, "seances": ["a"], "lesions": {"mode": "suivies"}})
+                assert not read, path
+        assert other.post("/export.pdf", {**pdf, "seances": ["d:2026-04-01"]})[0] == 423
+        assert other.post("/export.pdf", pdf)[1].startswith(b"%PDF")     # page des coupes seule : ne lit pas la carte
+        assert c.post("/export.pdf", {**pdf, "seances": ["a"]})[1].startswith(b"%PDF") and read
+        assert c.get(f"/thumbs?key={k}")[0] != 423
+    finally:
+        srv.shutdown()
+
 
 def test_interrupted_migration_clear_file_still_readable():
     pytest.importorskip("cryptography")
