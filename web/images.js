@@ -328,7 +328,15 @@ function toggleValid(l) {
   const m = valMap();
   m[lesId(l)] = !isValid(l, m);
   lsSet(valKey(), JSON.stringify(m));
+  renderLesionsKeepFocus(l);
+}
+// Tableau refait : au clavier, la ligne (ou la case ✓) reprend le focus ; à la souris non, ↑ / ↓ ne changeraient plus de coupe (tr exclu, demarrage.js)
+function renderLesionsKeepFocus(l) {
+  const a = document.activeElement, inTbl = $("tbl").contains(a) && a.matches(":focus-visible"), box = a?.type === "checkbox";
   renderLesions();
+  if (!inTbl) return;
+  const tr = $("tbl").querySelector(`tr.les[data-fid="${lesId(l)}"]`);
+  (box ? tr?.querySelector('input[type="checkbox"]') : tr)?.focus();
 }
 // Distance (mm) entre le curseur croisé (dernier point cliqué ou point de fixation choisi) et le pic, en tenant compte des décalages de A.
 const distTo = l => Math.hypot(...l.peak.map((p, k) => (p + off.A[k] - cur(SLICES[k])) * spacing[k]));
@@ -420,7 +428,7 @@ function renderLesions() {
   $("tbl").innerHTML = "<tr>" + cols.map(([k, t]) => sortTh(k, lesSort,
       k === "ok" ? '<span aria-hidden="true">✓</span><span class="vh">Retenu</span>' : t.replace("SUL", u),
       k === "dist" ? "Trier par distance au dernier point cliqué" : "Trier par cette colonne", k === "organe" ? "loc" : "")).join("") + "</tr>" +
-    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTag(originTxt(l.reflesion))}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">Suivre</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="Suggestion : ce point est peut-être la lésion suivie ${esc(l.near.name)} (à ${l.nearmm.toFixed(0)} mm)">= ${esc(l.near.name)} ?</button>` : ""}`}</td>` +
+    rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" data-fid="${lesId(l)}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTag(originTxt(l.reflesion))}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">Suivre</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="Suggestion : ce point est peut-être la lésion suivie ${esc(l.near.name)} (à ${l.nearmm.toFixed(0)} mm)">= ${esc(l.near.name)} ?</button>` : ""}`}</td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${fx(l.sul_peak, 2)}</td>${percist.sul !== false ? `<td>${fx(l.sul_max, 2)}</td>` : ""}<td>${fx(l.suv_max, 2)}</td>` +
       `<td>${fx(l.suv_mean, 2)}</td><td>${fx(l.mtv_ml, 1)}</td><td>${fx(l.tlg, 1)}</td>` +
@@ -492,7 +500,7 @@ function gotoLesion(l) {
   // vues zoomées : on recentre sur le point pour qu'il reste visible ; avec l'autocentrage, zoom sur l'entourage de la lésion (ux2)
   if (autoCenter) ux2AutoZoom(); else recenter();
   refresh();
-  renderLesions();  // la colonne Dist. repart de ce point
+  renderLesionsKeepFocus(l);  // la colonne Dist. repart de ce point
 }
 
 // Ganglions candidats (/nodes, calculés après les organes) : chargés à l'ouverture de la section ; clic = aller au centre ;
