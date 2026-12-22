@@ -190,6 +190,7 @@ def _vocab():
             "flags": {"excrétion possible", petscan.BELOW, petscan.WINDOW, *petscan.EXCL_ZONES},
             "cancer": set(methods.CANCERS), "methode": set(methods.REGISTRY), "physio": organes, "exclu": set(petscan.EXCL_ZONES),
             "verdict": {"ecarter", "revoir"}, "decision": {"suivre", "ecarter", "revoir", "annuler"}, "source": {"proposition", "lecteur"},
+            "proposition": {"suivre", "ecarter", "revoir"},
             "classe": set(relevance.CLASSES), "motifs": set(relevance.MOTIFS)}
 
 

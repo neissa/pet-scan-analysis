@@ -659,10 +659,11 @@ def _juge(state, vol):
 
 def _journal(m, date, vox, decision, v, accepte=False):
     """Ajoute la décision au journal de la carte (ajout seul : une décision changée en ajoute une autre). source : « proposition »
-    si le lecteur a accepté celle de l'appli, « lecteur » sinon."""
+    si le lecteur a accepté celle de l'appli, « lecteur » sinon. proposition : celle affichée, que `entree` seule ne redonne pas
+    toujours (« déjà écartée » à une autre date)."""
     m.setdefault("decisions", []).append({
         "date": date, "vox": vox, "decision": decision, "source": "proposition" if accepte and decision == v["proposition"] else "lecteur",
-        "classe": v["classe"], "entree": v["entree"], "regles": relevance.VERSION, "algo": calc_cache.ALGO_VERSION, "le": time.strftime("%d/%m/%Y")})
+        "proposition": v["proposition"], "classe": v["classe"], "entree": v["entree"], "regles": relevance.VERSION, "algo": calc_cache.ALGO_VERSION, "le": time.strftime("%d/%m/%Y")})
 
 def _to_ref_vox(state, m, vol, date, cur, f):
     """Voxel `cur` de la séance affichée -> voxel de la séance de la carte `m` ; None si aucun recalage n'est connu.

@@ -321,7 +321,8 @@ const lesId = l => l.peak.join(",");
 // Validation PERCIST : le serveur retire déjà les voxels des organes à fixation physiologique (et leur marge) ; un point à leur contact est seulement signalé (physio) ;
 // le choix de l'utilisateur l'emporte. Champ valide absent (organes pas encore calculés) : retenu.
 // Choix rangé dans la carte du patient quand elle existe (fixation écartée à cette date, op « ignore » / « unignore ») ; sinon, et pour
-// ce que la carte ne sait pas dire (point retenu malgré une zone exclue, lésion suivie), dans le navigateur, par dossier.
+// ce que la carte ne sait pas dire (point retenu malgré une zone exclue, lésion suivie) ou refuse (organes indisponibles, date absente),
+// dans le navigateur, par dossier.
 let percist = {};
 // clé du navigateur : empreinte du dossier, jamais son chemin (il peut porter un nom)
 const valHash = s => { let a = 0xdeadbeef, b = 0x41c6ce57;
@@ -353,18 +354,20 @@ const valSave = m => { const s = JSON.stringify(m); if (s !== (lsGet(valKey()) |
 let valBusy = false;
 async function toggleValid(l) {
   if (valBusy) return;
-  const m0 = valMap(), v = !isValid(l, m0), liste = lesionList, voulu = liste.map(x => x === l ? v : isValid(x, m0)), carte = fmap && !l.inref, key = fkey;
+  const m0 = valMap(), v = !isValid(l, m0), liste = lesionList, voulu = liste.map(x => x === l ? v : isValid(x, m0)), key = fkey;
+  let carte = fmap && !l.inref;
   if (carte) {
     valBusy = true;
     try {
       const r = await refUpdate(v ? "unignore" : "ignore", { vox: l.peak });
-      if (r.error) { toast(r.error); return renderLesionsKeepFocus(l); }
-      if (fmap && fkey === key) fmap.ignores = r.ignores;
-      if (fkey !== key || lesionList !== liste) return renderLesions();  // autre séance ou autre seuil entre-temps
-      const i = fres && !v ? fres.new.findIndex(n => (n.detection || n.peak).join(",") === lesId(l)) : -1;
+      const change = fkey !== key || lesionList !== liste;  // autre séance ou autre seuil entre-temps
+      if (r.error) { toast(r.error + (change ? "" : " Choix ✓ gardé dans ce navigateur seulement.")); carte = false; }  // organes ou date absents : la carte refuse, pas la case
+      else if (fmap && fkey === key) fmap.ignores = r.ignores;
+      if (change) return renderLesions();
+      const i = carte && fres && !v ? fres.new.findIndex(n => (n.detection || n.peak).join(",") === lesId(l)) : -1;
       if (i >= 0) { fres.new.splice(i, 1); fres.new_total--; renderFollow(); }  // écartée ici : plus à revoir dans l'onglet Suivi
     } finally { valBusy = false; }
-    delete m0[lesId(l)]; valSave(m0);
+    if (carte) { delete m0[lesId(l)]; valSave(m0); }
   }
   const m = valMap();  // reste dans le navigateur ce que la carte ne donne pas : ce point, ou un voisin à moins de 10 mm dont elle a remplacé la décision
   lesionList.forEach((x, i) => { if (isValid(x, m) !== voulu[i] || x === l && !carte) m[lesId(x)] = voulu[i]; });

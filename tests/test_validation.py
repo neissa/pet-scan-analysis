@@ -232,7 +232,9 @@ def test_source_tells_an_accepted_proposition_from_a_choice_of_the_reader():
         _maj(state, "add", key, vox=n["peak"], accepte=True)
     else:
         _maj(state, "ignore", key, vox=n["peak"], verdict=n["pertinence_proposition"], accepte=True)
-    assert [d["source"] for d in store.load_map(key)["decisions"]][1:] == ["lecteur", "lecteur", "proposition"]
+    js = store.load_map(key)["decisions"][1:]
+    assert [d["source"] for d in js] == ["lecteur", "lecteur", "proposition"]
+    assert [d["proposition"] for d in js] == [n["pertinence_proposition"]] * 3                 # ce que l'appli proposait, quelle que soit la décision
 
 
 def test_invalid_decisions_are_refused():
@@ -257,6 +259,8 @@ def test_exported_decisions_hold_no_free_text():
     assert out["decisions"] == store.load_map(key)["decisions"] and out["ignores"] == store.load_map(key)["ignores"]   # tout est exportable
     piege = {k: "Jean Exemple" for k in ("verdict", "classe", "decision", "source", "date", "le", "exclu", "physio", "proposition", "nom")}
     assert store._pseudo({"decisions": [piege], "ignores": [{**piege, "motifs": ["Jean Exemple"]}]}) == {"decisions": [{}], "ignores": [{"motifs": []}]}
+    propositions = {"decisions": [{"proposition": p} for p in ("suivre", "ecarter", "revoir")]}
+    assert store._pseudo(propositions) == propositions
 
 
 # --- B2 : mémoire entre séances ---
@@ -291,7 +295,12 @@ def test_fixation_dismissed_on_another_date_is_shown_and_proposed_so():
     assert not any(c["nom"] == "déjà écartée" for c in l3["pertinence_detail"])               # le tableau garde sa propre liste
     assert _maj(state, "ignore", key, vox=n3["peak"], accepte=True)["ok"]
     m = store.load_map(key)
-    assert m["decisions"][-1]["source"] == "proposition" and _rejoue(m["decisions"][-1]) and [x["date"] for x in m["ignores"]] == [D2, D3]
+    d = m["decisions"][-1]
+    assert d["source"] == "proposition" and _rejoue(d) and [x["date"] for x in m["ignores"]] == [D2, D3]
+    assert d["proposition"] == "ecarter" != relevance.score(**d["entree"])["proposition"]     # proposition affichée : « déjà écartée » comprise
+    assert _maj(state, "ignore", key, vox=n3["peak"])["ok"]                                   # « Écarter » au lieu d'« Accepter » : même proposition au journal
+    d = store.load_map(key)["decisions"][-1]
+    assert (d["source"], d["proposition"]) == ("lecteur", "ecarter")
 
 
 def test_kept_for_review_elsewhere_is_not_a_dismissal():
@@ -407,8 +416,10 @@ let lesionList = [P(1), P(4), P(40, { valide: false }), P(60, { inref: 1 })];
   const appelsCarte = [...appels];
   const miroir = JSON.parse(mem.get(valKey()));
   fmap.ignores = []; const ailleurs = etat();                                                   // décision annulée sur un autre appareil
-  refus = true; await toggleValid(b);
-  console.log(JSON.stringify({ cle, sans, local, nAppels, suite, appelsCarte, miroir, ailleurs, apresRefus: etat(), messages }));
+  refus = true; await toggleValid(a); await toggleValid(b);                                     // organes indisponibles, date absente…
+  const apresRefus = etat(), garde = mem.get(valKey()), p = toggleValid(a);
+  lesionList = [P(1)]; await p;                                                                 // autre liste pendant l'attente : rien n'est rangé
+  console.log(JSON.stringify({ cle, sans, local, nAppels, suite, appelsCarte, miroir, ailleurs, apresRefus, messages, intact: mem.get(valKey()) === garde }));
 })();
 """
     out = json.loads(subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", check=True).stdout)
@@ -418,7 +429,9 @@ let lesionList = [P(1), P(4), P(40, { valide: false }), P(60, { inref: 1 })];
                             [False, False, True, True], [False, False, True, False]]         # deux points à 6 mm : chacun garde son choix
     assert out["appelsCarte"] == ["unignore", "ignore", "ignore", "unignore"]                 # lésion suivie : navigateur seul
     assert out["miroir"]["1,1,1"] == 0 and out["miroir"]["4,1,1"] is False and out["miroir"]["40,1,1"] is True
-    assert out["ailleurs"][0] is True and out["apresRefus"] == out["ailleurs"] and out["messages"] == ["refus"]
+    assert out["ailleurs"] == [True, False, True, False] and out["apresRefus"] == [False, True, True, False]   # carte refusée : navigateur
+    garde = "refus Choix ✓ gardé dans ce navigateur seulement."
+    assert out["messages"] == [garde, garde, "refus"] and out["intact"]
 
 
 # --- export ---
