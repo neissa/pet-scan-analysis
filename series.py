@@ -606,13 +606,16 @@ class Series:
 
     def max_at(self, s, q, radius_mm=12):
         """(SUVmax d'affichage à ≤ radius_mm du voxel q de s, voxel réduit le plus proche de q) ; (None, None) hors du volume.
-        Rayon inférieur à un demi-bloc (position exacte) : le seul bloc qui contient q, jamais une structure voisine plus chaude."""
+        Rayon inférieur à un demi-bloc (position exacte) : les blocs à ≤ 1 voxel plein de q (point cliqué juste à côté du pic),
+        jamais une structure voisine plus chaude au-delà."""
         k, sp = s["k"], np.asarray(s["spacing"], float) * s["k"]
         c = [int(round((v - (k - 1) / 2) / k)) for v in q]
         # dernières coupes au-delà des blocs entiers (`reduce` les écarte) : bloc du bord
         c = [min(a, m - 1) if v <= full - 1 else a for a, m, v, full in zip(c, s["suv"].shape, q, s["shape"])]
-        n = [int(np.ceil(radius_mm / v)) if radius_mm >= v / 2 else 0 for v in sp]
-        win = s["suv"][tuple(slice(max(0, a - m), max(0, a + m + 1)) for a, m in zip(c, n))]
+        n = [int(np.ceil(radius_mm / v)) for v in sp]
+        rng = [(a - m, a + m) if radius_mm >= v / 2 else (min(a, int((p - 1) // k)), max(a, int((p + 1) // k)))
+               for a, m, v, p in zip(c, n, sp, q)]
+        win = s["suv"][tuple(slice(max(0, lo), max(0, hi + 1)) for lo, hi in rng)]
         if not win.size:
             return None, None
         return float(win.max()) * SUV_STEP, [min(max(a, 0), m - 1) for a, m in zip(c, s["suv"].shape)]

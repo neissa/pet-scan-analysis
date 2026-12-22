@@ -189,11 +189,22 @@ def test_exact_position_ignores_a_hotter_neighbour_block():
     q[2, 2, 2], q[2, 2, 3], q[4, 2, 2] = 40, 255, 70
     s = {"k": 2, "spacing": (2.0, 2.0, 2.0), "shape": (11, 10, 10), "suv": q}
     se = Series(threading.Event())
-    for p in ((4, 4, 4), (5, 5, 5)):
+    for p in ((4, 4, 4), (5, 5, 4)):
         assert se.max_at(s, p, 0.1)[0] == pytest.approx(4.0)
     assert se.max_at(s, (4, 4, 4))[0] == pytest.approx(25.5)
     assert se.max_at(s, (10, 4, 4), 0.1)[0] == pytest.approx(7.0)     # dernière coupe, hors des blocs entiers : bloc du bord
     assert se.max_at(s, (30, 4, 4), 0.1) == (None, None)
+
+
+@pytest.mark.parametrize("k", [1, 2, 3])
+def test_exact_position_one_voxel_off_the_peak_reads_the_peak(k):
+    """Point cliqué ou replacé à un voxel du pic : le pic est lu, même dans le bloc réduit voisin ; à plus d'un bloc, non."""
+    suv = np.zeros((12, 12, 12), np.float32)
+    suv[4, 4, 6], suv[4, 4, 11] = 10, 20
+    s = {"k": k, "spacing": (2.0, 2.0, 2.0), "shape": suv.shape, "suv": series.reduce(suv, None, k)[0]}
+    se = Series(threading.Event())
+    for p in ((4, 4, 5), (4, 4, 6), (4, 4, 7), (3, 4, 6), (5, 5, 5)):
+        assert se.max_at(s, p, 0.1)[0] == pytest.approx(10.0), p
 
 
 def _fake_dicom(monkeypatch, read, fail=()):
