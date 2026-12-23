@@ -8,7 +8,7 @@ plugins {
 // Sources du dépôt (racine) recopiées à chaque build, sans les dupliquer dans git : modules Python (les tests sont dans tests/) et la page (web/).
 val repoRoot = rootProject.projectDir.parentFile
 val gen = layout.buildDirectory.dir("petscan")
-// Python 3.10 du poste (pip, compilation) : `buildPython=` dans local.properties, sinon Chaquopy cherche `py -3.10` / python3.10
+// Python 3.13 du poste (pip, compilation) : `buildPython=` dans local.properties, sinon Chaquopy cherche `py -3.13` / python3.13
 val hostPython: String? = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { r -> load(r) }
 }.getProperty("buildPython")
@@ -64,14 +64,15 @@ dependencies {
 
 chaquopy {
     defaultConfig {
-        version = "3.10"  // seule version pour laquelle le dépôt Chaquopy fournit scipy (1.8.1)
+        version = "3.13"  // la plus récente avec scipy : paquets non officiels du mainteneur de Chaquopy (pypi-upstream, cp313 seulement)
         hostPython?.let { buildPython(it) }
         pip {
-            // mêmes versions que la ligne « apk » de tests.yml et release.yml
-            install("numpy==1.23.*")
-            install("scipy==1.8.1")
+            options("--extra-index-url", "https://chaquo.com/pypi-upstream/")
+            // mêmes versions que la ligne « apk » de tests.yml et release.yml ; numpy < 2 : le matplotlib de Chaquopy est compilé pour numpy 1
+            install("numpy==1.26.2")
+            install("scipy==1.16.1")
             install("pydicom")
-            install("matplotlib==3.6.*")
+            install("matplotlib==3.8.4")
             install("pillow")
         }
     }

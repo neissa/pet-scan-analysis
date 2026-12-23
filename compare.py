@@ -2,7 +2,6 @@
 Translation entière estimée par corrélation croisée (FFT) du squelette vu au CT, puis en option (`refine_rigid`) petite rotation
 rigide et translation sous-voxel ; pas de déformation.
 Grilles d'espacements différents : `resample` ramène un volume sur l'espacement de l'autre avant le recalage."""
-import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -10,9 +9,6 @@ from scipy import ndimage, optimize
 from scipy.signal import fftconvolve
 
 from organs import _body
-
-# SciPy < 1.10 avertit à chaque affine_transform à matrice diagonale (1-D), usage voulu ici et dans viewer.py ; filtre global (thread-safe, contrairement à catch_warnings)
-warnings.filterwarnings("ignore", message="The behavior of affine_transform with a 1-D array", category=UserWarning)
 
 
 def _bone(ct, step):

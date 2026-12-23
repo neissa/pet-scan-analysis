@@ -11,7 +11,7 @@ MODULES = {p.stem for p in ROOT.glob("*.py")}
 
 
 def test_pyproject_lists_every_root_module():
-    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")  # pas de tomllib : Python 3.10 (APK)
+    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     declared = set(re.findall(r'"(\w+)"', re.search(r"py-modules\s*=\s*\[(.*?)\]", toml, re.S).group(1)))
     assert declared == MODULES
 

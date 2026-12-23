@@ -19,14 +19,14 @@ jobs:
     strategy:
       matrix:
         include:
-          - { python: "3.10", apk: true }  # versions fournies par Chaquopy dans l'APK
+          - { python: "3.12", apk: true }  # bibliothèques de l'APK (voir tests.yml)
           - { python: "3.13", apk: false }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "${{ matrix.python }}" }
       - if: matrix.apk
-        run: pip install "numpy==1.23.*" "scipy==1.8.1" "matplotlib==3.6.*"
+        run: pip install "numpy==1.26.2" "scipy==1.16.1" "matplotlib==3.8.4"
       - run: pip install -e ".[chiffrement]" pytest
       - run: pytest -q
 
@@ -80,11 +80,11 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }  # pas le JDK 25
       - uses: actions/setup-python@v5
-        with: { python-version: "3.10" }  # Python de build de Chaquopy
+        with: { python-version: "3.13" }  # Python de build de Chaquopy
       - name: Configuration locale du SDK
         run: |
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
-          echo "buildPython=$(which python3.10)" >> android/local.properties
+          echo "buildPython=$(which python3.13)" >> android/local.properties
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Clé de signature fixe
         env:
