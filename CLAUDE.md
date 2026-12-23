@@ -15,6 +15,7 @@ pytest -q                            # tous les tests, dans `tests/` (dont `test
 pytest -q tests/test_viewer.py -k autoalign   # un seul test
 python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "web;web" viewer.py   # app Windows dans dist/PetScan (voir README)
 docker compose up -d --build   # serveur en conteneur (http://127.0.0.1:8000, réglages dans .env) ; --profile tunnel ajoute le tunnel Cloudflare (voir README)
+docker compose run --rm --build totalseg   # organes TotalSegmentator de toutes les séances de DICOM_DIR, sur la carte graphique (étape `totalseg` du Dockerfile, `rebuild.main`)
 cd android; $env:JAVA_HOME="<JDK 17/21>"; .\gradlew.bat assembleDebug   # APK Android (Chaquopy, Python 3.10) : android/app/build/outputs/apk/debug (voir README)
 ```
 

@@ -1,6 +1,9 @@
 """Fenêtre « Caches » : recréation des caches disque d'une ou plusieurs séances de la liste, en arrière-plan, une à la fois.
 Les dossiers viennent de la liste des séances du serveur, jamais de la page. Un échec garde le cache précédent."""
+import sys
 import threading
+import types
+from pathlib import Path
 
 import calc_cache
 import totalseg
@@ -119,3 +122,51 @@ def _organs(folder, uid, suv, ct, sp, method):
     calc_cache.save_nodes(folder, fp, detect_nodes(ct, suv, sp, res[0], ref["mean"] if ref else None), method, uid)
     if before == "totalseg":  # recréer les règles ne change pas la représentation rouverte
         calc_cache.set_active(folder, fp, before, uid)
+
+
+def main(roots):
+    """`python rebuild.py <dossier> ...` : organes TotalSegmentator des séances de ces dossiers, écrits dans le cache de calculs
+    (conteneur « totalseg » de compose.yaml). Une séance déjà calculée (cache relisible) ou sans CT est passée. Rend le nombre d'échecs."""
+    from viewer import subdirs  # à l'usage : viewer importe ce module
+    if totalseg.python() is None:
+        sys.exit("TotalSegmentator n'est pas installé ici.")
+    if not calc_cache.enabled():
+        sys.exit("Le cache de calculs est désactivé (ou le dossier de données est protégé) : rien ne serait gardé.")
+    state = types.SimpleNamespace(cancel={"cache": threading.Event()})  # ce que _session lit de State
+    job = {"step": "", "errors": [], "done": 0}
+    for root in roots:
+        r = subdirs(root)
+        if "error" in r:
+            job["errors"].append(f"{root} : {r['error']}")
+            continue
+        # shortcut: un seul niveau (le dossier est une séance, ou chaque sous-dossier en est une) ; le regroupement fin de la page (viewer._groups) n'est pas repris
+        for f in [root] if r["single"] or not r["dirs"] else [d["path"] for d in r["dirs"]]:
+            name = Path(f).name
+            try:
+                uids = list(ct_series(f))
+            except (Exception, SystemExit):
+                uids = []
+            if not uids:
+                print(f"{name} : passé (pas de CT, ou pas une séance).", flush=True)
+                continue
+
+            def done():  # relisible par la visionneuse, pour une des séries CT (l'état de `inventory` ne suffit pas sans volume complet)
+                sig = calc_cache.signature(f)
+                return any(calc_cache.load_organs(f, calc_cache.fingerprint(f, u, sig), "totalseg", u, sig) is not None for u in uids)
+            if done():
+                print(f"{name} : déjà calculé.", flush=True)
+                continue
+            print(f"{name} : calcul…", flush=True)
+            n = len(job["errors"])
+            _session(state, job, {"folder": f, "date": name, "pid": None}, ["totalseg"])
+            if len(job["errors"]) == n and not done():  # écriture refusée (disque plein) ou manifeste réécrit par une visionneuse ouverte
+                job["errors"].append(f"{name} : organes calculés mais non enregistrés ; relancez, visionneuse fermée sur cette séance.")
+            forget_headers(f)
+            print(f"{name} : " + ("échec." if len(job["errors"]) > n else f"fait ({totalseg.last_device or 'appareil inconnu'})."), flush=True)
+    for e in job["errors"]:
+        print(e, file=sys.stderr, flush=True)
+    return len(job["errors"])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:] or ["/data"]) and 1)

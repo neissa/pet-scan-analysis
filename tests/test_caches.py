@@ -100,3 +100,31 @@ def test_rebuild_writes_totalseg_and_keeps_the_old_one_on_failure(study, monkeyp
     monkeypatch.setattr(totalseg, "python", lambda: None)       # tablette : TotalSegmentator ne se recrée pas
     assert "Rien à recréer" in rebuild.start(state, None, ["totalseg"])
     json.dumps(rebuild.status(state))
+
+
+def test_rebuild_cli_skips_done_sessions_and_counts_failures(monkeypatch, capsys):
+    """`python rebuild.py <dossier>` (conteneur totalseg) : une séance déjà calculée est passée, un échec est compté."""
+    import calc_cache, rebuild, totalseg, viewer
+    monkeypatch.setattr(totalseg, "python", lambda: "python")
+    monkeypatch.setattr(calc_cache, "enabled", lambda: True)
+    monkeypatch.setattr(viewer, "subdirs", lambda root: {"single": False, "dirs": [{"path": f"{root}/{n}"} for n in ("a", "b", "c", "d", "e")]})
+    monkeypatch.setattr(rebuild, "ct_series", lambda f: {} if f.endswith("d") else {"uid": []})
+    monkeypatch.setattr(calc_cache, "signature", lambda f: "sig")
+    monkeypatch.setattr(calc_cache, "fingerprint", lambda f, u=None, sig=None: "fp")
+    saved = {"/data/a"}  # dossiers dont le cache est relisible
+    monkeypatch.setattr(calc_cache, "load_organs", lambda f, *a: () if f in saved else None)
+    seen = []
+
+    def session(state, job, s, groups):
+        seen.append((s["folder"], groups))
+        assert not state.cancel["cache"].is_set()
+        if s["folder"].endswith("c"):
+            job["errors"].append("c : séance illisible.")
+        elif s["folder"].endswith("b"):
+            saved.add(s["folder"])  # e : calculé mais rien de relisible après coup
+    monkeypatch.setattr(rebuild, "_session", session)
+    assert rebuild.main(["/data"]) == 2
+    assert seen == [(f"/data/{n}", ["totalseg"]) for n in "bce"]
+    out = capsys.readouterr()
+    assert "a : déjà calculé." in out.out and "b : fait" in out.out and "c : échec." in out.out and "illisible" in out.err
+    assert "d : passé" in out.out and "e : échec." in out.out and "non enregistrés" in out.err

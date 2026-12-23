@@ -3,7 +3,9 @@
 # Réglages dans .env (modèle : .env.example).
 services:
   netscan:
-    build: .
+    build:
+      context: .
+      target: netscan
     init: true  # récolte les processus de lecture DICOM
     restart: unless-stopped
     ports:
@@ -23,6 +25,26 @@ services:
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     depends_on: [netscan]
+
+  # Calcule les organes TotalSegmentator des séances de /data sur la carte graphique, puis s'arrête :
+  #   docker compose run --rm --build totalseg    (ou : ... totalseg python rebuild.py /data/<séance>)
+  totalseg:
+    build:
+      context: .
+      target: totalseg
+    profiles: [totalseg]
+    init: true
+    shm_size: 2gb  # échanges entre les processus de PyTorch
+    volumes:
+      - "${DICOM_DIR:?Indiquez DICOM_DIR (dossier des examens) dans .env}:/data"
+      - netscan-data:/home/netscan/.netscan
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
 volumes:
   netscan-data:
