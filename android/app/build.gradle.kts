@@ -68,7 +68,7 @@ chaquopy {
         hostPython?.let { buildPython(it) }
         pip {
             options("--extra-index-url", "https://chaquo.com/pypi-upstream/")
-            // mêmes versions que la ligne « apk » de tests.yml et release.yml ; numpy < 2 : le matplotlib de Chaquopy est compilé pour numpy 1
+            // non testées par la CI (dernières versions) ; numpy < 2 : le matplotlib de Chaquopy est compilé pour numpy 1
             install("numpy==1.26.2")
             install("scipy==1.16.1")
             install("pydicom")

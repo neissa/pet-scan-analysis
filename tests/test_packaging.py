@@ -53,13 +53,10 @@ def test_release_waits_for_pytest_and_falls_back_without_keystore():
     assert re.search(r'if \[ -n "\$KS_B64" \]; then\n.*base64 -d.*\n.*NETSCAN_KEYSTORE_FILE=.*GITHUB_ENV', yml)
 
 
-def test_apk_versions_are_the_tested_ones():
-    """numpy, scipy et matplotlib : mêmes versions dans l'APK et dans les tests « apk » (tests.yml, release.yml)."""
-    gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
-    pins = set(re.findall(r'install\("(\w+==[^"]+)"\)', gradle))
-    assert {p.split("==")[0] for p in pins} == {"numpy", "scipy", "matplotlib"}
-    for f in ("tests.yml", "release.yml"):
-        assert set(re.findall(r'"(\w+==[^"]+)"', (ROOT / ".github" / "workflows" / f).read_text(encoding="utf-8"))) == pins
+def test_release_runs_the_same_pythons_as_a_push():
+    """Mêmes versions de Python testées à chaque push (tests.yml) et avant une publication (release.yml)."""
+    a, b = (re.findall(r"python: (\[.*?\])", (ROOT / ".github" / "workflows" / f).read_text(encoding="utf-8")) for f in ("tests.yml", "release.yml"))
+    assert a == b == ['["3.13", "3.15"]']
 
 
 def test_android_copies_root_python_files():

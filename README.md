@@ -16,7 +16,7 @@ Les applications prêtes à l'emploi sont dans la section [**Releases**](../../r
 - `PetScan-linux-x86_64.tar.gz` : Linux x86-64, sans installer Python (décompresser, lancer `PetScan/PetScan`).
 - `PetScan-android-debug.apk` : tablette Android 8.0+ (APK de debug, à autoriser en « sources inconnues »).
 
-Ou depuis les sources (**Python 3.12 ou plus**, numpy ≥ 1.26.2, scipy ≥ 1.16.1, matplotlib ≥ 3.8.4, pydicom, pillow ; ces trois minimums sont les versions de l'APK, épinglées dans `android/app/build.gradle.kts`, sans numéro de version fixé pour pydicom et pillow ; tests joués en Python 3.12 avec ces trois versions, et en 3.13 avec les dernières) :
+Ou depuis les sources (**Python 3.12 ou plus**, numpy ≥ 1.26.2, scipy ≥ 1.16.1, matplotlib ≥ 3.8.4, pydicom, pillow ; ces trois minimums sont les versions de l'APK, épinglées dans `android/app/build.gradle.kts`, sans numéro de version fixé pour pydicom et pillow ; tests joués en Python 3.13 et 3.15 avec les dernières versions) :
 
 ```
 pip install -e .
@@ -25,7 +25,7 @@ python viewer.py "<dossier>" --no-calc-cache   # ne garde pas sur disque les cal
 python viewer.py "<dossier>" --cache-mb 2048   # cache d'images rendues (défaut 1024 Mo, 128 Mo sur Android ; vidé à chaque changement de séance ; variable PETSCAN_CACHE_MB) : JPEG q90 pendant le défilement, PNG sans perte dès 250 ms de repos ; le MIP rotatif (projection des voxels ≥ 0,3 SUV, au plus proche voisin : 35 angles en environ 2 s ; pixels sous 0,3 SUV noirs, un pixel isolé très chaud peut différer d'un demi-pixel d'une vraie rotation), les organes et les ganglions candidats se calculent dès l'ouverture, chaque opération en cours prenant sa ligne dans le widget de chargement (bas droite)
 python viewer.py --demo              # volume synthétique, sans DICOM (deux séances fictives dans la liste : A/B, suivi, évolution)
 python petscan.py <dossier> --thr 2.5 --mip mip.png   # ligne de commande
-pytest -q   # ~500 tests (dossier tests/) sur fantômes synthétiques ; les « xfail » sont les choix cliniques ouverts (tests/test_choix_cliniques.py), rejoués à chaque push (Python 3.12 avec les versions de l'APK, et 3.13)
+pytest -q   # ~500 tests (dossier tests/) sur fantômes synthétiques ; les « xfail » sont les choix cliniques ouverts (tests/test_choix_cliniques.py), rejoués à chaque push (Python 3.13 et 3.15)
 ```
 
 Depuis les sources, la page est relue à chaque chargement mais le code Python ne l'est qu'au lancement : après une mise à jour (`git pull`), **quittez puis relancez** `viewer.py`. Sinon la page, plus récente que le serveur, appelle des fonctions qu'il n'a pas (« Adresse inconnue du serveur local », par exemple sur le bouton Évolution) ; un bandeau en haut à droite le signale (`/info` : `stale`, un module `*.py` modifié depuis le lancement, ou un serveur trop ancien pour le dire). Lancé depuis les sources (build interne : ni l'application packagée ni Android), un bouton « Relancer le serveur Python » (dans le menu Réglages, la roue crantée) relance le processus avec les mêmes arguments (`POST /restart`, `/info` : `dev`) puis recharge la page ; la route n'existe pas dans l'application packagée. Sous Windows, le nouveau serveur prend la place dans la même fenêtre de terminal.
@@ -229,7 +229,7 @@ L'évolution dans le temps se suit **par lésion** (onglet Suivi : courbes, vign
 
 ## Publier une version
 
-Les fichiers des releases ne sont plus construits à la main : poser un tag suffit (`git tag v0.3.0 && git push origin v0.3.0`). Le workflow [`release.yml`](.github/workflows/release.yml) lance d'abord `pytest` (Python 3.12 avec numpy 1.26.2, scipy 1.16.1 et matplotlib 3.8.4, les versions de l'APK, et Python 3.13) : **si un test échoue, rien n'est construit ni publié**. Il construit ensuite Windows, Linux et l'APK sur GitHub (les deux exécutables sont lancés une fois en mode démo pour contrôle) et crée la release avec les trois fichiers ; l'APK est signé avec la clé fixe du dépôt (secrets `NETSCAN_KEYSTORE_*`) ; sans ce secret (fork), il est signé avec une clé de debug, le run le signale, et il ne s'installe pas par-dessus une version précédente ; les notes viennent de `release-notes/<tag>.md` si ce fichier existe, sinon elles sont générées. « Run workflow » (onglet Actions) construit sans publier, pour tester.
+Les fichiers des releases ne sont plus construits à la main : poser un tag suffit (`git tag v0.3.0 && git push origin v0.3.0`). Le workflow [`release.yml`](.github/workflows/release.yml) lance d'abord `pytest` (Python 3.13 et 3.15) : **si un test échoue, rien n'est construit ni publié**. Il construit ensuite Windows, Linux et l'APK sur GitHub (les deux exécutables sont lancés une fois en mode démo pour contrôle) et crée la release avec les trois fichiers ; l'APK est signé avec la clé fixe du dépôt (secrets `NETSCAN_KEYSTORE_*`) ; sans ce secret (fork), il est signé avec une clé de debug, le run le signale, et il ne s'installe pas par-dessus une version précédente ; les notes viennent de `release-notes/<tag>.md` si ce fichier existe, sinon elles sont générées. « Run workflow » (onglet Actions) construit sans publier, pour tester.
 
 ## Construire soi-même
 
