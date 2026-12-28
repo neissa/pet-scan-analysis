@@ -18,6 +18,7 @@ import petscan
 import store
 
 ALGO_VERSION = 9  # à incrémenter à chaque changement de organs.py, nodes.py ou du calcul du MIP : les anciens résultats sont ignorés
+SUIVI = "+2"  # version du recalage par lésion du suivi (`tracking.local_shift`, `followup._depuis_origine`) : ne périme que les `follow@`, pas les autres caches
 NAME = ".netscan_cache"
 MANIFEST = "manifest.json"
 
@@ -585,17 +586,18 @@ def load_align(folder, key):
 
 def save_follow(folder, key, f, vox):
     """Recalage du suivi d'une séance sur une référence (`followup._follow`) : décalage global, rotation rigide et décalage
-    raffiné par lésion, avec le voxel de référence `vox` {id: voxel} qui l'a produit. Aucune mesure, aucune identité."""
+    raffiné par lésion, avec ce qui l'a produit, `vox` {id: voxel de référence, suivi de la date et du voxel d'origine si la
+    lésion a été recalée depuis cette séance}. Aucune mesure, aucune identité."""
     if key:
         M, off = f["rigid"] if f["rigid"] is not None else ((), ())
         info = {**{k: f[k] for k in ("shift", "score", "method", "rigid_info", "cache")}, "vox": vox}
-        save(folder, f"follow@{key[:16]}", key, M=np.asarray(M, float), off=np.asarray(off, float),
+        save(folder, f"follow@{key[:16]}", key + SUIVI, M=np.asarray(M, float), off=np.asarray(off, float),
              info=np.array(json.dumps(info, default=lambda o: o.tolist())))  # nombres et tableaux numpy
 
 
 def load_follow(folder, key):
     """{shift, score, method, rigid, rigid_info, cache, vox} ou None."""
-    z = load(folder, f"follow@{key[:16]}", key) if key else None
+    z = load(folder, f"follow@{key[:16]}", key + SUIVI) if key else None
     if z is None:
         return None
     info = json.loads(str(z["info"]))

@@ -4,6 +4,7 @@ import base64
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -18,9 +19,10 @@ from nodes import node_at
 from organs import BONES
 from petscan import URINARY, _seg_dist, _urinary_found, analyze, blood_pool_reference, excluder, measure_at, ureter_paths, vol_floor
 from render import CMAPS, _add_b, _organ_at_peak, thumb_png
+from series import _pid
 from totalseg import shown
 from thumbs import _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, series_thumb, thumb_crop
-from tracking import NEW_MAX, _hu_at, _vals, _with_ct, origin_info, origin_of, rigid_shift, track
+from tracking import _FILS, NEW_MAX, _hu_at, _vals, _with_ct, local_shift, origin_info, origin_of, rigid_shift, track
 
 
 def _where(org, spacing, peak):
@@ -154,6 +156,45 @@ def _ctx(state, vol, q=None):
         return relevance.annotate(l, c)
     return ctx, note
 
+def _sur_grille(ct, sp, spacing):
+    """CT d'espacement sp ramené à `spacing` (même origine) ; None sans CT."""
+    return ct if ct is None or same_grid(sp, spacing) else resample(ct, sp, spacing, order=1, fill=-1000)
+
+def _origine(state, m, l, patient):
+    """(séance de la liste, voxel) où la lésion a été découverte, si ce n'est pas la référence et que son CT est lisible ; sinon None."""
+    seen = l.get("seen") or {}
+    if m["ref_date"] in seen:
+        return None
+    pool = {s["date"]: s for s in state.series.ready() if s["folder"] and s.get("ct") is not None and s["pid"] == _pid(patient)}
+    return next(((pool[d], p) for d, p in seen.items() if d in pool), None)
+
+def _depuis_origine(state, m, vol, f, ori, tick):
+    """Recalage propre de chaque lésion de `ori` {id: `_origine`}, de sa séance d'origine vers la séance affichée, ajouté à
+    f["cache"] : son voxel de référence n'est qu'une position déduite, fausse de 1 à 2 cm sur un membre, qui ne sert ici que de départ."""
+    spacing, ctv = np.array(vol[1]), vol[2]
+    todo = [l for l in m["lesions"] if l["id"] in ori and l["id"] not in f["cache"]]
+    for s in {ori[l["id"]][0]["id"]: ori[l["id"]][0] for l in todo}.values():  # un seul CT d'origine en mémoire à la fois
+        step = f"Recalage des lésions découvertes le {s['date']}…"
+        tick(step)
+        ct = (s.get("full") or {}).get("ct")
+        if ct is None:
+            garde = state._refct  # le CT de la référence reste celui gardé par `ref_ct`
+            ct = state.ref_ct(s["folder"], lambda p: tick(step, p))
+            state._refct = garde
+        ct = _sur_grille(ct, s["spacing"], vol[1])
+        if ct is None:
+            continue
+
+        def un(l):
+            p = np.array(l["vox"]) * (m.get("spacing") or vol[1]) / spacing
+            o = np.array(ori[l["id"]][1]) * s["spacing"] / spacing
+            d = np.rint(p + rigid_shift(f["rigid"], f["shift"], p) - o).astype(int)
+            return tuple(int(v) for v in np.rint(o + local_shift(ct, ctv, d, o, vol[1]) - p))
+        ls = [l for l in todo if ori[l["id"]][0] is s]
+        with ThreadPoolExecutor(_FILS) as ex:
+            for l, d in zip(ls, ex.map(un, ls)):
+                f["cache"][l["id"]], f["vox"][l["id"]] = d, [*l["vox"], s["date"], *ori[l["id"]][1]]
+
 def _follow(state, vol, key, thr, vmin, q=None):
     """Applique la carte de référence `key` à la séance courante (recalage puis mesure de chaque lésion mémorisée)."""
     m = store.load_map(key)
@@ -173,20 +214,25 @@ def _follow(state, vol, key, thr, vmin, q=None):
     # Recalage gardé dans le cache disque de la séance (séance + CT choisi + référence) : à la réouverture, le suivi se réapplique
     # sans relire le CT de référence. La clé ne contient pas le pseudonyme local du patient : un recalage fait sur un autre
     # appareil est repris avec les séances copiées. Le décalage d'une lésion n'est repris que s'il vient du même voxel de
-    # référence ; une lésion ajoutée ou replacée depuis est seule recentrée (recalage global gardé, CT de référence relu pour elle).
+    # référence et du même point d'origine ; une lésion ajoutée ou replacée depuis est seule recentrée (recalage global gardé, CT
+    # relu pour elle). Calculé depuis la référence faute de séance d'origine dans la liste, il est refait quand elle y est.
     fp_ref = calc_cache.fingerprint(m.get("folder"))
     ck = calc_cache.align_key(state.fp(folder, (state.cts or {}).get("uid")), fp_ref) if date != m["ref_date"] else None
-    vox = {l["id"]: l.get("vox") for l in m["lesions"]}
+    les = {l["id"]: l for l in m["lesions"]}
+    ori = {i: o for i, l in les.items() if ctv is not None and origin_of(l, date, date == m["ref_date"]) is None
+           and (o := _origine(state, m, l, patient))}
     if not (f and f["key"] == key and f["vol"] is suv):
         hit = calc_cache.load_follow(folder, ck)
-        f = hit and {"key": key, "vol": suv, "ct_ref": None, "disk": True, "saved": dict(hit["cache"]), **hit}
-    if f and "vox" in f:
-        f["cache"] = {i: d for i, d in f["cache"].items() if f["vox"].get(i, vox.get(i)) == vox.get(i)}
+        f = hit and {"key": key, "vol": suv, "ct_ref": None, "disk": True, "saved": hit["vox"], **hit}
+    if f:
+        bon = lambda l, v: v[:3] == l["vox"] and ((l.get("seen") or {}).get(v[3]) == v[4:] if len(v) > 3 else l["id"] not in ori)
+        f["vox"] = {i: v for i, v in f["vox"].items() if i in les and bon(les[i], v)}
+        f["cache"] = {i: d for i, d in f["cache"].items() if i in f["vox"]}
 
     def ref_ct():  # CT de la référence, sur l'espacement de cette séance (même origine)
         tick("Lecture du CT de la référence…")
         c = state.ref_ct(m["folder"], lambda p: tick("Lecture du CT de la référence…", p)) if ctv is not None and m.get("folder") else None
-        return resample(c, sp_ref, spacing, order=1, fill=-1000) if c is not None and regrid else c
+        return _sur_grille(c, sp_ref, spacing)
     if f is None:  # recalage global une seule fois par séance et par référence
         ct_ref = rig = rinfo = None
         if date == m["ref_date"]:
@@ -205,8 +251,9 @@ def _follow(state, vol, key, thr, vmin, q=None):
                 shift, score = tuple(round((a - b) / s) for a, b, s in zip(o_ref, o_cur, spacing)), None
                 method = "coordonnées DICOM (CT de référence indisponible)"
         f = {"key": key, "vol": suv, "shift": tuple(int(s) for s in shift), "score": score, "method": method,
-             "ct_ref": ct_ref, "cache": {}, "rigid": rig, "rigid_info": rinfo}
-    elif f["ct_ref"] is None and f.get("disk") and any(origin_of(l, date, False) is None and l["id"] not in f["cache"] for l in m["lesions"]):
+             "ct_ref": ct_ref, "cache": {}, "vox": {}, "rigid": rig, "rigid_info": rinfo}
+    _depuis_origine(state, m, vol, f, ori, tick)
+    if f["ct_ref"] is None and f.get("disk") and any(origin_of(l, date, False) is None and l["id"] not in f["cache"] for l in m["lesions"]):
         f["ct_ref"] = ref_ct()
     det = None
     if thr is not None:  # nouvelles fixations : mêmes détections et même contexte que le tableau
@@ -219,10 +266,10 @@ def _follow(state, vol, key, thr, vmin, q=None):
                              sp_ref if regrid else None, _refs(state, vol, labels), f["rigid"], tick,
                              why=_why(state, vol, labels, q or {}), date=date, floor=_floor(state, vol, labels), det=det)
     state.check("follow")  # annulé à la toute fin : le suivi précédent reste en place
-    if ck and f.get("saved") != f["cache"]:
-        f["vox"] = {i: vox[i] for i in f["cache"] if i in vox}
+    f["vox"] = {i: f["vox"].get(i, list(les[i]["vox"])) for i in f["cache"]}
+    if ck and f.get("saved") != f["vox"]:
         calc_cache.save_follow(folder, ck, f, f["vox"])
-        f["saved"] = dict(f["cache"])
+        f["saved"] = f["vox"]
     kept = []
     for n in new:  # décision du lecteur à cette date : « écartée » n'est plus proposée, « à revoir » reste dans la liste, marquée
         x = _decidee(m, date, n["peak"], spacing)
@@ -811,12 +858,23 @@ def _journal(m, date, vox, decision, v, accepte=False, pilote=False):
         "date": date, "vox": vox, "decision": decision, "source": "pilote" if pilote else "proposition" if accepte and decision == v["proposition"] else "lecteur",
         "proposition": v["proposition"], "classe": v["classe"], "entree": v["entree"], "regles": relevance.VERSION, "algo": calc_cache.ALGO_VERSION, "le": time.strftime("%d/%m/%Y")})
 
+def _affine_ref(state, m, vol, cur, v, f):
+    """Voxel v de la référence donné par le recalage global pour le point `cur` de la séance affichée, affiné sur l'os autour de ce
+    point (`local_shift`, de cette séance vers la référence) ; inchangé sans CT ou sans os proche."""
+    if vol[2] is None or not m.get("folder"):
+        return v
+    sp, sp_ref = np.array(vol[1]), m.get("spacing") or vol[1]
+    ct = f["ct_ref"] if f and f.get("ct_ref") is not None else _sur_grille(state.ref_ct(m["folder"]), sp_ref, vol[1])
+    d = tuple(int(x) for x in np.rint(np.array(v) * sp_ref / sp - cur))
+    e = local_shift(vol[2], ct, d, cur, vol[1])
+    return v if e == d else [int(x) for x in np.rint((np.array(cur) + e) * sp / sp_ref)]
+
 def _to_ref_vox(state, m, vol, date, cur, f):
-    """Voxel `cur` de la séance affichée -> voxel de la séance de la carte `m` ; None si aucun recalage n'est connu.
-    f : suivi appliqué à cette séance, ou None (alors l'alignement de la liste de séances)."""
+    """Voxel `cur` de la séance affichée -> voxel de la séance de la carte `m`, par le recalage global (`_affine_ref` le précise) ;
+    None si aucun recalage n'est connu. f : suivi appliqué à cette séance, ou None (alors l'alignement de la liste de séances)."""
     if date == m["ref_date"]:
         return list(cur)
-    if f:  # recalage global/rigide (sans raffinement local : il décalait de ~17 mm)
+    if f:
         d = rigid_shift(f.get("rigid"), f["shift"], [c - s for c, s in zip(cur, f["shift"])])
         return [int(round((c - s) * b / a)) for c, s, a, b in zip(cur, d, m.get("spacing") or vol[1], vol[1])]
     if not _pool_ok(state, m, vol[4]):
@@ -951,7 +1009,7 @@ def _ref_maj(state, path, req, vol):
             m["dates"][date]["values"][lid] = _vals(r)
             _thumb_put(key, date, {lid: thumb_crop(suv, ctv, spacing, r["peak"], r["suv_max"])})
         elif (p := _to_ref_vox(state, m, vol, date, cur, f if followed else None)) is not None:
-            les["vox"] = p
+            les["vox"] = _affine_ref(state, m, vol, cur, p, f if followed else None)
         else:
             return {"error": "Suivi pas encore appliqué à cette séance : ajoutez-la à la liste des séances (la référence du patient doit y être), ou appliquez le suivi."}
         les["mm"] = to_mm(les["vox"], m.get("origin"), m.get("spacing") or spacing)

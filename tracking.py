@@ -53,15 +53,23 @@ NEW_SCAN, NEW_MAX = 100, 30  # nouvelles fixations : mesurées (par SUVmax décr
 
 
 def local_shift(ct_ref, ctv, shift, vox, spacing):
-    """Décalage global raffiné autour du point vox (repère de référence) : squelette du CT dans ±80 mm (au-delà, trop loin pour
-    guider la lésion), recherche à ±15 mm. Pas d'os assez proche (score < 0,5) ou pas de CT : décalage global inchangé."""
+    """Décalage global raffiné autour du point vox (repère de ct_ref) : squelette du CT dans ±80 mm (au-delà, trop loin pour
+    guider la lésion), recherche à ±15 mm. Pas d'os assez proche (score < 0,5) ou pas de CT : décalage global inchangé.
+    Membre qui a bougé par rapport au tronc : os tout proche seul (±60 × 45 × 45 mm) cherché à ±45 mm, retenu seulement s'il
+    s'ajuste nettement mieux (+0,1) : une côte ou une vertèbre voisine ne gagne que quelques centièmes."""
     d = tuple(int(s) for s in shift)
     if ct_ref is None or ctv is None:
         return d
     c = tuple(min(max(int(v), 0), n - 1) for v, n in zip(vox, ct_ref.shape))
     e, sc = refine_shift(ct_ref, ctv, (0, 0, 0), d, c, tuple(max(8, round(80 / s)) for s in spacing), step=1,
                          margin=tuple(max(1, round(15 / s)) for s in spacing))
-    return tuple(a + b for a, b in zip(d, e)) if sc >= 0.5 else d
+    near = tuple(a + b for a, b in zip(d, e)) if sc >= 0.5 else d
+    half = tuple(max(8, round(mm / s)) for mm, s in zip((60, 45, 45), spacing))
+    score = refine_shift(ct_ref, ctv, (0, 0, 0), near, c, half, step=1, margin=1)[1]
+    if score > 0.9:  # rien ne peut faire 0,1 de mieux
+        return near
+    e, sc = refine_shift(ct_ref, ctv, (0, 0, 0), d, c, half, step=1, margin=tuple(max(1, round(45 / s)) for s in spacing))
+    return tuple(a + b for a, b in zip(d, e)) if sc >= max(0.6, score + 0.1) else near
 
 
 def rigid_shift(rigid, shift, vox):
@@ -76,9 +84,10 @@ def rigid_shift(rigid, shift, vox):
 def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None, ctv=None, thr=None, vmin=0.1, cache=None,
           ref_spacing=None, liver=None, rigid=None, tick=None, why=None, date=None, floor=VOL_FLOOR_SUV, det=None):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
-    par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
+    par lésion sur le squelette du CT, `local_shift`, si les deux CT sont là), sans re-détection par seuil (`measure_at`).
     thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml ou foyers nets (`relevance.vol_ok`), loin de toute lésion suivie).
-    cache : {id: décalage raffiné}, réutilisé d'un appel à l'autre. ref_spacing : espacement de la grille de la référence s'il
+    cache : {id: décalage raffiné}, réutilisé d'un appel à l'autre ; déjà rempli pour les lésions recalées depuis leur séance
+    d'origine (`followup._depuis_origine`). ref_spacing : espacement de la grille de la référence s'il
     diffère (positions converties en mm sur l'espacement de cette séance, ct_ref déjà `resample`-é ; SUV mesurées sur la
     grille native, jamais interpolées). liver : références {foie, sang} de `relevance.score` (classe des nouvelles).
     rigid : (M, off) de `refine_rigid` si retenue, appliquée aux positions mémorisées (`rigid_shift`) : TEP jamais rééchantillonné.

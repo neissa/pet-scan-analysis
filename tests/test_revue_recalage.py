@@ -49,12 +49,21 @@ def test_refine_shift_margin_per_axis():
 # --- tracking.py ---
 
 @pytest.mark.parametrize("spacing", [(3.27, 5.47, 5.47), (3.27, 1.37, 1.37), (4.0, 4.0, 4.0)])
-def test_local_shift_searches_15_mm_on_each_axis(monkeypatch, spacing):
-    vu = {}
-    monkeypatch.setattr(tracking, "refine_shift", lambda *a, margin, **k: vu.update(m=margin) or ((0, 0, 0), 1.0))
+def test_local_shift_searches_15_then_45_mm_on_each_axis(monkeypatch, spacing):
+    vu = []
+    monkeypatch.setattr(tracking, "refine_shift", lambda *a, margin, **k: vu.append(margin) or ((0, 0, 0), 0.7))
     ct = np.zeros((20, 20, 20), np.int16)
     tracking.local_shift(ct, ct, (0, 0, 0), (10, 10, 10), spacing)
-    assert all(abs(n * s - 15) <= s / 2 for n, s in zip(vu["m"], spacing))
+    assert all(abs(n * s - mm) <= s / 2 for m, mm in ((vu[0], 15), (vu[-1], 45)) for n, s in zip(m, spacing))
+
+
+@pytest.mark.parametrize("large, attendu", [(0.75, (1, 0, 0)), (0.85, (9, 0, 0))])
+def test_wide_search_needs_a_clear_gain(monkeypatch, large, attendu):
+    """Une vertèbre voisine s'ajuste presque aussi bien : on ne saute pas dessus pour quelques centièmes."""
+    rep = iter([((1, 0, 0), 0.8), ((0, 0, 0), 0.7), ((9, 0, 0), large)])
+    monkeypatch.setattr(tracking, "refine_shift", lambda *a, **k: next(rep))
+    ct = np.zeros((20, 20, 20), np.int16)
+    assert tracking.local_shift(ct, ct, (0, 0, 0), (10, 10, 10), (4.0, 4.0, 4.0)) == attendu
 
 
 def test_track_same_result_without_peak_and_one_urinary_check(monkeypatch):
