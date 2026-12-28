@@ -11,7 +11,7 @@ pip install -e .
 python viewer.py "<dossier DICOM>"   # http://127.0.0.1:8000 ; sans argument : choix du dossier dans la page
 python viewer.py --demo              # volume synthétique, sans DICOM (deux séances fictives dans le pool : A/B, suivi, évolution)
 python petscan.py <dossier> --thr 2.5 --mip mip.png   # CLI : SUV + lésions
-pytest -q                            # tous les tests, dans `tests/` (dont `test_packaging.py` : modules de la racine présents dans pyproject, PyInstaller et APK) (à jouer sous Python 3.13 et 3.15, seules versions testées par la CI) (~1 min 30, fantômes synthétiques et DICOM synthétiques de `tests/dicom_synth.py` ; les `xfail` de `test_choix_cliniques.py` sont des choix cliniques ouverts)
+pytest -q -n 6 --dist worksteal      # tous les tests sur 6 processus (pytest-xdist ; sans lui : pytest -q, même résultat, ~4 min), dans `tests/` (dont `test_packaging.py` : modules de la racine présents dans pyproject, PyInstaller et APK) (à jouer sous Python 3.13 et 3.15, seules versions testées par la CI) (~1 min 15 sur une machine peu chargée, fantômes synthétiques et DICOM synthétiques de `tests/dicom_synth.py` ; les `xfail` de `test_choix_cliniques.py` sont des choix cliniques ouverts)
 pytest -q tests/test_viewer.py -k autoalign   # un seul test
 python -m PyInstaller --noconfirm --clean --onedir --name PetScan --icon assets/netscan.ico --add-data "web;web" viewer.py   # app Windows dans dist/PetScan (voir README)
 docker compose up -d --build   # serveur en conteneur (http://127.0.0.1:8000, réglages dans .env) ; --profile tunnel ajoute le tunnel Cloudflare (voir README)
@@ -68,7 +68,7 @@ Lancer depuis la racine : `viewer.py` relit les fichiers de `web/` à chaque req
   1. **Analyser** : lire le code concerné et lister tout ce que le changement touche (appelants, tests, front).
   2. **Fixer un objectif testable** : un critère vérifiable (un test qui échoue puis passe, une réponse d'API, un comportement observé dans la page).
   3. **Coder** le minimum nécessaire.
-  4. **Tester** (`pytest -q`, et vérification dans le navigateur pour le front).
+  4. **Tester** (les fichiers de tests touchés pendant le travail, puis une fois toute la suite `pytest -q -n 6 --dist worksteal`, et vérification dans le navigateur pour le front).
   5. **Recommencer** si l'objectif n'est pas atteint ; compter les échecs pour déclencher l'escalade.
 - **Worktrees** : `isolation: "worktree"` fonctionne depuis un dépôt à chemin court, par ex. `C:\git\pet-scan-analysis` (worktrees créés dans `.claude/worktrees/agent-*`, branche `worktree-agent-*`). Il échouait quand le dépôt était dans un chemin trop long (`'$GIT_DIR' too big`) : garder le dépôt à un chemin court ; à défaut, `git worktree add -b <branche> C:/wt/<nom>` et un brief avec ce chemin absolu. L'agent commite sans pousser.
 - **Ménage obligatoire** (script : `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean_worktrees.ps1`, `-WhatIf` pour simuler, `-Force` pour les non fusionnés) une fois le travail d'un worktree fini et repris (merge ou cherry-pick) : vérifier le commit de l'agent, puis `git worktree remove <chemin>`, `git branch -D <branche>` (y compris les `worktree-agent-*` orphelines), `git worktree prune`, et contrôler avec `git worktree list` et `git branch`.

@@ -23,6 +23,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Installation du projet et de pytest
-        run: pip install -e ".[chiffrement]" pytest
+        run: pip install -e ".[chiffrement]" pytest pytest-xdist
       - name: Tests
-        run: pytest -q
+        run: pytest -q -n auto --dist worksteal
