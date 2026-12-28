@@ -52,11 +52,29 @@ export class Dragon {
     this.scene = new THREE.Scene();
     const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(1, 2, 1.5);
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x302040, 2), sun);
-    const mat = c => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide });
+    const mat = (c, map = null) => new THREE.MeshLambertMaterial({ color: c, map, side: THREE.DoubleSide });
     const teal = mat(0x1f9e8f), deep = mat(0x14665e), sand = mat(0xf2e6c2), rose = mat(0xd6455a), ivory = mat(0xfff4dc), dark = mat(0x111111), throat = mat(0x7a1420);
+    // textures peintes à la volée (aucun fichier image) : taches de la peau, plaques du ventre, iris fendu
+    let seed = 7;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;  // tirage reproductible : mêmes taches à chaque activation
+    const tex = (w, h, draw) => { const can = document.createElement("canvas"); can.width = w; can.height = h; draw(can.getContext("2d")); const t = new THREE.CanvasTexture(can); t.colorSpace = THREE.SRGBColorSpace; return t; };
+    const disc = (c, color, x, y, rx, ry = rx, a = 0) => { c.fillStyle = color; c.beginPath(); c.ellipse(x, y, rx, ry, a, 0, 7); c.fill(); };
+    const skin = mat(0xffffff, tex(256, 128, c => {  // taches loin des pôles des boules, recopiées aux bords : ni pincement ni couture
+      c.fillStyle = "#1f9e8f"; c.fillRect(0, 0, 256, 128);
+      for (let i = 0; i < 40; i++) {
+        const x = rnd() * 256, y = 30 + rnd() * 68, rx = 4 + rnd() * 7, ry = 3 + rnd() * 5, a = rnd() * 3;
+        for (const dx of [-256, 0, 256]) disc(c, "#14665e", x + dx, y, rx, ry, a);
+      }
+    }));
+    const plates = mat(0xffffff, tex(8, 64, c => { c.fillStyle = "#f2e6c2"; c.fillRect(0, 0, 8, 64); c.fillStyle = "#c9b98a"; for (let y = 4; y < 64; y += 8) c.fillRect(0, y, 8, 2); }));
+    const iris = mat(0xffffff, tex(128, 64, c => {  // l'iris regarde vers +Z de la boule (u = 0,25)
+      c.fillStyle = "#fff4dc"; c.fillRect(0, 0, 128, 64);
+      disc(c, "#e0a11b", 32, 32, 13); disc(c, "#111", 32, 32, 3.5, 11); disc(c, "#fff", 36, 27, 2.5);
+    }));
     // briques, cotes en u : boule étirée, cône, articulation (groupe pivot), membrane plate (x, z) et son os
     const ball = (m, r, x, y, z, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r * u, 16, 12), m); o.position.set(x * u, y * u, z * u); o.scale.set(sx, sy, sz); return o; };
     const cone = (m, r, h, x, y, z, rx, rz = 0, sx = 1) => { const o = new THREE.Mesh(new THREE.ConeGeometry(r * u, h * u, 10), m); o.position.set(x * u, y * u, z * u); o.rotation.set(rx, 0, rz); o.scale.x = sx; return o; };
+    const along = o => { o.geometry.rotateX(Math.PI / 2); return o; };  // pôles de la boule sur l'axe tête-queue
     const joint = (parent, x, y, z, ...kids) => { const o = new THREE.Group(); o.position.set(x * u, y * u, z * u); o.add(...kids); parent.add(o); return o; };
     const flat = pts => { const geo = new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x * u, z * u)))); geo.rotateX(Math.PI / 2); return new THREE.Mesh(geo, rose); };
     const bone = (x0, z0, x1, z1) => {
@@ -65,14 +83,14 @@ export class Dragon {
     };
     // dragon original tourné vers +Z : corps, ventre, épines du dos, cou, tête (museau, mâchoire, naseaux, cornes, ouïes)
     const g = this.dragon = new THREE.Group();
-    g.add(ball(teal, 1.5, 0, 0, 0, 0.95, 0.9, 1.6), ball(sand, 1.25, 0, -0.55, 0.2, 0.85, 0.75, 1.5));
+    g.add(along(ball(skin, 1.5, 0, 0, 0, 0.95, 0.9, 1.6)), along(ball(plates, 1.25, 0, -0.55, 0.2, 0.85, 0.75, 1.5)));
     for (const z of [1, 0.2, -0.6, -1.4]) g.add(cone(rose, 0.3, 0.8, 0, 1.35 * Math.sqrt(1 - (z / 2.4) ** 2) + 0.2, z, -0.5, 0, 0.3));
-    const neck = joint(g, 0, 0.5, 1.6, ball(teal, 0.8, 0, 0.3, 0.4), ball(teal, 0.68, 0, 0.95, 0.9), cone(rose, 0.25, 0.7, 0, 1.3, 0.25, -0.9, 0, 0.3));
-    const head = joint(neck, 0, 1.6, 1.45, ball(teal, 0.95, 0, 0, 0, 1, 0.9, 1.1), ball(teal, 0.6, 0, -0.05, 1.1, 0.95, 0.6, 1.4), ball(throat, 0.3, 0, -0.25, 0.9));
+    const neck = joint(g, 0, 0.5, 1.6, ball(skin, 0.8, 0, 0.3, 0.4), ball(skin, 0.68, 0, 0.95, 0.9), cone(rose, 0.25, 0.7, 0, 1.3, 0.25, -0.9, 0, 0.3));
+    const head = joint(neck, 0, 1.6, 1.45, ball(skin, 0.95, 0, 0, 0, 1, 0.9, 1.1), ball(skin, 0.6, 0, -0.05, 1.1, 0.95, 0.6, 1.4), ball(throat, 0.3, 0, -0.25, 0.9));
     const jaw = joint(head, 0, -0.3, 0.3, ball(sand, 0.5, 0, -0.05, 0.75, 0.9, 0.4, 1.4));
     // yeux : la paupière est une demi-sphère qui bascule devant l'œil (repère de l'œil : +Z vers l'extérieur)
     this.lids = [1, -1].map(s => {
-      const dir = new V(s * 0.55, 0.35, 0.6), eye = joint(head, dir.x, dir.y, dir.z, ball(ivory, 0.27, 0, 0, 0), ball(dark, 0.13, 0, 0, 0.17));
+      const dir = new V(s * 0.55, 0.35, 0.6), eye = joint(head, dir.x, dir.y, dir.z, ball(iris, 0.27, 0, 0, 0));
       eye.quaternion.setFromUnitVectors(new V(0, 0, 1), dir.normalize());
       const lid = new THREE.Mesh(new THREE.SphereGeometry(0.32 * u, 12, 6, 0, 2 * Math.PI, 0, Math.PI / 2), teal), gill = ball(rose, 0.45, s * 0.85, 0, -0.35, 0.12, 0.7, 1);
       eye.add(lid); gill.rotation.y = -s * 0.6;
@@ -88,7 +106,7 @@ export class Dragon {
     });
     // pattes : hanche puis genou, pied griffu ; f = 1 à l'avant (plus petites), -1 à l'arrière
     this.legs = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([s, f]) => {
-      const hip = joint(g, s * (f > 0 ? 0.8 : 0.95), f > 0 ? -0.75 : -0.6, f * 1.1, ball(teal, 0.45, 0, -0.35, 0, 0.8, 1.3, 0.9));
+      const hip = joint(g, s * (f > 0 ? 0.8 : 0.95), f > 0 ? -0.75 : -0.6, f * 1.1, ball(skin, 0.45, 0, -0.35, 0, 0.8, 1.3, 0.9));
       const knee = joint(hip, 0, -0.8, 0, ball(teal, 0.3, 0, -0.35, 0, 0.8, 1.4, 0.8), ball(teal, 0.3, 0, -0.75, 0.2, 0.9, 0.5, 1.4),
                          ...[-0.15, 0, 0.15].map(x => cone(ivory, 0.07, 0.3, x, -0.8, 0.65, Math.PI / 2)));
       if (f > 0) hip.scale.setScalar(0.8);
@@ -97,7 +115,7 @@ export class Dragon {
     // queue : segments emboîtés qui ondulent, petites épines, nageoire au bout
     this.tail = []; let parent = g;
     for (let i = 0; i < 6; i++) {
-      parent = joint(parent, 0, 0, i ? -0.8 : -2, ball(teal, 0.6 - 0.07 * i, 0, 0, -0.4));
+      parent = joint(parent, 0, 0, i ? -0.8 : -2, ball(skin, 0.6 - 0.07 * i, 0, 0, -0.4));
       if (i < 4) parent.add(cone(rose, 0.2, 0.5, 0, 0.55 - 0.07 * i, -0.4, -0.5, 0, 0.3));
       this.tail.push(parent);
     }
@@ -156,7 +174,7 @@ export class Dragon {
       geo.setAttribute("color", new THREE.BufferAttribute(col.slice(0, 3 * seen.size), 3));
       return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     };
-    g.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+    g.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
     g.clear();
     g.add(mesh(model.parts[0], new V()));
     this.wings = [1, -1].map((s, n) => {
@@ -240,6 +258,6 @@ export class Dragon {
   stop() {
     this.stopped = true;
     for (const [t, ev, f] of this.on) t.removeEventListener(ev, f);
-    this.scene.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.scene.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
   }
 }
