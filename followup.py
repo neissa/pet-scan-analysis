@@ -289,14 +289,14 @@ def _follow(state, vol, key, thr, vmin, q=None):
     state.follow = f  # seulement une fois complet : une annulation laisse le suivi précédent intact
     # chaque « Appliquer le suivi » refait la capture de chaque lésion à cette date, tout de suite (sans attendre que la page les demande :
     # elle peut avoir changé de séance entre-temps)
-    _thumb_put(key, date, {i: thumb_crop(suv, ctv, spacing, r["peak"], r["suv_max"]) for i, r in rows.items() if r}, rows)
+    _thumb_put(key, date, {i: thumb_crop(suv, ctv, spacing, r.get("pos", r["peak"]), r["suv_max"]) for i, r in rows.items() if r}, rows)
     mm, ri = (lambda sp: " × ".join(f"{v:.2f}".replace(".", ",") for v in sp)), f["rigid_info"]
     warn = (f"Grille différente de la référence ({mm(sp_ref)} → {mm(spacing)} mm) : CT de référence rééchantillonné "
             "(linéaire) pour le recalage et positions converties en mm ; SUV mesurées sur la grille native de cette séance "
             "(non interpolées), mais SUVmax et volume dépendent de la taille du voxel (volume partiel)") if regrid else None
     return {"warning": warn, "date": date, "ref_date": m["ref_date"], "shift_mm": [round(s * v, 1) for s, v in zip(f["shift"], spacing)],
             "score": f["score"], "method": f["method"], "unit": state.sul["unit"], "new": new[:NEW_MAX], "new_total": total,
-            "rows": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"]} for k, r in rows.items()},
+            "rows": {k: r and {**_vals(r), "peak": r["peak"], "shift": r["shift"], "pos": r.get("pos", r["peak"])} for k, r in rows.items()},
             "rigid": ri and {"before": round(ri["before"], 3), "after": round(ri["after"], 3), "applied": f["rigid"] is not None,
                              "angles": [round(a, 1) for a in ri["angles"]], "shift_mm": [round(v, 1) for v in ri["shift_mm"]]}}
 
@@ -517,7 +517,11 @@ def _srs_reads(state, m):
                     return A @ np.asarray(se.to_ref(l["vox"], m["folder"])[0], float) + b
                 Ao, bo = se.transform(by_date[o])
                 return A @ np.linalg.solve(Ao, np.asarray(l["seen"][o], float) - bo) + b
-            qs = {l["id"]: np.asarray(o, float) if (o := origin_of(l, s["date"], is_ref)) is not None else from_origin(l) for l in les}
+            # point recalé par le suivi enregistré à cette date : plus juste que l'alignement de la liste, et tenu pour connu
+            rec = {i: v["pos"] for i, v in ((m["dates"].get(s["date"]) or {}).get("values") or {}).items() if v and v.get("pos")}
+            qs = {l["id"]: np.asarray(o, float) if (o := origin_of(l, s["date"], is_ref)) is not None else
+                  np.asarray(rec[l["id"]], float) if l["id"] in rec else from_origin(l) for l in les}
+            ex = {i: e or i in rec for i, e in ex.items()}
             reads = {}
             for l in les:  # (SUVmax, voxel réduit, voxel plein, position connue) : valeur au pic mesuré, vignette centrée sur q (le point choisi)
                 q, p = qs[l["id"]], _pic_mesure(m, l, s["date"], is_ref)
@@ -587,7 +591,8 @@ def _pool_crops(state, m, key):
     (~0,04 s par lésion et par date) et redemandés par /thumbs puis par chaque /thumb, donc gardés tant que la liste (`rev`),
     la carte (lésions, positions, dates vues) et la référence ne changent pas."""
     sig = (key, state.series.rev, m.get("folder"), m.get("ref_date"),
-           repr([(l["id"], l.get("status"), l.get("vox"), sorted(l.get("seen", {}).items()), sorted(l.get("pic", {}).items())) for l in m["lesions"]]))
+           repr([(l["id"], l.get("status"), l.get("vox"), sorted(l.get("seen", {}).items()), sorted(l.get("pic", {}).items())) for l in m["lesions"]]),
+           repr({d: {i: v.get("pos") for i, v in (e.get("values") or {}).items() if v} for d, e in m["dates"].items()}))
     with _POOL_LOCK:  # deux demandes simultanées (ouverture d'un travail) : la seconde attend le calcul de la première
         hit = _POOL_CROPS.get(sig)
         if hit is not None:
@@ -620,7 +625,7 @@ def _thumb_grid(state, vol, key):
         if vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f:
             cur = _THUMBS.get((key, f["date"]))
             if not cur or cur[0] is not f["rows"]:  # nouveau suivi appliqué : nouvelles positions
-                _thumb_put(key, f["date"], {i: thumb_crop(vol[0], vol[2], vol[1], r["peak"], r["suv_max"])
+                _thumb_put(key, f["date"], {i: thumb_crop(vol[0], vol[2], vol[1], r.get("pos", r["peak"]), r["suv_max"])
                                             for i, r in f["rows"].items() if r}, f["rows"])
         caps = [(d, v) for (k, d), v in _THUMBS.items() if k == key]
     suivi = bool(vol and f and f["key"] == key and f["vol"] is vol[0] and "rows" in f)
@@ -976,8 +981,9 @@ def _ref_maj(state, path, req, vol):
         avant = m["dates"].get(date, {})
         kept = {k: v for k, v in avant.items() if k == "pe_non_cible"}  # jugement du lecteur : survit à la remesure
         m["dates"][date] = {**kept, "shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing),
-                         # peak, shift : position de la lésion à cette date, affichée à la réouverture avant tout calcul
-                         "values": {l["id"]: (r := f["rows"][l["id"]]) and {**_vals(r), "peak": r["peak"], "shift": r["shift"]}
+                         # peak, shift : position de la lésion à cette date, affichée à la réouverture avant tout calcul ; pos : point recalé
+                         # (même endroit anatomique à chaque date), centre de sa vignette
+                         "values": {l["id"]: (r := f["rows"][l["id"]]) and {**_vals(r), "peak": r["peak"], "shift": r["shift"], "pos": r.get("pos", r["peak"])}
                                     for l in m["lesions"] if l["id"] in f["rows"]},
                          **_cond(state, vol, labels)}
         if json.dumps(avant.get("values"), sort_keys=True) != json.dumps(m["dates"][date]["values"], sort_keys=True):  # en JSON : tuples et listes égaux

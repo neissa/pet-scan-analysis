@@ -133,6 +133,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
     with ThreadPoolExecutor(_FILS) as ex:
         for les, (p, exact), r in zip(m["lesions"], at, ex.map(lambda a: _with_ct(meas(a[0]), ctv, spacing), at)):
             if r:
+                r["pos"] = [int(round(v)) for v in p]  # point recalé, avant que la mesure ne se recentre sur le voxel le plus chaud : centre des vignettes
                 if exact:
                     r["peak"], r["shift"], r["dist_mm"] = p, [0, 0, 0], 0.0
                 else:

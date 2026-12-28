@@ -103,3 +103,15 @@ def test_shift_per_lesion_is_cached_with_its_origin(suivi, monkeypatch):
     state.series.reset()  # séance d'origine absente de la liste : le recalage fait depuis elle reste valable
     followup._follow(state, ouvrir(), key, None, 0.1)
     assert len(faits) == 1
+
+
+def test_thumbnail_is_centred_on_the_registered_point_not_on_the_hottest_voxel(suivi):
+    """Fixation plus chaude à 9 mm dans le canal : la mesure s'y recentre, la vignette reste au même endroit anatomique."""
+    state, key, ouvrir = suivi
+    vol = ouvrir()
+    vol[0][tuple(LES + C + [3, 0, 0])] = 30
+    r = followup._follow(state, vol, key, None, 0.1)["rows"]["L2"]
+    pos = followup._thumb_grid(state, vol, key)["crops"][("01/03/2026", "L2")]["pos"]
+    assert _ecart(r["peak"], C + [3, 0, 0]) == 0 and _ecart(pos, C) <= 5
+    assert followup._ref_post(state, "/ref/record", {"key": key}, vol)["ok"]
+    assert store.load_map(key)["dates"]["01/03/2026"]["values"]["L2"]["pos"] == pos
