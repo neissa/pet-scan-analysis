@@ -329,7 +329,7 @@ def test_units_follow_each_date(ouvre):
     m["dates"][D1]["unit"] = "SUL"
     m["dates"][D2] = {**m["dates"][D1], "unit": "SUV"}
     store.save_map(key, m)
-    v = ouvre(state)("lesions_suivies")["lesions"][0]["mesures"]
+    v = ouvre(state)("lesions_suivies", lesion="L1")["detail"]["mesures"]
     assert [v[d]["unite_sul_peak"] for d in (D1, D2)] == ["SUL", "SUV"]
 
 
@@ -379,7 +379,9 @@ def test_nothing_free_leaves_even_in_opinions_and_errors(ouvre, monkeypatch):
     m["lesions"].append({**m["lesions"][0], "id": "ZORGLUB"})
     store.save_map(key, m)
     L = t("lesions_suivies")
-    assert L["lesions"][0]["lesion"] == "L1" and L["dates_enregistrees"] == [D1, D2] and L["lesions"][0]["mesures"][D2]["suv_max"] > 0
+    assert L["lesions"][0]["lesion"] == "L1" and L["dates_enregistrees"] == [D1, D2] and L["lesions"][0]["suv_max"][D2] > 0
+    assert t("lesions_suivies", lesion="L1")["detail"]["mesures"][D2]["suv_max"] == L["lesions"][0]["suv_max"][D2]
+    assert "Aucune lésion L99" in t("lesions_suivies", erreur=True, lesion="L99")
     for methode in ("percist", "recist"):
         a = t("avis", methode=methode)
         assert a["libelle"] and (methode == "recist" or "n° 1 → n° 2" in str(a["avertissements"]))    # machine : un rang, la différence reste dite
@@ -562,3 +564,22 @@ const LOAD_BUSY = "", srsSay = () => {}, srsPost = async () => { vu.push(watchin
 srsShowA("1").then(s => console.log(JSON.stringify([s, vu, watching])));
 """)
     assert out == ["ready", [1, 1], 0]
+
+
+def test_large_followup_fits_in_a_client_answer(monkeypatch):
+    """115 lésions à 9 dates : réponse courte (un client MCP refuse au-delà d'environ 25 000 jetons), paginée sans perte."""
+    v = {"suv_max": 3.14159, "sul_peak": 2.1, "vol_ml": 1.2, "peak": [100, 200, 200], "flags": ["excrétion possible"]}
+    ids = [f"L{i}" for i in range(1, 116)]
+    m = {"ref_date": D1, "lesions": [{"id": i, "status": "valide", "since": D1, "seen": {D1: [1, 2, 3]}} for i in ids],
+         "dates": {f"0{d}/01/2026": {"unit": "SUL", "values": {i: v for i in ids}} for d in range(1, 10)}}
+    monkeypatch.setattr(pilote, "_cle", lambda: "k")
+    monkeypatch.setattr(pilote, "lire", lambda *a, **k: m)
+    pages, debut = [], 0
+    while True:
+        r = pilote.lesions_suivies(debut=debut)
+        assert len(json.dumps(r)) < 30_000 and r["total"] == 115
+        pages += [l["lesion"] for l in r["lesions"]]
+        if not r["non_rendues_apres"]:
+            break
+        debut += r["rendues"]
+    assert pages == ids

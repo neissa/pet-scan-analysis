@@ -269,13 +269,21 @@ def _mesure(v, unite):
             **({"diametres_ct_mm": [round(v["ct"][k], 1) for k in ("long_mm", "short_mm")]} if (v.get("ct") or {}).get("long_mm") else {})}
 
 
-def lesions_suivies():
+def lesions_suivies(lesion=None, limite=50, debut=0):
     m = lire("/data/export", key=_cle())
-    return {"date_reference": m.get("ref_date"), "dates_enregistrees": list(m["dates"]), "seances_revues_par_le_lecteur": m.get("seances_revues", []), "lesions": [
-        {"lesion": l["id"], "statut": "exclue" if l.get("status") == "exclu" else "retenue", **choix(l, "organe", "ganglion"), "depuis": l.get("since"),
-         "position_verifiee_par_le_lecteur": l.get("revues", []), "absente_selon_le_lecteur": l.get("absent", []), "position_posee_par_un_llm": l.get("pilote", []),
-         "points_d_origine": l.get("seen", {}), "mesures": {d: _mesure(e["values"][l["id"]], e.get("unit")) for d, e in m["dates"].items() if l["id"] in e.get("values", {})}}
-        for l in m["lesions"] if "id" in l]}
+    L = [l for l in m["lesions"] if "id" in l]
+    out = {"date_reference": m.get("ref_date"), "dates_enregistrees": list(m["dates"]), "seances_revues_par_le_lecteur": m.get("seances_revues", []), "total": len(L)}
+    val = lambda l: {d: (e["values"][l["id"]], e.get("unit")) for d, e in m["dates"].items() if l["id"] in e.get("values", {})}
+    tete = lambda l: {"lesion": l["id"], "statut": "exclue" if l.get("status") == "exclu" else "retenue", **choix(l, "organe", "ganglion"), "depuis": l.get("since")}
+    if lesion:
+        l = next((l for l in L if l["id"] == lesion), None)
+        if l is None:
+            raise Echec(f"Aucune lésion {lesion} : appelez lesions_suivies sans numéro.")
+        return {**out, "detail": {**tete(l), "position_verifiee_par_le_lecteur": l.get("revues", []), "absente_selon_le_lecteur": l.get("absent", []), "position_posee_par_un_llm": l.get("pilote", []),
+                                  "points_d_origine": l.get("seen", {}), "mesures": {d: _mesure(v, u) for d, (v, u) in val(l).items()}}}
+    page = L[debut:debut + limite]  # tout le détail de 115 lésions à 9 dates dépasserait ce qu'un client MCP accepte
+    return {**out, "debut": debut, "rendues": len(page), "non_rendues_apres": max(0, len(L) - debut - len(page)), "lesions": [
+        {**tete(l), "suv_max": {d: v and round(v["suv_max"], 2) for d, (v, _) in val(l).items()}} for l in page], "note": "null : hors champ. Mesures complètes, positions et vérifications : rappelez avec lesion."}
 
 
 def avis(methode="percist"):
@@ -440,7 +448,8 @@ outil(image, "Image de la séance affichée : coupe axiale, coronale ou sagittal
        "suv_max": {"type": "number", "minimum": 0.5, "maximum": 100, "description": "Haut de la fenêtre SUV (défaut 10)."},
        "angle": {"type": "integer", "minimum": 0, "maximum": 350, "multipleOf": 10, "description": "MIP seulement : rotation en degrés (défaut 0, de face)."}}, ["date"], lecture=True)
 outil(evolution, "SUVmax d'un même point anatomique dans chaque séance de la liste, à partir d'un point de la séance affichée.", {"date": DATE, "point": POINT}, ["date", "point"], lecture=True)
-outil(lesions_suivies, "Lésions suivies du patient affiché : numéro, organe, statut, vérifications du lecteur, mesures enregistrées à chaque date.", {}, lecture=True)
+outil(lesions_suivies, "Lésions suivies du patient affiché : numéro, organe, statut, SUVmax enregistré à chaque date. Avec lesion : tout le détail de cette lésion (mesures, points, vérifications du lecteur). "
+      "Si non_rendues_apres > 0, rappelez avec debut.", {"lesion": LESION, "limite": LIMITE, "debut": {"type": "integer", "minimum": 0, "description": "Rang de la première lésion rendue (défaut 0)."}}, lecture=True)
 outil(avis, "Avis d'évolution calculé par une méthode publiée sur les lésions suivies (PERCIST ou RECIST 1.1). Aide à la lecture, pas un diagnostic.",
       {"methode": {"type": "string", "enum": ["percist", "recist"]}}, lecture=True)
 outil(ajouter_seance, "Ajoute à la liste le dossier DICOM d'un examen, donné par l'utilisateur. N'inventez jamais un chemin.",
