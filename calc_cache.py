@@ -168,7 +168,8 @@ def _read(d):
     les autres entrées (organes TotalSegmentator perdus)."""
     for i in range(5):
         try:
-            m = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
+            with _LOCK:  # Windows refuse de remplacer un fichier en cours de lecture (`_edit`) : l'entrée écrite était perdue
+                m = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
             return m if isinstance(m, dict) else {}
         except (FileNotFoundError, ValueError):
             return {}
@@ -201,7 +202,7 @@ def _slot(folder):
     d = _inside(folder)
     try:
         d.mkdir(exist_ok=True)
-        probe = d / ".probe"
+        probe = d / f".probe-{os.getpid()}-{threading.get_ident()}"  # un par fil : sinon l'un efface celui de l'autre, qui part dans le repli
         probe.write_bytes(b"")
         probe.unlink()
         return d

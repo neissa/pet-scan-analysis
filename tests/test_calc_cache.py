@@ -1,5 +1,6 @@
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -170,6 +171,30 @@ def test_concurrent_writers_keep_every_manifest_entry(env):
     for t in ts:
         t.join()
     assert all(calc_cache.load(env, k, fp) is not None for k in kinds)
+    assert set(calc_cache._manifest(calc_cache._inside(env))) == set(kinds)    # aucune rangée dans le dossier de repli
+
+
+def test_a_reader_never_makes_a_writer_lose_its_entry(env, monkeypatch):
+    """Windows refuse de remplacer le manifeste pendant qu'un autre fil le lit : l'écriture attend la fin de la lecture."""
+    import threading
+    store.set_config(calc_cache=True)
+    fp, d, ouvert = calc_cache.fingerprint(env), calc_cache._inside(env), threading.Event()
+    assert calc_cache.save(env, "k0", fp, a=np.zeros(3))
+    lit = Path.read_text
+
+    def lent(p, *a, **k):
+        if threading.current_thread() is not lecteur or p.name != calc_cache.MANIFEST:
+            return lit(p, *a, **k)
+        with open(p, encoding="utf-8") as f:
+            ouvert.set()
+            time.sleep(0.3)
+            return f.read()
+    monkeypatch.setattr(Path, "read_text", lent)
+    lecteur = threading.Thread(target=calc_cache._manifest, args=(d,))
+    lecteur.start()
+    assert ouvert.wait(5) and calc_cache.save(env, "k1", fp, a=np.zeros(3))
+    lecteur.join()
+    assert set(calc_cache._manifest(d)) == {"k0", "k1"}
 
 
 def test_alignments_against_two_references_both_kept(env):
