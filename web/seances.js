@@ -88,6 +88,7 @@ function srsRender(change = true) {  // change faux : seule la progression bouge
       b.setAttribute("aria-label", `${label} la séance du ${d}`); b.disabled = dis; acts.append(b); };
     btn("show", s.displayed ? "Affichée" : "Afficher", "Afficher", s.status !== "ready" || !s.can_show || s.displayed);
     if (s.status === "error" || s.status === "cancelled" || ["cancelled", "error"].includes(s.align?.status)) btn("retry", "Réessayer", "Réessayer");
+    if (s.date) btn("cr", "Compte rendu…", "Saisir ou lire le compte rendu du radiologue de");
     if (s.cache) btn("clean", `Vider le cache (${mo(s.cache)})`, "Vider le cache de");
     btn("rm", "Retirer", "Retirer");
     li.append(acts);
@@ -190,6 +191,38 @@ $("srs-reset").onclick = async () => {
                          { titre: "Tout retirer", ok: "Tout retirer", danger: true })) return;
   await srsDo("/srs/reset", {}, "Liste vidée.");
 };
+// Compte rendu du radiologue d'une séance (texte et un fichier joint) ; enregistrement refusé : la boîte se rouvre, saisie gardée
+const CR_MAX = 20 * 2 ** 20;  // comme viewer.CR_MAX
+async function srsCr(id, d) {
+  let r = await srsPost("/srs/cr", { id }), texte = r.texte, retire = false;
+  let msg = "Collez ou saisissez le texte, ou joignez le fichier. Tout reste sur cet appareil ; videz le texte pour le supprimer.";
+  const box = el("div", null, "cr-joint"), joint = el("div"), lab = el("label", r.fichier ? "Remplacer le fichier joint" : "Joindre un fichier"), inp = el("input");
+  const ouvrir = el("button", `Ouvrir « ${r.fichier} »`), oter = el("button", "Retirer le fichier");
+  const dit = t => { $("ux2dm").textContent = t; say(t, true); };
+  inp.type = "file"; inp.accept = ".pdf,.jpg,.jpeg,.png,.docx";
+  lab.append(" (PDF, JPEG, PNG ou Word, 20 Mo au plus)", inp);
+  ouvrir.type = oter.type = "button"; joint.hidden = !r.fichier;
+  ouvrir.onclick = async () => {
+    try {
+      const f = await postJson("/srs/cr", { id, ouvrir: true });
+      if (!f.ok) return dit(await errOf(f, "Fichier joint illisible : réessayez."));
+      await saveBlob(await f.blob(), r.fichier);
+    } catch (e) { dit(e instanceof TypeError ? OFFLINE : e.message); }
+  };
+  oter.onclick = () => { retire = true; joint.hidden = true; inp.focus(); say("Le fichier sera retiré à l'enregistrement."); };
+  joint.append(ouvrir, oter); box.append(joint, lab);
+  while (texte != null) {
+    texte = await ux2dPrompt(msg, texte, { titre: `Compte rendu du ${d}`, ok: "Enregistrer", long: true, extra: box });
+    if (texte == null) return;
+    const f = inp.files[0], body = { id, texte };
+    if (f && f.size > CR_MAX) { msg = `Non enregistré : « ${f.name} » dépasse 20 Mo.`; continue; }
+    try { if (f) body.fichier = { nom: f.name, data: await base64(f) }; else if (retire) body.fichier = null; }
+    catch { msg = `Non enregistré : « ${f.name} » est illisible, choisissez-le de nouveau.`; continue; }
+    const e = await srsPost("/srs/cr", body);
+    if (e.ok) return srsSay(`Compte rendu du ${d} ${e.texte || e.fichier ? "enregistré" : "vide : rien n'est gardé"}${e.fichier ? `, fichier joint : ${e.fichier}` : ""}.`);
+    msg = `Non enregistré : ${e.error}`;
+  }
+}
 $("srs-list").onclick = async e => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
@@ -203,7 +236,8 @@ $("srs-list").onclick = async e => {
     if (!await ux2dConfirm(`Vider le cache disque de la séance du ${d} (${mo(s.cache)}) ? Calculs et volume complet seront refaits à la prochaine ouverture ; le dossier DICOM n'est pas touché.`,
                            { titre: "Vider le cache", ok: "Vider", danger: true })) return;
     await srsDo("/srs/clean", { id: b.dataset.id }, r => `Cache de la séance du ${d} vidé (${pl(r.deleted, "fichier")}).`);
-  } else if (b.dataset.act === "show") srsShowA(b.dataset.id);
+  } else if (b.dataset.act === "cr") srsCr(b.dataset.id, d);
+  else if (b.dataset.act === "show") srsShowA(b.dataset.id);
 };
 $("srs-ref").onchange = async () => {  // l'alignement des autres séances repart sur la nouvelle référence (suivi par le polling)
   await srsDo("/srs/ref", { id: $("srs-ref").value || null }, "Référence de l'alignement changée : réalignement en cours.");

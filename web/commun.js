@@ -60,23 +60,28 @@ const fsay = (text, err) => sayIn("fmsg", text, err);
 // afficher, et chaque action gardée échouait en silence (« Définir comme référence »…). <dialog> modal natif : focus piégé,
 // Échap = Annuler, Entrée valide (ou annule si le focus est sur Annuler, focus initial d'une action destructive), focus rendu.
 let ux2dDlg = null;
-function ux2dAsk(message, valeur, { titre = "Confirmer", ok = "OK", annuler = "Annuler", danger = false } = {}) {
+function ux2dAsk(message, valeur, { titre = "Confirmer", ok = "OK", annuler = "Annuler", danger = false, long = false, extra = null } = {}) {
   let d = ux2dDlg;
   if (!d) {
     d = ux2dDlg = document.createElement("dialog");
     d.className = "ux2d"; d.setAttribute("aria-labelledby", "ux2dh"); d.setAttribute("aria-describedby", "ux2dm");
     d.innerHTML = `<form method="dialog"><h2 id="ux2dh"></h2><p id="ux2dm"></p><input id="ux2di" type="text" autocomplete="off" aria-labelledby="ux2dm">` +
+      `<textarea id="ux2dt" rows="14" aria-labelledby="ux2dm"></textarea><div id="ux2dx"></div>` +
       `<div class="ux2db"><button type="button" id="ux2dc"></button><button type="submit" value="ok" id="ux2do"><span aria-hidden="true">⚠ </span><span></span></button></div></form>`;
     d.querySelector("#ux2dc").onclick = () => d.close("");
+    // Échap ne jette pas un long texte modifié (le bouton Annuler le fait)
+    d.addEventListener("cancel", e => { const t = d.querySelector("#ux2dt"); if (!t.hidden && t.value !== t.defaultValue) e.preventDefault(); });
     d.addEventListener("keydown", e => e.stopPropagation());  // raccourcis clavier de la page muets pendant la question
     document.body.append(d);
   }
   if (d.open) d.close("");  // une seule question à la fois : la précédente est annulée
-  const inp = d.querySelector("#ux2di"), okb = d.querySelector("#ux2do"), from = document.activeElement;
+  const [inp, autre] = (long ? ["#ux2dt", "#ux2di"] : ["#ux2di", "#ux2dt"]).map(s => d.querySelector(s)), okb = d.querySelector("#ux2do"), from = document.activeElement;
   d.querySelector("#ux2dh").textContent = titre; d.querySelector("#ux2dm").textContent = message;
   d.querySelector("#ux2dc").textContent = annuler; okb.lastChild.textContent = ok;
   okb.classList.toggle("danger", danger); okb.classList.toggle("primary", !danger);
-  inp.hidden = valeur === null; inp.value = valeur ?? "";
+  d.classList.toggle("long", long); autre.hidden = true;
+  d.querySelector("#ux2dx").replaceChildren(...(extra ? [extra] : []));
+  inp.hidden = valeur === null; inp.defaultValue = inp.value = valeur ?? "";
   d.returnValue = "";
   return new Promise(res => {
     d.addEventListener("close", () => {
@@ -90,7 +95,7 @@ function ux2dAsk(message, valeur, { titre = "Confirmer", ok = "OK", annuler = "A
 }
 // -> Promise<boolean> ; danger : bouton rouge marqué ⚠, focus initial sur Annuler
 function ux2dConfirm(message, opts) { return ux2dAsk(message, null, opts); }
-// -> Promise<string|null> (null : annulé)
+// -> Promise<string|null> (null : annulé) ; long : texte de plusieurs lignes ; extra : élément ajouté sous la saisie
 function ux2dPrompt(message, valeur = "", opts) { return ux2dAsk(message, String(valeur), opts); }
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);

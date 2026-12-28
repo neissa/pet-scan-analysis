@@ -76,7 +76,7 @@ from render import (ANGLES, AXIS, CMAPS, MIP_MIN, ROWCOL, THUMB_ZOOM, UP, _FRONT
                     _slice, _slice_off, _up, bar, measure, mip_frames, render, render_rgb, render_study, thumb_png)
 from thumbs import (series_thumb, THUMB_MM, _THUMBS, _THUMBS_LOCK, _full_crop, _same_folder, _thumb_put, series_crop, thumb_crop)
 from tracking import NEW_MAX, NEW_SCAN, _hu_at, _vals, _with_ct, local_shift, origin_of, rigid_shift, track
-from series import CT_LO, CT_STEP, SERIES_MAX, SUV_STEP, Cancelled, Series, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
+from series import CT_LO, CT_STEP, SERIES_MAX, SUV_STEP, Cancelled, Series, _pid, load_error, reduce as series_reduce  # pool de N séances (Cancelled, load_error : partagés)
 import totalseg  # organes à la demande par TotalSegmentator (environnement externe)
 
 # sélecteur de dossier natif disponible ? (Linux sans écran, par ex. Docker : non, le chemin se saisit dans la page)
@@ -84,8 +84,13 @@ BROWSE = importlib.util.find_spec("tkinter") is not None and (sys.platform in ("
 # noms publics acceptés en plus de l'adresse locale (tunnel Cloudflare du conteneur Docker), séparés par des virgules ; vide : local seulement
 HOSTS = tuple(h.strip().lower() for h in os.environ.get("PETSCAN_HOSTS", "").split(",") if h.strip())
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
-DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan",
+DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan", "/srs/cr",
                "/pilote/fixations", "/ia/apercu", "/ia/journal", "/ia/avis", "/ia/cle")  # second avis par IA (avis_ia.py) : les deux derniers sont des POST
+
+
+CR_MAX = 20 * 2 ** 20  # fichier joint à un compte rendu (octets) ; types acceptés, jamais une page web ni un programme
+CR_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 
 
 def _pet_pref():
@@ -1617,6 +1622,46 @@ def make_handler(state):
                                       float(q.get("pct", 50)), ctv_m, q.get("source", "pet"), float(q.get("tol", 50)), frame,
                                       self._off(q, "ob" if cmpd else "oa")))
 
+        def _srs_cr(self, path):
+            """/srs/cr {id} : compte rendu du radiologue de cette séance ({texte, fichier : nom du fichier joint ou null}) ;
+            {id, texte} l'enregistre (vide : le supprime) ; {id, fichier: {nom, data (base64)}} joint un fichier, null le retire ;
+            {id, ouvrir: true} rend le fichier joint."""
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if n > CR_MAX * 4 // 3 + 400_000:
+                    return self._json({"error": "Compte rendu ou fichier joint trop volumineux (20 Mo au plus) : réduisez-le, puis réessayez."}, 413)
+                req = json.loads(self.rfile.read(n))
+                s, texte = state.series.get(str(req["id"])), req.get("texte")
+                if texte is not None:
+                    texte = texte.strip()
+                joint = req.get("fichier")
+                if joint is not None:
+                    nom = re.sub(r"[\x00-\x1f]", "", re.split(r"[\\/]", joint["nom"])[-1])[-150:]
+                    if Path(nom).suffix.lower() not in CR_TYPES:
+                        return self._json({"error": "Type de fichier refusé : joignez un PDF, une image JPEG ou PNG, ou un document Word (.docx)."}, 400)
+                    if not base64.b64decode(joint["data"], validate=True):
+                        return self._json({"error": "Fichier joint vide : choisissez-en un autre."}, 400)
+                    joint = {"nom": nom, "data": joint["data"]}
+            except (KeyError, ValueError, TypeError, AttributeError):
+                return self._json({"error": BAD_REQUEST}, 400)
+            if s is None or not store._DATE.fullmatch(s["date"] or ""):
+                return self._json({"error": "Séance introuvable ou sans date d'examen : attendez la fin de sa lecture, puis réessayez."}, 404)
+            vol = state.vol  # même patient que la séance affichée : identité déjà en mémoire, sinon relue dans les en-têtes
+            pat = vol[3] if vol and s["pid"] and _pid(vol[3]) == s["pid"] else read_patient_info(s["folder"]) if s["folder"] else {}
+            if not str(pat.get("Identifiant") or "").strip():
+                return self._json({"error": "Identifiant du patient absent des fichiers DICOM : compte rendu impossible à enregistrer pour cette séance."}, 400)
+            key = store.patient_key(pat, create=bool(texte or joint))
+            if key and "fichier" in req:
+                store.save_cr_file(key, s["date"], joint)
+            if key and texte is not None:
+                store.save_cr(key, s["date"], texte)
+            f = store.load_cr_file(key, s["date"]) if key else None
+            if req.get("ouvrir"):
+                if not f:
+                    return self._json({"error": "Aucun fichier joint à cette séance."}, 404)
+                return self._send(base64.b64decode(f["data"]), CR_TYPES[Path(f["nom"]).suffix.lower()], extra={"Content-Disposition": "attachment"})
+            return self._json({"ok": True, "texte": store.load_cr(key).get(s["date"], "") if key else "", "fichier": f and f["nom"]})
+
         # --- pool de N séances (series.py) ---
         def _srs_post(self, path):
             """POST /srs/add {folder}, /srs/remove {id}, /srs/reset, /srs/ref {id ou null : automatique}, /srs/retry {id},
@@ -1829,7 +1874,7 @@ def make_handler(state):
              "/pilote": H._pilote_post, "/work/save": H._work_post, "/work/load": H._work_post, "/work/suivi": H._work_suivi, "/ia/avis": H._ia_post, "/ia/cle": H._ia_post,
              **dict.fromkeys(("/ref/define", "/ref/update", "/ref/record"), H._post_vol),
              **dict.fromkeys(("/secu/enable", "/secu/unlock", "/secu/lock", "/secu/disable"), H._secu_post),
-             **dict.fromkeys(("/srs/add", "/srs/remove", "/srs/reset", "/srs/ref", "/srs/retry", "/srs/show", "/srs/compare", "/srs/clean"), H._srs_post)}
+             **dict.fromkeys(("/srs/add", "/srs/remove", "/srs/reset", "/srs/ref", "/srs/retry", "/srs/show", "/srs/compare", "/srs/clean"), H._srs_post), "/srs/cr": H._srs_cr}
     H.posts = POSTS
     H.routes = ROUTES  # lisible par les tests (table de routes sans serveur)
     return H

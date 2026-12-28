@@ -24,6 +24,8 @@ public class SaveRulesTest {
     public void mimeListeBlanche() {
         assertTrue(SaveRules.allowedMime("application/pdf"));
         assertTrue(SaveRules.allowedMime("application/json"));
+        assertTrue(SaveRules.allowedMime("image/png"));
+        assertEquals("cr.jpg", SaveRules.cleanName("cr.jpg", "image/jpeg"));
         assertFalse(SaveRules.allowedMime("text/html"));
         assertFalse(SaveRules.allowedMime("application/vnd.android.package-archive"));
         assertFalse(SaveRules.allowedMime(null));

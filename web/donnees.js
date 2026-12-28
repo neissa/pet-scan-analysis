@@ -33,7 +33,7 @@ async function loadData() {
 // Choix du menu : même présentation pour chacun, « ce que c'est », puis « sera supprimé » (fichiers de l'appli, entrées du navigateur)
 function dataDesc(what, key) {
   const { refs } = dataSt, r = refs.find(x => x.key === key);
-  return what === "patient" ? (r ? `Carte de suivi du patient ${key.slice(0, 8)} : ${r.n} lésion(s), ${r.dates.length} date(s), référence du ${r.ref_date}.` : "Carte de suivi.")
+  return what === "patient" ? (r ? `Carte de suivi du patient ${key.slice(0, 8)} : ${r.n} lésion(s), ${r.dates.length} date(s), référence du ${r.ref_date}. Les comptes rendus de ce patient et leurs fichiers joints sont supprimés avec elle.` : "Carte de suivi.")
     : what === "calc" ? "Calculs gardés sur disque (organes, ganglions, MIP) des séances ouvertes dans cette session et du dossier de données de l'appli ; ils seront recalculés à la prochaine ouverture."
     : what === "fav" ? "Choix ✓ des points de fixation, gardés par le navigateur pour chaque dossier."
     : what === "ia_journal" ? "Journal des envois du second avis par IA : jour, hôte, modèle, tailles et chiffres envoyés (ni images ni clé)."

@@ -18,6 +18,7 @@ import android.view.View;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
 import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -49,10 +50,11 @@ import java.net.Socket;
 public class MainActivity extends Activity {
     static final int PORT = 8000;
     static final String URL = "http://127.0.0.1:" + PORT + "/";
-    static final int PICK_A = 1, PICK_B = 2, PICK_S = 3;  // un sélecteur par champ dossier : séance A (#folder), B (#cfolder), séance ajoutée à la liste (#sfolder)
+    static final int PICK_A = 1, PICK_B = 2, PICK_S = 3, PICK_F = 4;  // PICK_F : fichier joint (<input type=file>) ; un sélecteur par champ dossier : séance A (#folder), B (#cfolder), séance ajoutée à la liste (#sfolder)
     static boolean serverStarted;  // un seul serveur par processus, même si l'activité est recréée
 
     WebView web;
+    ValueCallback<Uri[]> fileCb;  // réponse attendue par la page pour un <input type=file>
     volatile String pageUrl;  // page principale courante (le pont est appelé hors du fil UI, où getUrl() est interdit)
     final String[] last = {null, null, null};  // dernier dossier choisi par champ : le sélecteur y repart, indépendamment pour A et B
 
@@ -86,6 +88,20 @@ public class MainActivity extends Activity {
         // défense en profondeur : la page a ses propres boîtes (ux2dConfirm / ux2dPrompt), mais sans WebChromeClient un
         // confirm()/prompt() natif oublié répondrait Annuler sans rien afficher ; ici, une AlertDialog Android (page locale seulement)
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                            .putExtra(Intent.EXTRA_MIME_TYPES, SaveRules.TYPES.keySet().toArray(new String[0])), PICK_F);
+                } catch (ActivityNotFoundException e) {
+                    fileCb = null;
+                    return false;
+                }
+                return true;
+            }
+
             @Override
             public boolean onJsAlert(WebView v, String url, String msg, JsResult r) {
                 return ask(url, msg, null, r, false);
@@ -314,6 +330,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PICK_F && fileCb != null) {  // toujours une réponse, même annulé : sinon le champ reste bloqué
+            fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+            fileCb = null;
+        }
         if ((req != PICK_A && req != PICK_B && req != PICK_S) || res != RESULT_OK || data == null || data.getData() == null) return;
         String docId = DocumentsContract.getTreeDocumentId(data.getData());
         if (!docId.contains(":")) return;  // fournisseur autre que le stockage local (cloud…) : pas de chemin réel
