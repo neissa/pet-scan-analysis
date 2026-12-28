@@ -342,13 +342,16 @@ function valMap() {
   if (!fmap) return m;
   for (const id in m) if (m[id] === 0) delete m[id];
   for (const x of fmap.ignores || []) {
-    if (x.date !== examDate() || (x.verdict || "ecarter") !== "ecarter") continue;
+    if (x.date !== examDate() || (x.verdict || "ecarter") !== "ecarter" || x.source === "pilote") continue;  // écartée par un LLM : au lecteur de décider
     let best = null, bd = REF_MM;  // le point le plus proche seulement : son voisin garde son propre choix
     for (const l of lesionList) { const d = mmBetween(l.peak, x.vox || []); if (d <= bd) { bd = d; best = l; } }
     if (best) m[lesId(best)] ??= 0;
   }
   return m;
 }
+// décision d'un LLM sur ce point (pilote.py) : une mention, sans effet sur la case ✓
+const llmDit = v => v === "revoir" ? "LLM : à revoir" : "LLM : à écarter";
+const llmAvis = l => (fmap?.ignores || []).filter(x => x.source === "pilote" && x.date === examDate() && mmBetween(l.peak, x.vox || []) <= REF_MM).map(x => llmDit(x.verdict))[0] || "";
 const isValid = (l, m = valMap()) => !!(m[lesId(l)] ?? l.valide ?? true);
 const valSave = m => { const s = JSON.stringify(m); if (s !== (lsGet(valKey()) || "{}")) lsSet(valKey(), s); };
 let valBusy = false;
@@ -398,7 +401,7 @@ const relCell = l => l.pertinence == null ? "<td>—</td>" : `<td class="rel rel
   `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul>` +
   (iaOn && !l.inref ? `<button type="button" class="iaun" aria-label="Second avis IA pour le point n° ${l.n}" title="${IA_TIP}">Second avis IA pour ce point</button>` : "") + "</details>" +
   // proposition de l'appli (règles) et second avis IA : là où l'on décide de suivre ; jamais sur une lésion déjà suivie, jamais une décision
-  (l.inref ? "" : `<span class="prop">Proposé : ${PROPOSE[l.pertinence_proposition]}</span>${l.ia ? iaBadge(l.ia).map(e => e.outerHTML || e).join("") : ""}`) + "</td>";
+  (l.inref ? "" : `<span class="prop">Proposé : ${PROPOSE[l.pertinence_proposition]}</span>${l.ia ? iaBadge(l.ia).map(e => e.outerHTML || e).join("") : ""}${llmAvis(l) && ` <b>${llmAvis(l)}</b>`}`) + "</td>";
 // --- Second avis par IA sur le tableau (parcours commun : iaDemande, suivi.js) : points affichés (filtre et volume minimum) non suivis,
 // dans l'ordre du tableau, IA_MAX au plus ; un : cette seule ligne. La page n'envoie que des pics : le serveur relit son propre tableau ---
 const IA_MAX = 8;  // avis_ia.MAX_FIX

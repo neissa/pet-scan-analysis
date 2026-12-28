@@ -3,9 +3,12 @@ import base64
 import io
 import json
 import re
+import shutil
 import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +25,7 @@ import viewer
 from page import PAGE
 from test_revue_front import _segment
 from test_series import _idle
-from test_validation import D1, D2, L1, NEUVE, _carte, _maj, _ouvrir, _suivie
+from test_validation import D1, D2, D3, L1, _carte, _maj, _ouvrir, _pat, _pool, _seance, _suivie
 from test_viewer import _server
 from viewer import State
 
@@ -69,14 +72,15 @@ def test_stdio_protocol_and_closed_app():
     M = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}, {"method": "notifications/initialized"}, {"id": "a", "method": "ping"},
          {"id": 2, "method": "tools/list"}, {"id": 3, "method": "tools/call", "params": {"name": "etat"}}, {"id": 4, "method": "tools/call", "params": {"name": "supprimer"}},
          {"id": 5, "method": "inconnue"}]
-    entree = "\n".join([json.dumps({"jsonrpc": "2.0", **m}) for m in M] + ["{pas du json", "[]", ""]).encode()
+    entree = "\n".join([json.dumps({"jsonrpc": "2.0", **m}) for m in M] + ["{pas du json", "[]", "[" * 200_000, '{"jsonrpc": "2.0", "id": 6, "method": "ping"}', ""]).encode()
     p = subprocess.run([sys.executable, str(Path(pilote.__file__)), "--port", str(port)], input=entree, capture_output=True, timeout=60)
     assert p.returncode == 0 and b"\r" not in p.stdout and not p.stderr
     R = [json.loads(x) for x in p.stdout.decode("utf-8").splitlines()]
-    assert [r["id"] for r in R] == [1, "a", 2, 3, 4, 5, None, None] and all(r["jsonrpc"] == "2.0" for r in R)
+    assert [r["id"] for r in R] == [1, "a", 2, 3, 4, 5, None, None, None, 6] and all(r["jsonrpc"] == "2.0" for r in R)
     assert R[0]["result"]["protocolVersion"] == "2025-06-18" and "tools" in R[0]["result"]["capabilities"] and R[1]["result"] == {}
     assert R[3]["result"]["isError"] and "lancez l'application" in R[3]["result"]["content"][0]["text"]
-    assert [r["error"]["code"] for r in R[4:]] == [-32602, -32601, -32700, -32600]
+    assert [r["error"]["code"] for r in R[4:-1]] == [-32602, -32601, -32700, -32600, -32700]
+    assert "2025-03-26" not in pilote.VERSIONS    # cette version demande les lots de messages, refusés ici
 
 
 def test_tools_are_strict_annotated_and_none_deletes():
@@ -117,11 +121,26 @@ def test_reading_tools(ouvre):
     assert un["fixations"] == tout["fixations"][1:2] and un["non_rendues_apres"] == tout["total"] - 2    # reste annoncé
     assert t("fixations", date=D1)["seuil_suv"] == pytest.approx(e["seuil_percist_suv"], abs=0.02)
     assert "n'est pas affichée" in t("fixations", erreur=True, date=D2, seuil=2.5)
+    assert tout["organes"] == "prêts" and tout["unite_sul_peak"] == "SUV"    # taille et sexe absents : le « SUL » est un SUV, et c'est dit
     for k in ({}, {"vue": "coronale", "point": L1, "zoom": 4}, {"vue": "sagittale", "couche": "ct"}, {"vue": "mip", "couche": "tep"}):
         im = brut("image", date=D1, **k)["content"][1]
         assert im["type"] == "image" and im["mimeType"] == "image/png" and im["data"].startswith("iVBOR")
     assert "50 % de la largeur" in t("image", date=D1, point=L1, zoom=4)
-    assert "hors de l'image" in t("image", erreur=True, date=D1, point=[999, 1, 1])
+    assert "hors de l'image" in t("image", erreur=True, date=D1, point=[999, 1, 1]) and "hors de l'image" in t("evolution", erreur=True, date=D1, point=[999, 1, 1])
+    assert "Pas de MIP du CT" in t("image", erreur=True, date=D1, vue="mip", couche="ct")
+    assert "couche tep" in t("image", date=D1, vue="mip")    # demandé en fusion : l'application n'a de MIP que du TEP
+    assert t("aller_a", date=D1, point=[40.0, 45, 30])["point"] == L1 and type(state.pilote["point"][0]) is int    # 40.0 est un entier
+
+
+def test_fixations_wait_for_the_organs(ouvre):
+    """Seuil en SUV aussi : sans les organes, classes et propositions seraient autres sans que rien ne le dise."""
+    state = State()
+    _ouvrir(state, D1)
+    org, state.organs = state.organs, None
+    t = ouvre(state)
+    threading.Timer(1, lambda: setattr(state, "organs", org)).start()
+    f = t("fixations", date=D1, seuil=2.5)
+    assert f["organes"] == "prêts" and any(x.get("organe") for x in f["fixations"])
 
 
 def test_image_is_centred_on_the_point(ouvre):
@@ -188,6 +207,132 @@ def test_pilot_never_overrides_the_reader(ouvre):
     assert r == {"exists": True} and store.load_map(key)["lesions"][0]["id"] == "L1"
 
 
+def test_pilot_cannot_erase_a_nearby_decision_of_the_reader(ouvre):
+    """Sa propre décision est la plus proche, mais celle du lecteur est aussi à 10 mm au plus : tout est refusé."""
+    state = State()
+    _ouvrir(state, D1)
+    key = _carte(state)
+    t = ouvre(state)
+    _maj(state, "ignore", key, vox=[60, 20, 60], verdict="ecarter")
+    t("decider", date=D1, point=[66, 20, 60], decision="a_revoir")    # à 12 mm : permis
+    avant = store.load_map(key)
+    for nom, k in (("decider", {"decision": "annuler"}), ("decider", {"decision": "ecarter"}), ("suivre", {})):
+        assert "lecteur a déjà décidé" in t(nom, erreur=True, date=D1, point=[64, 20, 60], **k)
+    assert store.load_map(key) == avant and len(avant["ignores"]) == 2
+
+
+def test_refusals_that_used_to_be_false_successes(ouvre):
+    state = State()
+    _ouvrir(state, D1)
+    t = ouvre(state)
+    assert "hors de l'image" in t("suivre", erreur=True, date=D1, point=[999, 1, 1])
+    assert t("etat")["suivi"] is None    # pas de carte vide, qui fixerait la séance de référence
+    t("suivre", date=D1, point=L1)
+    n = state.pilote["n"]
+    for p in ([5, 5, 5], [500, 1, 1]):
+        assert "Aucune décision" in t("decider", erreur=True, date=D1, point=p, decision="annuler")
+    assert "déjà suivi : L1" in t("decider", erreur=True, date=D1, point=L1, decision="ecarter")
+    m = store.load_map(store.patient_key(state.vol[3]))
+    assert state.pilote["n"] == n and not m.get("ignores")
+
+
+def test_exclusion_by_the_reader_is_not_lifted(ouvre):
+    state = State()
+    _ouvrir(state, D1)
+    key = _carte(state)
+    t, l = ouvre(state), lambda: store.load_map(key)["lesions"][0]
+    t("statuer", date=D1, lesion="L1", statut="retenue")
+    assert "statut_par" not in l()                                     # rien n'a changé : rien à attribuer au LLM
+    t("statuer", date=D1, lesion="L1", statut="exclue")
+    t("statuer", date=D1, lesion="L1", statut="retenue")
+    assert (l()["status"], l()["statut_par"]) == ("valide", "pilote")  # sa propre exclusion : il peut revenir dessus, et c'est dit
+    _maj(state, "status", key, id="L1", status="exclu")
+    for s in ("retenue", "exclue"):
+        assert "lecteur a exclu" in t("statuer", erreur=True, date=D1, lesion="L1", statut=s)
+    assert l()["status"] == "exclu" and "statut_par" not in l()
+    assert "retenue par le LLM" in PAGE
+
+
+def test_validated_session_is_to_review_again_once_the_pilot_changed_it(ouvre):
+    state = State()
+    vol, key, new = _suivie(state)
+    state.ftask = None
+    t = ouvre(state)
+    revues = lambda: store.load_map(key).get("seances_revues")
+
+    def valide():
+        followup._follow(state, vol, key, 2.5, 0.0)
+        state.ftask = None
+        assert followup._ref_post(state, "/ref/record", {"key": key, "reviewed": True}, vol) == {"ok": True} and revues() == [D2]
+    valide()
+    t("appliquer_suivi", date=D2, seuil=2.5)
+    assert revues() == [D2]                                            # mêmes mesures : la validation tient
+    t("rattacher", date=D2, point=[20, 20, 20], lesion="L1")
+    assert not revues() and relevance.bilan([("a", store.load_map(key))])["seances_revues"] == 0
+    valide()
+    t("suivre", date=D2, point=[int(c) for c in new[0]["peak"]])
+    assert not revues()
+    valide()
+    m = store.load_map(key)
+    m["dates"][D2]["values"]["L1"]["suv_max"] += 1
+    store.save_map(key, m)
+    t("appliquer_suivi", date=D2, seuil=2.5)
+    assert not revues()
+
+
+def test_merge_keeps_the_mark_of_the_pilot(ouvre):
+    state = State()
+    vol, key, new = _suivie(state)
+    p = [int(c) for c in new[0]["peak"]]
+    lid = ouvre(state)("suivre", date=D2, point=p)["lesion"]
+    _maj(state, "merge", key, id=lid, into="L1")
+    l, = store.load_map(key)["lesions"]
+    assert l["seen"][D2] == p and l["pilote"] == [D2]
+
+
+def test_long_follow_is_not_recorded_behind_the_client(ouvre, monkeypatch):
+    """Au-delà de ATTENTE, l'outil rend la main sans rien enregistrer ; rappelé, il enregistre."""
+    state = State()
+    vol, key, new = _suivie(state)
+    state.ftask = None
+    t, vrai, ouvert = ouvre(state), followup._follow, threading.Event()
+    monkeypatch.setattr(followup, "_follow", lambda *a, **k: (ouvert.wait(30), vrai(*a, **k))[1])
+    monkeypatch.setattr(pilote, "ATTENTE", 1)
+    avant, t0 = store.load_map(key), time.monotonic()
+    assert t("appliquer_suivi", date=D2, seuil=2.5) == {"etat": "suivi en cours", "enregistre": False, "suite": "rappelez appliquer_suivi dans une minute"}
+    assert time.monotonic() - t0 < 10 and store.load_map(key) == avant
+    ouvert.set()
+    monkeypatch.setattr(pilote, "ATTENTE", 30)
+    r = t("appliquer_suivi", date=D2, seuil=2.5)
+    assert r["enregistre"] and r["lesions"]["L1"]["unite_sul_peak"] == "SUV" and D2 in store.load_map(key)["dates"]
+
+
+def test_evolution_tells_an_unaligned_session(ouvre):
+    """« Alignée » vaut pour chaque date, et seulement si la séance affichée l'est aussi."""
+    state = State()
+    ids = _pool(state, ("sA", D1, (0, 0, 0)), ("sB", D2, (3, -4, 5)))
+    suv, ct, _ = _seance((6, 0, 0))
+    ids["sC"] = state.series.add("sC", pre=(suv, (2.0, 2.0, 2.0), None, _pat(D3)))    # sans CT : jamais alignée
+    _idle(state.series)
+    t = ouvre(state)
+    dit = lambda date, folder, d: (_ouvrir(state, date, d, folder), {x["date"]: x["position_alignee"] for x in t("evolution", date=date, point=L1)["dates"]})[1]
+    assert {s["date"]: s["alignee"] for s in t("etat")["seances"]} == {D1: True, D2: True, D3: False}
+    assert dit(D1, "sA", (0, 0, 0)) == {D1: True, D2: True, D3: False}
+    assert dit(D3, "sC", (6, 0, 0)) == {D1: False, D2: False, D3: True}
+
+
+def test_units_follow_each_date(ouvre):
+    state = State()
+    _ouvrir(state, D1)
+    key = _carte(state)
+    m = store.load_map(key)
+    m["dates"][D1]["unit"] = "SUL"
+    m["dates"][D2] = {**m["dates"][D1], "unit": "SUV"}
+    store.save_map(key, m)
+    v = ouvre(state)("lesions_suivies")["lesions"][0]["mesures"]
+    assert [v[d]["unite_sul_peak"] for d in (D1, D2)] == ["SUL", "SUV"]
+
+
 def test_fixation_dismissed_by_the_pilot_stays_to_be_decided(ouvre):
     """« Écarter » du LLM ne retire rien de la liste du lecteur et ne compte pas comme une fixation déjà écartée par lui."""
     state = State()
@@ -249,6 +394,22 @@ def test_nothing_free_leaves_even_in_opinions_and_errors(ouvre, monkeypatch):
     assert "inattendue" in t("etat", erreur=True)
 
 
+def test_free_text_in_the_study_date_never_leaves(ouvre, tmp_path):
+    _examen(tmp_path / "un", "ZORGLUB JEAN", (12, 16, 10))
+    state = State()
+    t = ouvre(state)
+    assert t("ajouter_seance", dossier=str(tmp_path / "un")) == {"etat": "prête", "date": "date illisible"}
+    e = t("etat")
+    assert e["seances"][0]["date"] == "date illisible" and e["seance_affichee"] in (None, "date illisible")
+
+
+@pytest.mark.parametrize("dossier", ["\\\\exemple.invalid\\x", "//exemple.invalid/x", " \\/exemple.invalid/x", "\\\\?\\UNC\\exemple.invalid\\x", "\\??\\UNC\\exemple.invalid\\x"])
+def test_network_path_never_reaches_the_application(monkeypatch, dossier):
+    monkeypatch.setattr(pilote, "_appel", lambda *a: pytest.fail("appel de l'application"))
+    for nom, k in (("ajouter_seance", {}), ("enregistrer_travail", {"nom": "x"})):
+        assert "Chemin réseau refusé" in brut(nom, dossier=dossier, **k)["content"][0]["text"]
+
+
 def test_locked_data_stay_locked(ouvre):
     state = State()
     _ouvrir(state, D1)
@@ -303,6 +464,11 @@ def test_whole_work_is_saved_and_opens_again(ouvre, tmp_path, monkeypatch):
     assert t("enregistrer_travail", dossier=str(ou), nom="travail")["suivi_inclus"]
     octets = (ou / "travail.netscan").read_bytes()
     assert "existe déjà" in t("enregistrer_travail", erreur=True, dossier=str(ou), nom="travail") and (ou / "travail.netscan").read_bytes() == octets
+    # même avec replace, rien n'est écrasé sans la boîte native ; et rien n'est rangé si la page montre une autre séance
+    corps = {"page": {}, "folder": str(ou), "name": "travail", "replace": True}
+    assert json.loads(pilote._appel("POST", "/work/save", corps)[2]) == {"exists": True} and (ou / "travail.netscan").read_bytes() == octets
+    assert pilote._appel("POST", "/work/save", {**corps, "name": "autre", "vue": state.shown - 1})[0] == 409 and not (ou / "autre.netscan").exists()
+    assert pilote._appel("POST", "/export.pdf", {"state": {}, "vue": state.shown - 1})[0] == 409
     # réouverture : mêmes séances, même suivi, et tous les réglages que la page relit (workApply)
     code, _, w = pilote._appel("POST", "/work/load", {"folder": str(ou), "file": "travail.netscan"})
     w = json.loads(w)
@@ -337,8 +503,62 @@ def test_page_is_told_what_the_pilot_did(ouvre):
     assert pilote._appel("POST", "/pilote", {"action": "aller", "vue": a["vue"], "point": L1})[0] == 409
 
 
+def _node(js):
+    return json.loads(subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", check=True, timeout=60).stdout)
+
+
 def test_page_side_of_the_pilot():
     assert set(re.findall(r"(\w+): \"", _segment("const LLM_DIT = {", "let llmBusy"))) == set(viewer.PILOTE_ACTIONS)
-    s = _segment("const llmAttend", "setInterval(llmPoll")
-    assert all(x in s for x in ("document.hidden", "watching", "dialog[open]", "workBusy", "await watch()", "gotoLesion(")) and s.count("llmAttend()") >= 2
-    assert 'path.startsWith("/ref/") ? { vue: pageVue' in PAGE
+    assert 'path.startsWith("/ref/") || path === "/work/save" ? { vue: pageVue' in PAGE and "{ vue: pageVue, state, patient" in PAGE
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+def test_page_follows_the_pilot_without_losing_the_reader():
+    """llmPoll exécuté sans navigateur : dernier chargement en échec, mesures effacées dites, carte relue en entier, revue en cours."""
+    out = _node("""
+const dit = [], fait = [], ms = [{ text: "Règle 12 mm" }], document = { hidden: false, querySelector: () => null }, $ = () => ({ dataset: {} });
+let watching = 0, workBusy = false, fixBusy = false, valBusy = false, followRun = null, rev2 = null, shape = [1, 1, 1], refSeen = { x: 1 }, orgOk = 1, pageVue = 1, llmN = 5;
+let r = { n: 5, carte: 0, suivi: 0, aller: 0, action: null, point: null, vue_point: null, vue: 2, chargement: false };
+const getJson = async () => r, toast = t => dit.push(t), srsPoll = () => {}, loadData = () => {}, autoFollow = () => fait.push("suivi"), loadRefs = async () => fait.push("carte");
+const watch = async () => fait.push("watch"), start = async () => { fait.push("start"); pageVue = r.vue; ms.length = 0; }, gotoLesion = l => fait.push(l.peak);
+""" + _segment("const LLM_DIT = {", "setInterval(llmPoll") + """
+(async () => {
+  await llmPoll();                                                             // séance changée, dernier chargement du serveur en erreur
+  r = { ...r, n: 6, action: "afficher" }; await llmPoll();
+  const change = fait.splice(0), textes = dit.splice(0);
+  r = { ...r, n: 7, carte: 7, action: "rattacher" }; await llmPoll();
+  const carte = fait.splice(0);
+  r = { ...r, n: 8, aller: 8, point: [1, 2, 3], vue_point: 2 };
+  rev2 = {}; await llmPoll(); const revue = fait.splice(0);
+  rev2 = null; await llmPoll();
+  console.log(JSON.stringify({ change, textes, carte, vide: Object.keys(refSeen).length, revue, apres: fait, dernier: dit[dit.length - 1] }));
+})();
+""")
+    assert out["change"] == ["start"] and len(out["textes"]) == 2 and all("Règle 12 mm" in t for t in out["textes"])
+    assert out["carte"] == ["carte", "suivi"] and out["vide"] == 0
+    assert out["revue"] == [] and out["apres"] == [[1, 2, 3]] and "Règle" not in out["dernier"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+def test_checkbox_ignores_the_pilot_and_shows_its_opinion():
+    out = _node("""
+const REF_MM = 10, mmBetween = (a, b) => Math.hypot(...a.map((p, k) => p - b[k])), examDate = () => "01/07/2026", lsGet = () => null, valKey = () => "v", lesId = l => l.peak.join(",");
+const lesionList = [[0, 0, 0], [50, 0, 0], [90, 0, 0]].map(peak => ({ peak }));
+const x = (z, plus) => ({ date: "01/07/2026", vox: [z, 0, 0], verdict: "ecarter", ...plus });
+const fmap = { ignores: [x(0), x(50, { source: "pilote" })] };
+""" + _segment("function valMap()", "const valSave") + """
+console.log(JSON.stringify(lesionList.map(l => [isValid(l), llmAvis(l)])));
+""")
+    assert out == [[False, ""], [True, "LLM : à écarter"], [True, ""]]
+    assert "${llmAvis(l)}" in _segment("const relCell", "// --- Second avis")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+def test_own_session_change_is_not_followed_twice():
+    out = _node("""
+let watching = 0, shape = 1, vu = [];
+const LOAD_BUSY = "", srsSay = () => {}, srsPost = async () => { vu.push(watching); return { started: true }; }, srsCloseOnA = async (a, p) => p, watch = async () => { vu.push(watching); return "ready"; };
+""" + _segment("async function srsShowA(id)", "async function watchCompare") + """
+srsShowA("1").then(s => console.log(JSON.stringify([s, vu, watching])));
+""")
+    assert out == ["ready", [1, 1], 0]

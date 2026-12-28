@@ -440,9 +440,13 @@ async function openCompare() {
 }
 // Séance A : celle du pool choisie devient la séance affichée (sans relecture si son volume complet est encore en mémoire)
 async function srsShowA(id) {
-  const noA = !shape, r = await srsPost("/srs/show", { id });
-  if (r.started === false) srsSay(LOAD_BUSY, true);
-  else if (r.started) return srsCloseOnA(noA, watch());  // -> état final du chargement ("ready"…)
+  const noA = !shape;
+  watching++;  // dès l'envoi : llmPoll ne suit pas ce chargement une seconde fois
+  try {
+    const r = await srsPost("/srs/show", { id });
+    if (r.started === false) srsSay(LOAD_BUSY, true);
+    else if (r.started) return await srsCloseOnA(noA, watch());  // -> état final du chargement ("ready"…)
+  } finally { watching--; }
 }
 async function watchCompare() {
   for (;;) {
@@ -753,7 +757,7 @@ $("pdf").onclick = async () => {
   if (!opts.seances.length) return;
   $("ux2-pdfdlg").close();  // ux2 : la modale se ferme, la progression s'affiche dans le widget de chargement
   const err = await downloadPdf($("pdf"), "Préparation du PDF…", "Préparation du PDF (rendu des trois coupes)…", "/export.pdf",
-    { state, patient: state.sans_identite ? {} : window.patientInfo || {}, sans_identite: state.sans_identite, ...opts },
+    { vue: pageVue, state, patient: state.sans_identite ? {} : window.patientInfo || {}, sans_identite: state.sans_identite, ...opts },
     `tep-ct-${stamp()}-${new Date().toTimeString().slice(0, 5).replace(":", "")}.pdf`, "Export PDF impossible : " + RETRY);
   if (err) toast(err);
 };

@@ -226,7 +226,7 @@ CACHE_MB = int(os.environ.get("PETSCAN_CACHE_MB") or (128 if "ANDROID_DATA" in o
 NO_VOLUME = "Aucune séance ouverte : ouvrez d'abord un dossier DICOM."
 ORG_FAILED = "Segmentation des organes impossible sur cette séance : le reste de l'analyse reste disponible."
 BAD_REQUEST = "Requête invalide : rechargez la page, puis réessayez."
-VUE_PERIMEE = "La séance affichée a changé entre-temps : rien n'a été enregistré. Vérifiez la séance et le point, puis recommencez."
+VUE_PERIMEE = "La séance affichée a changé entre-temps : rien n'a été fait. Vérifiez la séance et le point, puis recommencez."
 UNEXPECTED = "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."
 NO_PERCIST = "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."
 # actions annoncées par le pilote et ce que la page doit relire : la carte du patient, son suivi, ou un point où aller
@@ -990,7 +990,7 @@ def make_handler(state):
             return self._json({"deleted": state.rebuild_calc()})
 
         def _work_post(self, path):
-            """/work/save {page[, folder, name]} : séances (dossiers, référence, A, B) et réglages de la page, dans le fichier choisi par la boîte
+            """/work/save {page[, folder, name, vue]} : séances (dossiers, référence, A, B) et réglages de la page, dans le fichier choisi par la boîte
             native, les dossiers étant notés relativement à lui. /work/load {} : refait la liste des séances ; la page affiche
             ensuite A et B. La page n'envoie ni ne reçoit aucun chemin."""
             if not store.session_ok(self._token()):
@@ -1003,7 +1003,10 @@ def make_handler(state):
                 if not 0 < n <= 2_000_000:
                     raise ValueError("Travail trop volumineux : retirez des mesures, puis réessayez.")
                 req = json.loads(self.rfile.read(n))
-                vol, cmp = state.vol, state.cmp
+                with state._lock:
+                    vue, vol, cmp = state.shown, state.vol, state.cmp
+                if saving and req.get("vue") not in (None, vue):  # réglages et mesures pris sur une autre séance
+                    return self._json({"error": VUE_PERIMEE}, 409)
                 if saving and (vol is None or not vol[4]):
                     return self._json({"error": "Rien à enregistrer : affichez d'abord une séance lue depuis un dossier."}, 400)
                 if not saving and state.status == "loading":
@@ -1017,7 +1020,7 @@ def make_handler(state):
                         if not name or name.startswith(".") or re.search(r'[\\/:*?"<>|]', name):
                             raise ValueError('Nom de travail non valide : évitez \\ / : * ? " < > | et le point initial.')
                         file = os.path.join(d, name + ".netscan")
-                        if os.path.exists(file) and not req.get("replace"):
+                        if os.path.exists(file) and (BROWSE or not req.get("replace")):  # sur PC, seule la boîte native remplace un fichier
                             return self._json({"exists": True})
                     elif "file" not in req:  # {folder} : travaux du dossier, la page choisit
                         return self._json({"travaux": sorted(n for n in os.listdir(d) if n.endswith(".netscan") and os.path.isfile(os.path.join(d, n)))})
@@ -1465,7 +1468,7 @@ def make_handler(state):
                 return self._json({"error": NO_PERCIST})
             if not (math.isfinite(thr) and thr > 0):
                 raise ValueError("seuil")
-            return self._json({"seuil_suv": thr, "fixations": followup._pilote_fixations(state, vol, thr, q)})
+            return self._json({"seuil_suv": thr, "unit": state.sul["unit"], "fixations": followup._pilote_fixations(state, vol, thr, q)})
 
         def _pilote_post(self, path):
             """POST /pilote {action[, vue, point]} : annonce à la page ouverte une action faite par le LLM (vocabulaire fermé)."""
@@ -1732,9 +1735,9 @@ def make_handler(state):
                 if not 0 < n <= 2_000_000:
                     return self._json({"error": "Requête trop volumineuse : retirez des mesures, puis réessayez."}, 413)
                 req = json.loads(self.rfile.read(n))
+                if req.get("vue") not in (None, vue):  # point, lésion ou mesures d'une autre séance que celle affichée maintenant
+                    return self._json({"error": VUE_PERIMEE}, 409)
                 if path != "/export.pdf":
-                    if req.get("vue") not in (None, vue):  # point ou lésion choisis sur une autre séance que celle affichée maintenant
-                        return self._json({"error": VUE_PERIMEE}, 409)
                     return self._json(followup._ref_post(state, path, req, vol))
             except store.Locked:
                 return self._locked()

@@ -115,7 +115,7 @@ const postJson = (path, obj) => fetch(path, { method: "POST", headers: { "Conten
 const RETRY = "réessayez ; si l'erreur persiste, rechargez la page.";
 let llmN;  // dernière action du LLM déjà vue par la page (llmPoll)
 let pageVue;  // séance affichée par cette page (`vue` de /info) : une décision prise sur une séance qui n'est plus celle du serveur est refusée
-const post = (path, obj) => postJson(path, path.startsWith("/ref/") ? { vue: pageVue, ...obj } : obj)
+const post = (path, obj) => postJson(path, path.startsWith("/ref/") || path === "/work/save" ? { vue: pageVue, ...obj } : obj)
   .then(r => r.json().catch(() => ({ error: `Réponse inattendue du serveur (code ${r.status}) : ${RETRY}` })));
 // stockage du navigateur : jamais d'exception (stockage désactivé, WebView restreinte)
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };

@@ -324,9 +324,9 @@ $("eopen").addEventListener("click", srsPoll);
 const LLM_DIT = { afficher: "séance affichée", ajouter: "séance ajoutée à la liste", enregistrer: "travail enregistré", aller: "point montré", suivi: "suivi appliqué et enregistré",
   suivre: "lésion ajoutée au suivi", rattacher: "point rattaché à une lésion", ecarter: "fixation écartée", revoir: "fixation à revoir", annuler: "décision annulée",
   exclu: "lésion exclue", valide: "lésion revalidée" };
-let llmBusy = false;
+let llmBusy = false, llmPerte = "";  // llmPerte : mesures de la page effacées par le dernier changement de séance venu d'ailleurs, redites avec l'action du LLM
 // page occupée ou en cours de décision (dialogue) : on attend ; d'ici là le serveur refuse une décision prise sur l'ancienne séance (pageVue)
-const llmAttend = () => document.hidden || watching || workBusy || fixBusy || valBusy || followRun || $("tofollow").dataset.busy ||
+const llmAttend = () => document.hidden || watching || workBusy || fixBusy || valBusy || followRun || rev2 || $("tofollow").dataset.busy ||
   document.querySelector('dialog[open], .lq[data-id="applyall"]');
 async function llmPoll() {
   if (llmBusy || pageVue === undefined || llmAttend()) return;
@@ -334,12 +334,19 @@ async function llmPoll() {
   try {
     const r = await getJson("/pilote").catch(() => null);
     if (!r || r.vue === undefined || llmAttend()) return;
-    if (r.vue !== pageVue || r.chargement) return void await watch();  // la suite au prochain passage, sur la nouvelle séance
-    if (r.n === llmN) return;
+    if (r.vue !== pageVue || r.chargement) {  // la suite au prochain passage, sur la nouvelle séance
+      const avant = pageVue, vide = !shape, perdu = ms.map(m => m.text);
+      await (r.chargement ? watch() : start());  // start : watch() ne reconstruit rien si le dernier chargement a échoué ou été annulé
+      if (pageVue === avant || vide) return;
+      llmPerte = perdu.length ? ` Mesures de l'ancienne séance effacées de la page : ${perdu.join(" ; ")}.` : "";
+      return toast("Séance changée hors de cette page (LLM ou autre fenêtre) : zoom, décalages et coupes remis à zéro." + llmPerte, { ok: !llmPerte });
+    }
+    if (r.n === llmN) return void (llmPerte = "");
     const vu = llmN; llmN = r.n;
     srsPoll();
-    toast(`Action du LLM : ${LLM_DIT[r.action] || "terminée"}.`, { ok: true });
-    if (r.suivi > vu || r.carte > vu && !fmap) { await loadRefs(); loadData(); autoFollow(orgOk); } else if (r.carte > vu) await reloadMap();
+    toast(`Action du LLM : ${LLM_DIT[r.action] || "terminée"}.${llmPerte}`, { ok: !llmPerte });
+    llmPerte = "";
+    if (r.suivi > vu || r.carte > vu) { refSeen = {}; await loadRefs(); loadData(); autoFollow(orgOk); }  // suivi refait : positions et nouvelles fixations d'avant l'action périmées
     if (r.aller > vu && r.vue_point === pageVue) gotoLesion({ peak: r.point });
   } finally { llmBusy = false; }
 }

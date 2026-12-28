@@ -1,6 +1,7 @@
 """Suivi des lésions, vignettes, avis, rapport PDF et carte patient : fonctions sur l'état du serveur (`state`), sans requête HTTP."""
 
 import base64
+import json
 import threading
 import time
 
@@ -836,6 +837,8 @@ def _ref_maj(state, path, req, vol):
                 _journal(neuf, date, lesions[-1]["seen"][date], "suivre", v, pilote=pilote)
             values[lid] = _vals(r)
             crops[lid] = thumb_crop(suv, ctv, spacing, r["peak"], r["suv_max"])
+        if req["lesions"] and not lesions:  # rien de mesurable : pas de carte vide, qui fixerait la séance de référence
+            return {"error": "Point hors de l'image : cliquez dans le volume, puis réessayez."}
         store.save_map(key, {"version": 1, "ref_date": date, "folder": folder, "origin": list(state.origin or (0, 0, 0)),
                              "spacing": list(spacing), "unit": state.sul["unit"], "lesions": lesions, **neuf,
                              "dates": {date: {"values": values, **_cond(state, vol, labels)}}})
@@ -848,6 +851,10 @@ def _ref_maj(state, path, req, vol):
         return {"error": NO_REF}
     f = state.follow
     followed = f and f["key"] == key and f["vol"] is suv and "rows" in f
+
+    def a_revoir():  # contenu de la séance changé par un LLM : la validation du lecteur portait sur l'ancien
+        if pilote and date in m.get("seances_revues", []):
+            m["seances_revues"].remove(date)
     if path == "/ref/record":
         if not followed:
             return {"error": "Suivi pas encore appliqué à cette séance : cliquez d'abord sur « Appliquer le suivi »."}
@@ -855,27 +862,30 @@ def _ref_maj(state, path, req, vol):
         for l in m["lesions"]:  # ajoutée ici depuis le dernier suivi : mesurée à son point, comme `track` sur la séance d'origine
             if l["id"] not in f["rows"] and (p := origin_of(l, date)) and (r := meas(p)):
                 f["rows"][l["id"]] = {**r, "flags": r["flags"] + ([w] if (w := why(p)) else []), "peak": p, "shift": [0, 0, 0], "dist_mm": 0.0}
-        kept = {k: v for k, v in m["dates"].get(date, {}).items() if k == "pe_non_cible"}  # jugement du lecteur : survit à la remesure
+        avant = m["dates"].get(date, {})
+        kept = {k: v for k, v in avant.items() if k == "pe_non_cible"}  # jugement du lecteur : survit à la remesure
         m["dates"][date] = {**kept, "shift": list(f["shift"]), "score": f["score"], "spacing": list(spacing),
                          # peak, shift : position de la lésion à cette date, affichée à la réouverture avant tout calcul
                          "values": {l["id"]: (r := f["rows"][l["id"]]) and {**_vals(r), "peak": r["peak"], "shift": r["shift"]}
                                     for l in m["lesions"] if l["id"] in f["rows"]},
                          **_cond(state, vol, labels)}
+        if json.dumps(avant.get("values"), sort_keys=True) != json.dumps(m["dates"][date]["values"], sort_keys=True):  # en JSON : tuples et listes égaux
+            a_revoir()
         if req.get("reviewed") and not pilote:  # « Valider la séance » : sa revue est terminée
             m["seances_revues"] = sorted(set(m.get("seances_revues", [])) | {date}, key=store.date_key)
         for l in m["lesions"]:
             if f["rows"].get(l["id"]):
                 node(l, f["rows"][l["id"]]["peak"])
-    elif pilote and req["op"] in ("add", "ignore", "unignore") and (x := _decidee(m, date, [int(v) for v in req["vox"]], spacing)) and x.get("source") != "pilote":
-        return {"error": "Le lecteur a déjà décidé de cette fixation : à lui de changer d'avis, dans la page."}
+    elif pilote and req["op"] in ("add", "ignore", "unignore") and any(x.get("source") != "pilote" for _, x in _pres(m, date, [int(v) for v in req["vox"]], spacing)):
+        return {"error": "Le lecteur a déjà décidé de cette fixation : à lui de changer d'avis, dans la page."}  # toutes celles que `_oublier` retirerait
+    elif pilote and req["op"] in ("add", "ignore") and (deja := _suivis_tableau(state, vol, [{"peak": [int(v) for v in req["vox"]]}])):  # la page, elle, montre ✓ au lecteur
+        return {"error": f"Point déjà suivi : {next(iter(deja.values()))} est à 10 mm au plus. Pour l'exclure de l'avis : statuer."}
     elif req["op"] == "add":  # point courant de la séance affichée (clic, ou nouvelle fixation validée)
         cur = [int(v) for v in req["vox"]]
         lid = f"L{1 + max([int(l['id'][1:]) for l in m['lesions']] + [m.get('last_id', 0)])}"
         v = _juge(state, vol)(cur)
         if v is None:
             return {"error": "Point hors de l'image : cliquez dans le volume, puis réessayez."}
-        if pilote and (deja := _suivis_tableau(state, vol, [{"peak": cur}])):  # la page, elle, montre ✓ au lecteur
-            return {"error": f"Point déjà suivi : {next(iter(deja.values()))} est à 10 mm au plus."}
         les = {"id": lid, "name": text(req.get("name")) or lid, "note": "", "status": "valide",
                "organe": organ(cur), "since": date, "seen": {date: cur}}  # seen : voxel exact dans la séance d'où la lésion est ajoutée (vignette fidèle)
         if pilote:
@@ -893,6 +903,7 @@ def _ref_maj(state, path, req, vol):
             return {"error": "Suivi pas encore appliqué à cette séance : ajoutez-la à la liste des séances (la référence du patient doit y être), ou appliquez le suivi."}
         les["mm"] = to_mm(les["vox"], m.get("origin"), m.get("spacing") or spacing)
         m["lesions"].append(les)
+        a_revoir()
         _oublier(m, date, cur, spacing)
         _journal(m, date, cur, "suivre", v, req.get("accepte") is True, pilote)
         seen = meas(cur)  # mesure au point, rendue à la page : la liste affiche tout de suite l'info de la séance d'où l'ajout est fait
@@ -900,7 +911,7 @@ def _ref_maj(state, path, req, vol):
         if followed:
             _thumb_put(key, date, {lid: thumb_crop(suv, ctv, spacing, cur, seen["suv_max"])})
         store.save_map(key, m)
-        return {"ok": True, "id": lid, "ignores": m["ignores"], "measure": {**_vals(seen), "peak": seen["peak"]}}
+        return {"ok": True, "id": lid, "ignores": m["ignores"], "unit": state.sul["unit"], "measure": {**_vals(seen), "peak": seen["peak"]}}
     elif req["op"] == "place":  # « c'est cette lésion » / « replacer ici » : voxel exact de la lésion sur la séance affichée
         les = {l["id"]: l for l in m["lesions"]}[req["id"]]
         cur = [int(v) for v in req["vox"]]
@@ -914,6 +925,7 @@ def _ref_maj(state, path, req, vol):
         if not les.get("seen"):  # carte ancienne : la découverte reste à la référence, en tête de `seen` (`origin_info`)
             les["seen"] = {m["ref_date"]: les["vox"]}
         les["seen"][date] = cur
+        a_revoir()
         _revue(les, date, None if pilote else "ok")  # déplacée par un LLM : l'ancienne vérification ne vaut plus, la nouvelle reste à faire
         poses = [d for d in les.pop("pilote", []) if d != date] + ([date] if pilote else [])
         if poses:
@@ -926,7 +938,7 @@ def _ref_maj(state, path, req, vol):
             f["rows"][les["id"]] = r
         _thumb_put(key, date, {les["id"]: thumb_crop(suv, ctv, spacing, cur, r["suv_max"])})
         store.save_map(key, m)
-        return {"ok": True, "measure": {**_vals(r), "peak": cur}}
+        return {"ok": True, "unit": state.sul["unit"], "measure": {**_vals(r), "peak": cur}}
     elif req["op"] == "review" and req["value"] in ("ok", "absent", None):  # verdict du lecteur sur la séance affichée
         les = {l["id"]: l for l in m["lesions"]}[req["id"]]
         _revue(les, date, req["value"])
@@ -944,6 +956,8 @@ def _ref_maj(state, path, req, vol):
                 dst["seen"][d] = p
                 if pk := _pic_mesure(m, src, d, d == m["ref_date"]):
                     dst.setdefault("pic", {})[d] = pk
+                if d in src.get("pilote", []):  # toujours à vérifier par le lecteur
+                    dst.setdefault("pilote", []).append(d)
         for k, other in (("revues", "absent"), ("absent", "revues")):
             add = [d for d in src.get(k, []) if d not in dst.get(other, []) and d not in dst.get(k, [])]
             if add:
@@ -969,7 +983,10 @@ def _ref_maj(state, path, req, vol):
         return {"ok": True, "ignores": m["ignores"]}
     elif req["op"] == "unignore":  # décision annulée : la fixation est de nouveau proposée
         cur = [int(v) for v in req["vox"]]
-        if _oublier(m, date, cur, spacing) and (v := _juge(state, vol)(cur)):
+        retiree = _oublier(m, date, cur, spacing)
+        if pilote and not retiree:
+            return {"error": "Aucune décision à annuler à ce point."}
+        if retiree and (v := _juge(state, vol)(cur)):
             _journal(m, date, cur, "annuler", v, pilote=pilote)
         store.save_map(key, m)
         return {"ok": True, "ignores": m["ignores"]}
@@ -983,9 +1000,13 @@ def _ref_maj(state, path, req, vol):
                 d["values"].pop(les["id"], None)
             _forget(m, key, f if followed else None, les["id"])
         elif req["op"] == "status" and req["status"] in ("valide", "exclu"):
+            avant = les.get("status", "valide")
+            if pilote and avant == "exclu" and les.get("statut_par") != "pilote":
+                return {"error": "Le lecteur a exclu cette lésion : à lui de changer d'avis, dans la page."}
             les["status"] = req["status"]
-            les.pop("statut_par", None)
-            if pilote:
+            if not pilote:
+                les.pop("statut_par", None)
+            elif avant != req["status"]:
                 les["statut_par"] = "pilote"
         elif req["op"] == "ganglion":  # RECIST : ganglion mesuré au petit axe (aucun organe « ganglion » segmenté)
             les["ganglion"], les["ganglion_manuel"] = bool(req["value"]), True  # choix manuel : prime sur la détection

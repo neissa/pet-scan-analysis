@@ -13,10 +13,11 @@ import http.client
 import json
 import re
 import sys
+import threading
 import time
 from urllib.parse import urlencode
 
-VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")  # versions du protocole MCP comprises, la préférée d'abord
+VERSIONS = ("2025-11-25", "2025-06-18", "2024-11-05")  # versions du protocole MCP comprises, la préférée d'abord (2025-03-26 demande les lots JSON-RPC)
 ATTENTE = 50  # s : attente au plus dans un outil (beaucoup de clients MCP abandonnent à 60 s) ; au-delà, « rappelez l'outil »
 VERROU = "Données verrouillées : déverrouillez-les dans la page de NETScan (panneau « Données enregistrées »), puis recommencez."
 AUTRE_SEANCE = "La séance du {} n'est pas affichée : appelez d'abord afficher_seance, puis recommencez."
@@ -75,6 +76,18 @@ def envoyer(chemin, corps):
     return _json(_appel("POST", chemin, corps))
 
 
+def _date(d):
+    """Date d'une séance ou d'une carte, rendue seulement si c'en est une : l'en-tête DICOM peut porter un texte, donc un nom."""
+    return d if d is None or re.fullmatch(DATE["pattern"], str(d)) else "date illisible"
+
+
+def _dossier(d):
+    """Dossier donné, refusé s'il est sur le réseau : l'ouvrir ferait sortir Windows vers l'ordinateur nommé."""
+    if re.match(r"[\s\"']*[\\/]([\\/]|\?\?)", d):
+        raise Echec("Chemin réseau refusé : donnez un dossier de cet ordinateur (un lecteur réseau monté sur une lettre convient).")
+    return d
+
+
 def choix(d, *champs):
     return {k: d[k] for k in champs if d.get(k) is not None}
 
@@ -87,6 +100,24 @@ def _attendre(fini, delai=None):
             return None
         time.sleep(0.3)
     return r
+
+
+def _en_fond(f):
+    """Lance f dans un fil ; rend une fonction qui donne son résultat, None tant qu'il n'est pas là (pour `_attendre`)."""
+    r = []
+
+    def fil():
+        try:
+            r.append((f(), None))
+        except Exception as e:
+            r.append((None, e))
+    threading.Thread(target=fil, daemon=True).start()
+
+    def lit():
+        if r and r[0][1]:
+            raise r[0][1]
+        return r[0][0] if r else None
+    return lit
 
 
 def _vue(date):
@@ -111,9 +142,9 @@ def _cle(obligatoire=True):
     return r["current"]
 
 
-def _organes():
+def _organes(delai=None):
     """« ready » ou « unavailable » (pas de CT, échec), en attendant un calcul en cours."""
-    s = _attendre(lambda: (lambda s: s != "computing" and s)(lire("/organs")["status"]))
+    s = _attendre(lambda: (lambda s: s != "computing" and s)(lire("/organs")["status"]), delai)
     if not s:
         raise Echec("Segmentation des organes encore en cours : rappelez cet outil dans une minute.")
     return s
@@ -123,12 +154,21 @@ def _seances():
     return lire("/srs/status")["sessions"]
 
 
+def _alignee(s):
+    return s["ref"] or (s["align"] or {}).get("status") == "aligned"
+
+
+def _dans(point, dims):
+    if not all(p < n for p, n in zip(point, dims)):
+        raise Echec(f"Point hors de l'image : dimensions {dims} (z, y, x).")
+
+
 # --- outils ---
 def etat():
     p, ses = lire("/pilote"), _seances()
-    out = {"seance_affichee": p["date"], "chargement_en_cours": p["chargement"], "seances": [
-        {"date": s["date"], "etat": {"ready": "prête", "loading": "lecture en cours", "pending": "en attente"}.get(s["status"], "illisible"), "affichee": s["displayed"],
-         "reference_alignement": s["ref"], "avec_ct": s["has_ct"], "alignee": s["ref"] or (s["align"] or {}).get("status") == "aligned",
+    out = {"seance_affichee": _date(p["date"]), "chargement_en_cours": p["chargement"], "seances": [
+        {"date": _date(s["date"]), "etat": {"ready": "prête", "loading": "lecture en cours", "pending": "en attente"}.get(s["status"], "illisible"), "affichee": s["displayed"],
+         "reference_alignement": s["ref"], "avec_ct": s["has_ct"], "alignee": _alignee(s),
          **({"patient_different": True} if any(w.startswith("Patient différent") for w in s["warnings"]) else {})} for s in ses]}
     if p["date"] is None:
         return out
@@ -140,7 +180,7 @@ def etat():
     try:
         r = lire("/refs")
         m = next((x for x in r["refs"] if x["key"] == r["current"]), None)
-        out["suivi"] = {"lesions": m["n"], "dates_enregistrees": [d for d in m["dates"] if re.fullmatch(DATE["pattern"], d)]} if m else None
+        out["suivi"] = {"lesions": m["n"], "dates_enregistrees": [_date(d) for d in m["dates"]]} if m else None
     except Echec as e:
         out["suivi"] = str(e)
     return out
@@ -151,8 +191,8 @@ def _zones(a):
 
 
 def fixations(date, seuil="percist", volume_min_ml=0.1, limite=50, debut=0, **zones):
-    vue = _vue(date)
-    if seuil == "percist" and (_organes() != "ready" or not lire("/percist").get("ref")):
+    vue, org = _vue(date), _organes()  # sans attendre les organes, classes et propositions seraient autres, et sans le dire
+    if seuil == "percist" and (org != "ready" or not lire("/percist").get("ref")):
         raise Echec("Seuil PERCIST indisponible (foie non segmenté) : donnez un seuil en SUV, par exemple 2.5.")
     d = lire("/pilote/fixations", thr=seuil, **_zones(zones))
     if _vue(date) != vue:
@@ -160,7 +200,7 @@ def fixations(date, seuil="percist", volume_min_ml=0.1, limite=50, debut=0, **zo
     L = [f for f in d["fixations"] if f["volume_ml"] >= volume_min_ml]
     L.sort(key=lambda f: (("à examiner", "ambiguë").index(f["classe"]) if f["classe"] in ("à examiner", "ambiguë") else 2, -f["suv_max"]))
     page = L[debut:debut + limite]
-    return {"date": date, "seuil_suv": round(d["seuil_suv"], 2), "total": len(L), "sous_le_volume_min": len(d["fixations"]) - len(L), "debut": debut, "rendues": len(page),
+    return {"date": date, "seuil_suv": round(d["seuil_suv"], 2), "organes": "prêts" if org == "ready" else "indisponibles : urine et organes non signalés", "unite_sul_peak": d["unit"], "total": len(L), "sous_le_volume_min": len(d["fixations"]) - len(L), "debut": debut, "rendues": len(page),
             "non_rendues_apres": max(0, len(L) - debut - len(page)), "ordre": "classe puis SUVmax décroissant",
             "fixations": [{k: round(v, 2) if isinstance(v, float) else v for k, v in choix(
                 f, "point", "suv_max", "sul_peak", "volume_ml", "organe", "classe", "proposition", "excretion_possible", "zone_exclue", "suivie", "decision", "decision_par").items()} for f in page]}
@@ -169,10 +209,14 @@ def fixations(date, seuil="percist", volume_min_ml=0.1, limite=50, debut=0, **zo
 def image(date, vue="axiale", couche="fusion", point=None, coupe=None, zoom=1, suv_max=10, angle=0):
     rang, i = _vue(date), lire("/info")
     n = i["shape"]
+    if vue == "mip":  # l'application n'a de MIP que du TEP
+        if couche == "ct":
+            raise Echec("Pas de MIP du CT : demandez la couche « tep », ou une coupe.")
+        couche = "tep"
     if couche != "tep" and not i["ct"]:
         raise Echec("Pas de CT dans cette séance : demandez la couche « tep ».")
-    if point and not all(0 <= p < m for p, m in zip(point, n)):
-        raise Echec(f"Point hors de l'image : dimensions {n} (z, y, x).")
+    if point:
+        _dans(point, n)
     axe = {"axiale": 0, "coronale": 1, "sagittale": 2}.get(vue)
     if point and vue == "mip" and angle:
         raise Echec("Un point ne se repère que sur le MIP de face : angle 0.")
@@ -205,19 +249,22 @@ def image(date, vue="axiale", couche="fusion", point=None, coupe=None, zoom=1, s
 
 def evolution(date, point):
     vue = _vue(date)
+    _dans(point, lire("/info")["shape"])
     r = lire("/srs/evo", c=",".join(map(str, point)))
+    ses = {s["id"]: s for s in _seances()}
+    base = r["exact"] and any(_alignee(s) for s in ses.values() if s["displayed"])  # « exact » : la séance affichée est dans la liste, sans plus
     if _vue(date) != vue:
         raise Echec(AUTRE_SEANCE.format(date))
-    return {"point": point, "seance": date, "position_alignee": r["exact"], "dates": [
-        {"date": s["date"], "suv_max": None if s["suv_max"] is None else round(s["suv_max"], 2), "point": s["pos"], "hors_champ": s["pos"] is None} for s in r["items"]],
-        "note": "SUVmax au même point anatomique après alignement des séances ; approximatif si l'alignement est mauvais."}
+    return {"point": point, "seance": date, "dates": [
+        {"date": _date(s["date"]), "position_alignee": s["displayed"] or bool(base and s["id"] in ses and _alignee(ses[s["id"]])), "suv_max": None if s["suv_max"] is None else round(s["suv_max"], 2), "point": s["pos"], "hors_champ": s["pos"] is None} for s in r["items"]],
+        "note": "SUVmax au même point anatomique après alignement des séances. position_alignee false : séance non alignée, valeur lue ailleurs, à ne pas comparer."}
 
 
-def _mesure(v):
-    """Mesure enregistrée d'une lésion  ; ses textes (alertes, organes au contact) viennent du vocabulaire fermé de l'application."""
+def _mesure(v, unite):
+    """Mesure d'une lésion, avec l'unité de son pic (SUL, ou SUV sans taille ni sexe dans les en-têtes) ; ses textes (alertes, organes au contact) viennent du vocabulaire fermé de l'application."""
     if v is None:
         return "hors champ"
-    return {**{k: round(v[k], 2) for k in ("suv_max", "sul_peak", "vol_ml") if v.get(k) is not None}, **({"point": v["peak"]} if v.get("peak") else {}),
+    return {**{k: round(v[k], 2) for k in ("suv_max", "sul_peak", "vol_ml") if v.get(k) is not None}, **({"unite_sul_peak": unite or "inconnue"} if v.get("sul_peak") is not None else {}), **({"point": v["peak"]} if v.get("peak") else {}),
             **({"alertes": v["flags"]} if v.get("flags") else {}), **({"au_contact": v["contact"]} if v.get("contact") else {}),
             **({"diametres_ct_mm": [round(v["ct"][k], 1) for k in ("long_mm", "short_mm")]} if (v.get("ct") or {}).get("long_mm") else {})}
 
@@ -227,7 +274,7 @@ def lesions_suivies():
     return {"date_reference": m.get("ref_date"), "dates_enregistrees": list(m["dates"]), "seances_revues_par_le_lecteur": m.get("seances_revues", []), "lesions": [
         {"lesion": l["id"], "statut": "exclue" if l.get("status") == "exclu" else "retenue", **choix(l, "organe", "ganglion"), "depuis": l.get("since"),
          "position_verifiee_par_le_lecteur": l.get("revues", []), "absente_selon_le_lecteur": l.get("absent", []), "position_posee_par_un_llm": l.get("pilote", []),
-         "points_d_origine": l.get("seen", {}), "mesures": {d: _mesure(e["values"][l["id"]]) for d, e in m["dates"].items() if l["id"] in e.get("values", {})}}
+         "points_d_origine": l.get("seen", {}), "mesures": {d: _mesure(e["values"][l["id"]], e.get("unit")) for d, e in m["dates"].items() if l["id"] in e.get("values", {})}}
         for l in m["lesions"] if "id" in l]}
 
 
@@ -237,6 +284,7 @@ def avis(methode="percist"):
 
 
 def ajouter_seance(dossier):
+    _dossier(dossier)
     r = _json((200, "", _appel("GET", "/subdirs?" + urlencode({"folder": dossier}))[2]))
     if not r["own"] and not r["single"] and len(r["dirs"]) > 1:
         raise Echec(f"Ce dossier contient {len(r['dirs'])} sous-dossiers de plusieurs examens : ajoutez-les un par un, avec le dossier de chaque examen.")
@@ -248,7 +296,7 @@ def ajouter_seance(dossier):
         return {"etat": "lecture en cours", "suite": "rappelez etat pour connaître sa date"}
     if s["status"] != "ready":
         raise Echec("Séance illisible : la raison est affichée dans la liste des séances de la page. Elle reste dans la liste.")
-    return {"etat": "prête", "date": s["date"]}
+    return {"etat": "prête", "date": _date(s["date"])}
 
 
 def afficher_seance(date):
@@ -292,13 +340,13 @@ def suivre(date, point):
             return {"lesion": "L1", "suivi": f"créé, séance de référence du {date}"}
     r = _maj("add", vue, cle, vox=point)
     _annoncer("suivre")
-    return {"lesion": r["id"], "mesure": _mesure(r["measure"])}
+    return {"lesion": r["id"], "mesure": _mesure(r["measure"], r["unit"])}
 
 
 def rattacher(date, point, lesion):
     r = _maj("place", _vue(date), id=lesion, vox=point)
     _annoncer("rattacher")
-    return {"lesion": lesion, "date": date, "mesure": _mesure(r["measure"]), "suite": "position à vérifier par le lecteur"}
+    return {"lesion": lesion, "date": date, "mesure": _mesure(r["measure"], r["unit"]), "suite": "position à vérifier par le lecteur"}
 
 
 def decider(date, point, decision):
@@ -316,6 +364,7 @@ def statuer(date, lesion, statut):
 
 
 def appliquer_suivi(date, seuil="percist", volume_min_ml=0.1, limite=50, **zones):
+    fin = time.monotonic() + ATTENTE
     vue, cle = _vue(date), _cle()
     org, q = _organes(), {"key": cle, "vmin": volume_min_ml, **_zones(zones)}
     ref = lire("/percist").get("ref") if org == "ready" and seuil == "percist" else None
@@ -323,24 +372,27 @@ def appliquer_suivi(date, seuil="percist", volume_min_ml=0.1, limite=50, **zones
         q["thr"] = ref["seuil_suv"] if ref else seuil
 
     def suivi():  # 409 : la page ouverte applique d'elle-même le suivi à la séance affichée
-        rep = _appel("GET", "/follow?" + urlencode(q))
-        return rep[0] != 409 and _json(rep)
+        while (rep := _appel("GET", "/follow?" + urlencode(q)))[0] == 409 and time.monotonic() < fin:
+            time.sleep(0.3)
+        return rep
     if _vue(date) != vue:
         raise Echec(AUTRE_SEANCE.format(date))
-    r = _attendre(suivi)
-    if not r:
-        raise Echec("Un suivi est déjà en cours dans la page : recommencez dans une minute.")
+    rep = _attendre(_en_fond(suivi), max(1, fin - time.monotonic()))
+    if not rep or rep[0] == 409:  # le client a pu abandonner : rien n'est enregistré ; le recalage fait resservira au prochain appel
+        return {"etat": "suivi en cours", "enregistre": False, "suite": "rappelez appliquer_suivi dans une minute"}
+    r = _json(rep)
     envoyer("/ref/record", {"key": cle, "pilote": True, "vue": vue})
     _annoncer("suivi")
     L = r["new"][:limite]
-    return {"date": date, "date_reference": r["ref_date"], "enregistre": True, "recalage": {"methode": r["method"], "correlation": r["score"]},
-            "lesions": {i: _mesure(v) for i, v in r["rows"].items() if re.fullmatch(LESION["pattern"], i)}, "seuil_nouvelles_fixations_suv": round(float(q["thr"]), 2) if "thr" in q else "aucun (PERCIST indisponible) : donnez un seuil",
+    return {"date": date, "date_reference": _date(r["ref_date"]), "enregistre": True, "recalage": {"methode": r["method"], "correlation": r["score"]},
+            "lesions": {i: _mesure(v, r["unit"]) for i, v in r["rows"].items() if re.fullmatch(LESION["pattern"], i)}, "seuil_nouvelles_fixations_suv": round(float(q["thr"]), 2) if "thr" in q else "aucun (PERCIST indisponible) : donnez un seuil",
             "nouvelles_fixations_total": r["new_total"], "nouvelles_fixations_non_rendues": r["new_total"] - len(L), "nouvelles_fixations": [
                 {"point": n["peak"], "suv_max": round(n["suv_max"], 2), "proposition": {"suivre": "suivre", "ecarter": "écarter", "revoir": "à revoir"}.get(n["pertinence_proposition"]),
                  **choix(n, "organe", "pilote", "decision")} for n in L]}
 
 
 def enregistrer_travail(dossier, nom):
+    _dossier(dossier)
     i = lire("/info")
     if not i["loaded"]:
         raise Echec("Aucune séance affichée : rien à enregistrer.")
@@ -348,7 +400,7 @@ def enregistrer_travail(dossier, nom):
     page = {"champs": {"thrmode": "percist", "thr": "2.5", "volmin": "0.1", "cmap": "jet", "vmax": "10", "alpha": "0.6", "mixmode": "swipe", "pct": "50", "tol": "50"},
             "pet": True, "ct": i["ct_uid"] or "", "split": .5, "coupes": [n // 2 for n in i["shape"]], "zoom": [{"z": 1, "x0": 0, "y0": 0}] * 3, "off": {"A": [0, 0, 0], "B": [0, 0, 0]},
             "mesures": [], "val": {}, "filtre": {"rel": "all", "physio": False, "edge": 5, "head": False, "headh": 0, "bone": False, "spleen": False}}
-    rep = _appel("POST", "/work/save", {"page": page, "folder": dossier, "name": nom})
+    rep = _appel("POST", "/work/save", {"page": page, "folder": dossier, "name": nom, "vue": i["vue"]})
     if rep[0] == 400:
         raise Echec("Travail non enregistré : dossier introuvable, nom non valide, ou dossier sur un autre disque que les séances.")
     r = _json(rep)
@@ -404,14 +456,14 @@ outil(decider, "Décision sur une fixation non suivie : l'écarter, la marquer �
 outil(statuer, "Exclut une lésion suivie de l'avis d'évolution, ou la retient de nouveau. Rien n'est supprimé.",
       {"date": DATE, "lesion": LESION, "statut": {"type": "string", "enum": ["exclue", "retenue"]}}, ["date", "lesion", "statut"], remplace=True, idem=True)
 outil(appliquer_suivi, "Recale la séance affichée sur la référence, y mesure chaque lésion suivie, enregistre ces mesures à sa date (remplace celles déjà enregistrées) et rend les nouvelles fixations. "
-      "Une séance par appel ; peut prendre une minute.", {"date": DATE, "seuil": SEUIL, "volume_min_ml": VMIN, "limite": {**LIMITE, "maximum": 100}, **ZONES}, ["date"], remplace=True, idem=True)
+      "Une séance par appel ; si « enregistre » est false, le calcul continue : rappelez l'outil.", {"date": DATE, "seuil": SEUIL, "volume_min_ml": VMIN, "limite": {**LIMITE, "maximum": 100}, **ZONES}, ["date"], remplace=True, idem=True)
 outil(enregistrer_travail, "Enregistre les séances et le suivi dans un fichier .netscan, à rouvrir depuis la page. N'écrase jamais un fichier.",
-      {"dossier": {"type": "string", "minLength": 1, "description": "Dossier existant donné par l'utilisateur, sur le même disque que les séances."},
+      {"dossier": {"type": "string", "minLength": 1, "description": "Dossier existant donné par l'utilisateur, sur cet ordinateur et le même disque que les séances."},
        "nom": {"type": "string", "minLength": 1, "maxLength": 100, "description": "Nom du fichier, sans extension et sans identité du patient."}}, ["dossier", "nom"])
 
 
 def verifier(s, v, ou):
-    """Contrôle v selon le schéma s (la partie de JSON Schema employée ci-dessus) ; Echec avec une phrase sinon."""
+    """v contrôlé selon le schéma s (la partie de JSON Schema employée ci-dessus), un entier écrit 61.0 rendu en int ; Echec avec une phrase sinon."""
     if "anyOf" in s:
         for x in s["anyOf"]:
             try:
@@ -420,32 +472,30 @@ def verifier(s, v, ou):
                 pass
         raise Echec(f"Paramètre {ou} non valide : {s['description']}")
     nombre = type(v) in (int, float) and abs(v) < 1e9  # ni booléen, ni NaN, ni infini
-    ok = {"object": isinstance(v, dict), "array": isinstance(v, list), "string": isinstance(v, str), "boolean": isinstance(v, bool), "number": nombre, "integer": nombre and type(v) is int}[s["type"]]
+    ok = {"object": isinstance(v, dict), "array": isinstance(v, list), "string": isinstance(v, str), "boolean": isinstance(v, bool), "number": nombre, "integer": nombre and v == int(v)}[s["type"]]
     if ok and s["type"] == "object":
         if inconnus := sorted(set(v) - set(s["properties"])):
             raise Echec(f"Paramètre inconnu : {', '.join(inconnus)}. Attendus : {', '.join(s['properties']) or 'aucun'}.")
         if manque := [k for k in s["required"] if k not in v]:
             raise Echec(f"Paramètre manquant : {', '.join(manque)}.")
-        for k, x in v.items():
-            verifier(s["properties"][k], x, k)
+        v = {k: verifier(s["properties"][k], x, k) for k, x in v.items()}
     elif ok and s["type"] == "array":
         ok = s["minItems"] <= len(v) <= s["maxItems"]
-        for x in v if ok else ():
-            verifier(s["items"], x, ou)
+        v = [verifier(s["items"], x, ou) for x in v] if ok else v
     elif ok and s["type"] == "string":
         ok = ("enum" not in s or v in s["enum"]) and s.get("minLength", 0) <= len(v) <= s.get("maxLength", 4000) and re.fullmatch(s.get("pattern", r"(?s:.*)"), v)
     elif ok and s["type"] != "boolean":
         ok = s.get("minimum", v) <= v <= s.get("maximum", v) and not ("multipleOf" in s and v % s["multipleOf"])
     if not ok:
         raise Echec(f"Paramètre {ou} non valide : attendu {json.dumps({k: x for k, x in s.items() if k != 'description'}, ensure_ascii=False)}.")
+    return int(v) if s["type"] == "integer" else v
 
 
 def appeler(nom, args):
     """Résultat MCP d'un outil : une erreur est une phrase pour le LLM, jamais une trace (elle contiendrait des chemins)."""
     f, desc = OUTILS[nom]
     try:
-        verifier(desc["inputSchema"], args, "arguments")
-        r = f(**args)
+        r = f(**verifier(desc["inputSchema"], args, "arguments"))
         return {"content": r if isinstance(r, list) else [{"type": "text", "text": json.dumps(r, ensure_ascii=False, separators=(",", ":"))}]}
     except Echec as e:
         t = str(e)
@@ -489,10 +539,11 @@ def main():
             continue
         try:
             r = repondre(json.loads(ligne))
-        except ValueError:
-            r = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "JSON illisible."}}
+            octets = json.dumps(r, ensure_ascii=False).encode("utf-8", "replace") + b"\n"
+        except (ValueError, RecursionError):  # RecursionError : imbrication démesurée
+            r = octets = b'{"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "JSON illisible."}}\n'
         if r is not None:
-            sortie.write(json.dumps(r, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+            sortie.write(octets)
             sortie.flush()
 
 
