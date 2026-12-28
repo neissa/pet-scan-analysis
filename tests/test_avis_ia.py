@@ -140,7 +140,7 @@ def test_payload_is_a_whitelist_built_field_by_field():
 
 
 def test_criteria_names_are_a_closed_list():
-    assert set(re.findall(r'add\("([^"]+)"', inspect.getsource(relevance.score))) == set(avis_ia.CRITERES)
+    assert set(re.findall(r'add\("([^"]+)"', inspect.getsource(relevance.score))) == set(avis_ia.CRITERES) | {"foyer abdominal net"}   # jamais envoyé : il trahirait le type de cancer
 
 
 def test_sent_body_is_the_preview_and_the_opinion_changes_nothing(monkeypatch):

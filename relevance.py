@@ -1,5 +1,12 @@
-"""Pertinence d'une fixation : une CLASSE et ses raisons, d'après des critères publiés ; aucune note ni poids réglés à la main.
-Aide à l'ordre de lecture seulement : ni une probabilité, ni un avis médical, et aucune fixation n'est masquée par défaut.
+"""Pertinence d'une fixation : un SCORE de 0 à 100 qui ordonne la lecture, une classe et ses raisons.
+Ni une probabilité, ni un avis médical ; aucune fixation n'est masquée par défaut.
+
+score = intensité x explication. Intensité : SULpeak rapporté au foie du patient, en échelle logarithmique entre des repères
+publiés (0 : 0,95 x foie, bas du grade 3 de Deauville en qPET, Hasenclever et al. 2014 ; 50 : seuil PERCIST ; 100 : 3 x foie,
+borne haute du grade 5, Barrington et Kluge 2017). Explication : la plus forte cause non tumorale trouvée compte seule (les
+signes sont redondants) : x 0,1 dans un organe à fixation physiologique ou pas au-dessus du sang, x 0,25 pour un site
+physiologique habituel (`FORTS`), x 0,5 pour une autre confusion. Ces trois facteurs sont un choix de conception, pas des valeurs
+publiées : leur ordre de grandeur compte, pas leur valeur exacte (mesure : scripts/mesure_score.py).
 
 - Mesurabilité : SULpeak >= 1,5 x SUL moyen du foie + 2 écarts-types (repli : 2 x sang aortique + 2 écarts-types). PERCIST 1.0
   (Wahl et al., J Nucl Med 2009) : critère de mesurabilité, pas de malignité.
@@ -8,26 +15,47 @@ Aide à l'ordre de lecture seulement : ni une probabilité, ni un avis médical,
 - Petite lésion : intensité sous-estimée sous environ 3 fois la résolution (effet de volume partiel, Soret et al., J Nucl Med
   2007) ; signalée, jamais pénalisée.
 - Confusions : organe à fixation physiologique, excrétion urinaire, graisse brune (-190 à -10 HU, BARCIST 1.0), air.
+- Os : la fixation se compare à la moelle du patient (stimulée par la chimiothérapie ou le G-CSF, elle dépasse le foie) ; sans
+  anomalie au CT, 42 % seulement des foyers osseux étaient malins (Zamora et al., Ann Nucl Med 2021).
+- Sphère ORL : amygdales, glandes salivaires et cordes vocales fixent normalement, de façon symétrique ou médiane (rapport
+  droite / gauche des amygdales normales : 0,70 à 1,36).
+- Tube digestif : sa fixation normale est fréquente et variable, d'où « à vérifier » ; jamais « fond », car un foyer colique focal
+  est néoplasique dans 70 % des cas (Kousgaard et al. 2017).
+- Contraste avec le voisinage (15-30 mm) : essayé pour rabaisser, puis écarté (il perdait des lésions près de l'aorte et du pancréas).
+- Expert sarcome abdominal (ctx « contraste », fourni pour ce seul type de cancer) : après chimiothérapie, les lésions de la tumeur
+  desmoplastique fixent souvent peu (SUVmax médian 3,3) et l'intensité ne les sépare pas du reste ; elles se lisent par contraste
+  avec le fond voisin (PMC13760126, 27 patients). Un foyer abdominal net et sans autre explication est donc « à examiner » même
+  sous le seuil PERCIST. Il relève seulement, ne rabaisse jamais.
 """
+import math
 import re
 
 from organs import ORGANS, PHYSIO
-from petscan import BELOW, EXCL_EDGE, EXCL_HEAD, EXCL_ZONES, WINDOW
+from petscan import BELOW, EXCL_ZONES, WINDOW
 
-VERSION = 1  # à incrémenter quand une règle change la classe ou la proposition
-LIBELLE = "classe de pertinence (critères publiés ; ni une probabilité ni un avis médical)"
+VERSION = 4  # à incrémenter quand une règle change la classe ou la proposition
+LIBELLE = "score de pertinence et classe (critères publiés ; ni une probabilité ni un avis médical)"
 CLASSES = {"haute": "à examiner", "moyenne": "ambiguë", "faible": "fond ou physiologique"}
-RANG = {"haute": 2, "moyenne": 1, "faible": 0}  # ordre de tri
 PROPOSITIONS = {"suivre": "suivre", "ecarter": "écarter", "revoir": "à revoir"}  # libellés ; la décision reste au lecteur
 PHYSIO_NOMS = {ORGANS[k][0] for k in PHYSIO}
 # résolution supposée de 6 mm : 3 x 6 = 18 mm de diamètre, soit environ 3 ml
 PETITE_ML = 3.0
 HU_GRAISSE, HU_AIR = (-190, -10), -500
-# shortcut: seuils empiriques repris de l'ancien indice (réglés sur une seule séance) ; ils ne font que demander une vérification
+# signalé sans effet depuis la version 3 : sur autoPET, ce signe rabaissait surtout de vraies lésions très actives
 SPIKE_SUV, SPIKE_Q = 15.0, 2.0
 A_VERIFIER, FOND = "à vérifier", "fond"
-# motifs mémorisés avec une décision : noms des critères de `score` qui peuvent porter un effet (vocabulaire fermé, exporté)
-MOTIFS = ("intensité", "localisation", "excrétion possible", "zone exclue", "pic focal très intense", "volume", "densité CT au pic")
+SOUS, PLAFOND = 0.95, 3.0  # x foie : score d'intensité 0 et 100
+FOIE_SUPPOSE = {"mean": 1.5, "sd": 0.25}  # SUL du foie normal (Wahl 2009), sans référence mesurée : pour ordonner seulement
+FORTS = ("excrétion possible", "sphère ORL", "périnée", "zone exclue")  # sites physiologiques habituels
+# shortcut: seuil choisi sur très peu d'examens ; à revoir sur d'autres patients
+OS_MOELLE = 6.0
+# shortcut: seuil réglé sur très peu d'examens (résultat proche de 2 à 4 ; 1,5 dans l'article) ; aucune base publique de ces tumeurs pour le vérifier
+FOYER_NET = 2.5
+VENTRE = re.compile("Côlon|Intestin|Duod|Estomac|Foie|Rate|Pancréas|Surrénale|Vésicule|porte|cave inf|Rein|iliaque|psoas|Prostate|Aorte")
+DIGESTIF = ("Côlon", "Intestin grêle", "Duodénum", "Estomac")  # noms de TotalSegmentator ; les organes par règles n'en ont aucun
+# motifs mémorisés avec une décision : noms des critères de `score` qui portent, ou ont porté, un effet (vocabulaire fermé, exporté)
+MOTIFS = ("intensité", "localisation", "excrétion possible", "zone exclue", "pic focal très intense", "volume", "densité CT au pic",
+          "sphère ORL", "périnée", "os", "tube digestif")
 # champs d'une fixation lus par `score` : avec le contexte, tout ce qu'il faut pour rejouer une décision (`entree`)
 _LUS = ("suv_max", "suv_mean", "sul_max", "sul_peak", "mtv_ml", "vol_ml", "physio", "organe", "contact", "flags", "exclu")
 
@@ -49,10 +77,21 @@ def _localisation(lesion):
     return org or "hors organe physiologique", ""
 
 
+def _intensite(peak, foie, seuil):
+    """0 à 100 : 0 à SOUS x foie, 50 au seuil PERCIST, 100 à PLAFOND x foie ; logarithmique entre ces repères."""
+    bas, haut = SOUS * foie, max(PLAFOND * foie, 1.2 * seuil)
+    if not peak or peak <= bas:
+        return 0.0
+    if peak < seuil:
+        return 50 * math.log(peak / bas) / math.log(seuil / bas)
+    return min(100.0, 50 + 50 * math.log(peak / seuil) / math.log(haut / seuil))
+
+
 def score(lesion, ctx=None):
     """lesion : champs de `petscan.analyze` ou `petscan.measure_at` (+ organe, exclu). ctx, tout facultatif : foie et sang =
-    {mean, sd} en SUL (`liver_reference`, `blood_pool_reference`), hu = densité CT au pic, excretion, ganglion (booléens).
-    Retourne {classe, rang, proposition, criteres: [{nom, valeur, effet}]} ; effet : « » (information), « à vérifier » ou
+    {mean, sd} en SUL (`liver_reference`, `blood_pool_reference`), hu = densité CT au pic, moelle = SUL médian du rachis,
+    excretion, ganglion, orl, perinee, os (booléens : site du pic, `followup._ctx`), contraste = SUVmax sur SUV médian autour (sarcome abdominal seulement).
+    Retourne {score, classe, proposition, criteres: [{nom, valeur, effet}]} ; effet : « » (information), « à vérifier » ou
     « fond » ; proposition : clé de PROPOSITIONS, « revoir » dès que la mesurabilité n'a pas pu être évaluée
     ou que le point est dans une zone exclue (EXCL_ZONES, pegfilgrastim compris)."""
     ctx = ctx or {}
@@ -80,14 +119,16 @@ def score(lesion, ctx=None):
         add("petite lésion", f"{_nombre(v)} ml : intensité probablement sous-estimée (volume partiel)")
 
     add("localisation", *_localisation(lesion))
+    if (lesion.get("organe") or "").startswith("dans ") and lesion["organe"][len("dans "):] in DIGESTIF:
+        add("tube digestif", "fixation normale fréquente ; un foyer isolé reste à vérifier", A_VERIFIER)
     if ctx.get("excretion") or "excrétion possible" in flags:
         add("excrétion possible", "oui", A_VERIFIER)
-    zone = next((z for z in (lesion.get("exclu"), *flags) if z in (EXCL_EDGE, EXCL_HEAD)), None)  # lésion suivie : dans flags
+    zone = next((z for z in (lesion.get("exclu"), *flags) if z in EXCL_ZONES), None)  # lésion suivie : dans flags
     if zone:
         add("zone exclue", zone, A_VERIFIER)
     mean, mx = lesion.get("suv_mean"), lesion.get("suv_max")
     if mean and mx and mx >= SPIKE_SUV and mx / mean >= SPIKE_Q:
-        add("pic focal très intense", "urine ou artefact ?", A_VERIFIER)
+        add("pic focal très intense", "urine ou artefact ?")
     for f in (WINDOW, BELOW):
         if f in flags:
             add("volume", f, A_VERIFIER if f == WINDOW else "")
@@ -97,14 +138,29 @@ def score(lesion, ctx=None):
         add("densité CT au pic", f"{hu:.0f} HU : air (recalage ou artefact ?)", A_VERIFIER)
     elif hu is not None and HU_GRAISSE[0] <= hu <= HU_GRAISSE[1]:
         add("densité CT au pic", f"{hu:.0f} HU : graisse (graisse brune ?)", A_VERIFIER)
+    if ctx.get("orl"):
+        add("sphère ORL", "symétrique ou médiane (amygdales, glandes salivaires, cordes vocales ?)", A_VERIFIER)
+    if ctx.get("perinee"):
+        add("périnée", "sous la vessie, près de la ligne médiane (urine, testicules, canal anal ?)", A_VERIFIER)
+    if ctx.get("os") and ctx.get("moelle") and sm is not None:
+        k = sm / ctx["moelle"]
+        add("os", f"{_nombre(k)} x la moelle du patient", "" if k >= OS_MOELLE else A_VERIFIER)
     if ctx.get("ganglion"):
         add("ganglion candidat au CT (≤ 10 mm)", "oui")
 
-    effets = {c["effet"] for c in cr}
-    classe = "faible" if FOND in effets else "haute" if mesurable and A_VERIFIER not in effets else "moyenne"
+    effets, k = {c["effet"] for c in cr}, ctx.get("contraste")
+    net = (k is not None and k >= FOYER_NET and mesurable is not None and effets == {""} and not ctx.get("os")
+           and bool(VENTRE.search(lesion.get("organe") or "")))
+    if net:
+        add("foyer abdominal net", f"{_nombre(k)} x le voisinage (lecture d'un sarcome abdominal)")
+    f = foie or (sang and {"mean": sang["mean"] * 4 / 3}) or FOIE_SUPPOSE  # PERCIST : 2 x sang vaut 1,5 x foie
+    note = _intensite(sm if peak is None else peak, f["mean"], seuil or 1.5 * f["mean"] + 2 * f["sd"])
+    note *= 0.1 if FOND in effets else 0.25 if any(c["effet"] and c["nom"] in FORTS for c in cr) else 0.5 if A_VERIFIER in effets else 1
+    note = max(note, 50) if net else note
+    classe = "faible" if FOND in effets else "haute" if (mesurable or net) and A_VERIFIER not in effets else "moyenne"
     exclue = any(z in EXCL_ZONES for z in (lesion.get("exclu"), *flags))  # hors calcul PERCIST : ne jamais proposer de suivre
     proposition = "revoir" if mesurable is None or exclue else {"haute": "suivre", "faible": "ecarter"}.get(classe, "revoir")
-    return {"classe": classe, "rang": RANG[classe], "proposition": proposition, "criteres": cr}
+    return {"classe": classe, "score": round(note), "proposition": proposition, "criteres": cr}
 
 
 def entree(lesion, ctx=None):
@@ -172,10 +228,20 @@ def bilan(cartes, regles=VERSION, mm=10):
     return out
 
 
+VOL_MIN = 0.1  # ml : volume minimum par défaut de la page
+
+
+def vol_ok(lesion, vmin):
+    """Règle du volume minimum, la même que `volOk` de web/commun.js : un foyer net de l'expert sarcome reste affiché sous 0,1 ml ;
+    un volume minimum relevé par le lecteur vaut pour tous."""
+    return lesion["mtv_ml"] >= vmin or vmin <= VOL_MIN and bool(lesion.get("pertinence_net"))
+
+
 def annotate(lesion, ctx=None):
-    """Ajoute à lesion les champs pertinence (rang de tri), pertinence_classe, pertinence_proposition, pertinence_detail ;
-    renvoie lesion."""
+    """Ajoute à lesion les champs pertinence (score, 0 à 100 : clé de tri), pertinence_classe, pertinence_proposition, pertinence_detail,
+    pertinence_net (foyer net de l'expert sarcome abdominal) ; renvoie lesion."""
     r = score(lesion, ctx)
-    lesion.update(pertinence=r["rang"], pertinence_classe=r["classe"],
-                  pertinence_proposition=r["proposition"], pertinence_detail=r["criteres"])
+    lesion.update(pertinence=r["score"], pertinence_classe=r["classe"],
+                  pertinence_proposition=r["proposition"], pertinence_detail=r["criteres"],
+                  pertinence_net=any(c["nom"] == "foyer abdominal net" for c in r["criteres"]))
     return lesion

@@ -102,6 +102,130 @@ def test_rebuild_writes_totalseg_and_keeps_the_old_one_on_failure(study, monkeyp
     json.dumps(rebuild.status(state))
 
 
+@pytest.fixture
+def modele(monkeypatch):
+    """Faux TotalSegmentator 2.x : compte ses calculs."""
+    appels, majeure = [], ["2"]
+
+    def run(ct, sp):
+        appels.append(ct.shape)
+        out = np.zeros(ct.shape, np.uint8)
+        out[8:12, 8:12, 8:12] = 5                               # foie
+        return out
+    monkeypatch.setattr(totalseg, "_run", run)
+    monkeypatch.setattr(totalseg, "version", lambda: majeure[0])
+    monkeypatch.setattr(totalseg, "python", lambda: majeure[0] and "py")
+    return appels, majeure
+
+
+def _exam():
+    return np.ones((20, 24, 24), np.float32), np.full((20, 24, 24), 40, np.int16), (4.0, 4.0, 4.0)
+
+
+def test_raw_output_is_kept_until_the_ct_or_the_major_version_changes(study, modele, monkeypatch):
+    appels, majeure = modele
+    suv, ct, sp = _exam()
+    lire = lambda c=ct: totalseg.segment(suv, c, sp, totalseg.kept(study))
+    a = lire()
+    os.utime(os.path.join(study, "a"), (1, 1))                  # dossier copié
+    monkeypatch.setattr(calc_cache, "ALGO_VERSION", 999)        # règles de l'appli changées
+    b = lire()
+    assert len(appels) == 1 and np.array_equal(a[2], b[2]) and (b[2][8:12, 8:12, 8:12] == 5).all()
+    raw = calc_cache.raw_labels(study, ct, sp, "2", None)
+    assert set(np.unique(raw)) == {0, 5}                        # sortie du modèle, sans les retouches de `segment`
+    lire(ct + 1)                                                # autre CT (ou autre grille du TEP)
+    lire(), lire(ct + 1)                                        # retour au premier : les deux sont gardés
+    assert len(appels) == 2
+    majeure[0] = "3"
+    lire(), lire()
+    assert len(appels) == 3
+    monkeypatch.setattr(calc_cache, "enabled", lambda: False)   # cache décoché : rien de lu
+    lire()
+    assert len(appels) == 4
+
+
+def _enregistre(study):
+    suv, ct, sp = _exam()
+    fp = calc_cache.fingerprint(study, "ct1")
+    calc_cache.save_organs(study, fp, totalseg.segment(suv, ct, sp, totalseg.kept(study)), "ct1")
+    return fp
+
+
+def test_new_major_version_makes_the_organs_stale(study, modele):
+    fp = _enregistre(study)
+    charge = lambda m="totalseg": calc_cache.load_organs(study, fp, m, "ct1")
+    monkey = modele[1]
+    assert charge() and calc_cache.inventory(study)["totalseg"]["etat"] in ("ok", "present")
+    monkey[0] = "3"
+    assert charge() is None and charge(None) is None and calc_cache.inventory(study)["totalseg"]["etat"] != "ok"
+    monkey[0] = None                                            # tablette : pas de version à comparer
+    assert len(charge()) == 3
+    monkey[0] = "2"
+    calc_cache.save(study, calc_cache._k("organs_totalseg", "ct1"), fp, labels=np.ones(1), info=np.array("{}"), detail=np.ones(1))
+    assert charge()                                             # calcul d'avant ce cache, sans version : 2
+    monkey[0] = "3"
+    assert charge() is None
+
+
+def test_recalculation_keeps_what_the_model_computed_and_deletion_does_not(study, modele):
+    fp = _enregistre(study)
+    calc_cache.save_mips(study, fp, {10: np.zeros((3, 3), np.uint8)})
+    assert calc_cache.clean([study], keep_ts=True) == 2         # « Vider et recalculer » : organes et MIP
+    assert calc_cache.load_organs(study, fp, "totalseg", "ct1") is None and calc_cache.load_mips(study, fp) is None
+    assert calc_cache.inventory(study)["totalseg"]["etat"] == "present"
+    _enregistre(study)
+    assert len(modele[0]) == 1
+    assert calc_cache.delete(study, "totalseg", (calc_cache.RAW,)) == 1
+    assert calc_cache.clean([study], keep_ts=True) == 0         # séance d'avant : pas de sortie brute, ses organes restent
+    assert len(calc_cache.load_organs(study, fp, "totalseg", "ct1")) == 3
+    _enregistre(study)
+    assert calc_cache.delete(study, "totalseg") == 2            # suppression demandée : tout part
+    _enregistre(study)
+    assert len(modele[0]) == 3
+    assert calc_cache.clean([study]) == 3 and not os.path.isdir(os.path.join(study, calc_cache.NAME))
+
+
+def test_device_is_reported_by_the_thread_that_computed(study, modele, monkeypatch):
+    suv, ct, sp = _exam()
+
+    def run(ct, sp):
+        totalseg.last.device = "cpu"
+        return np.zeros(ct.shape, np.uint8)
+    monkeypatch.setattr(totalseg, "_run", run)
+    totalseg.segment(suv, ct, sp, totalseg.kept(study))
+    t = threading.Thread(target=totalseg.segment, args=(suv, ct, sp, totalseg.kept(study)))   # recréation en parallèle, relue
+    t.start()
+    t.join()
+    assert totalseg.last.device == "cpu"
+    totalseg.segment(suv, ct, sp, totalseg.kept(study))
+    assert totalseg.last.device == ""                           # relue : rien à annoncer
+
+
+def test_kept_output_does_not_wait_for_a_running_model(study, modele):
+    suv, ct, sp = _exam()
+    totalseg.segment(suv, ct, sp, totalseg.kept(study))
+    fait = []
+    with totalseg._LOCK:                                        # le modèle tourne sur une autre séance
+        t = threading.Thread(target=lambda: fait.append(totalseg.segment(suv, ct, sp, totalseg.kept(study))), daemon=True)
+        t.start()
+        t.join(20)
+        assert fait
+    assert len(modele[0]) == 1
+
+
+def test_major_version_is_read_from_the_installed_package(tmp_path, monkeypatch):
+    exe = tmp_path / ("Scripts" if os.name == "nt" else "bin") / "python"
+    lib = tmp_path / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
+    lib.mkdir(parents=True)
+    monkeypatch.setattr(totalseg, "python", lambda: str(exe))
+    assert totalseg.version() == ""
+    (lib / "totalsegmentator_mcp-9.0.dist-info").mkdir()
+    (lib / "TotalSegmentator-12.18.0.dist-info").mkdir()
+    assert totalseg.version() == "12"
+    monkeypatch.setattr(totalseg, "python", lambda: None)
+    assert totalseg.version() is None
+
+
 def test_rebuild_cli_skips_done_sessions_and_counts_failures(monkeypatch, capsys):
     """`python rebuild.py <dossier>` (conteneur totalseg) : une séance déjà calculée est passée, un échec est compté."""
     import calc_cache, rebuild, totalseg, viewer

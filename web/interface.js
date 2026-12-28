@@ -769,7 +769,7 @@ const UX2_LES = [["aucune", "Aucune", ""], ["cochees", "Cochées (✓)", "aucun 
                  ["suivies", "Lésions suivies", "aucune carte de suivi choisie"]];  // suivies : résolues par le serveur (n° L…)
 const ux2Iso = d => { const m = dmy(d); return m ? `${m[2]}-${m[1]}-${m[0]}` : null; };
 function ux2PdfLesions() {
-  const vmin = parseFloat($("volmin").value) || 0, vals = valMap(), shown = lesionList.filter(l => l.mtv_ml >= vmin);
+  const vmin = parseFloat($("volmin").value) || 0, vals = valMap(), shown = lesionList.filter(l => volOk(l, vmin));
   return { aucune: [], cochees: shown.filter(l => isValid(l, vals)), toutes: shown,
            suivies: (fmap?.lesions || []).filter(l => l.status === "valide") };
 }

@@ -227,7 +227,7 @@ def _section(pg, sec):
                 color="#b00", gap=0.05)
     if not rows:
         return pg.text("Aucune lésion à exporter pour cette séance.", color="#555")
-    pg.text("Pertinence : indice heuristique (pas une probabilité calibrée ni un avis médical). physio : au contact d'un organe à fixation "
+    pg.text("Pertinence : score de 0 à 100 et classe, d'après des critères publiés (ni une probabilité ni un avis médical). physio : au contact d'un organe à fixation "
             "physiologique ; excrétion possible : près du trajet urinaire.", size=6.5, color="#555", gap=0.05)
     pct = lambda v: "—" if v is None else f"{v:+.0f} %"
     delta = any("delta" in r for r in rows)
@@ -238,9 +238,9 @@ def _section(pg, sec):
             cells.append([str(r["n"]), r.get("why") or "lésion non retrouvée à ce seuil"] + ["—"] * (len(cols) - 2))
             continue
         cells.append([str(r["n"]), str(r.get("loc") or "—")[:32], _f2(r.get("suv_max")), _f2(r.get("sul_peak")), _f2(r.get("vol_ml")),
-                      CLASSES.get(r.get("classe"), "—"),
+                      f"{r['pertinence']} · {CLASSES[r['classe']].replace('physiologique', 'physio')}" if r.get("classe") in CLASSES and r.get("pertinence") is not None else "—",
                       ", ".join(r.get("flags") or [])[:44] or "—"] + ([pct(r.get("delta"))] if delta else []))
-    _cells(pg, cols, cells, [0.06, 0.24, 0.1, 0.1, 0.11, 0.14, 0.25] if not delta else [0.05, 0.21, 0.09, 0.09, 0.1, 0.13, 0.22, 0.11])
+    _cells(pg, cols, cells, [0.06, 0.25, 0.09, 0.09, 0.1, 0.16, 0.25] if not delta else [0.05, 0.21, 0.08, 0.08, 0.09, 0.16, 0.22, 0.11])
     if sec.get("thumbs") is None:
         return pg.text(sec.get("thumbs_note") or "Vignette non disponible pour cette date.", color="#555", gap=0.05)
     shown = [r for r in rows if not r.get("absente")]

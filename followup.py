@@ -15,6 +15,7 @@ from compare import estimate_shift, refine_rigid, resample, same_grid
 from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, _f2, build_followup_pdf
 from method_recist import mark_node
 from nodes import node_at
+from organs import BONES
 from petscan import URINARY, _seg_dist, _urinary_found, analyze, blood_pool_reference, excluder, measure_at, ureter_paths, vol_floor
 from render import CMAPS, _add_b, _organ_at_peak, thumb_png
 from totalseg import shown
@@ -73,9 +74,55 @@ def _why(state, vol, labels, q):
     return excluder(vol[0].shape, vol[1], labels, float(q.get("edge", 5)), q.get("head") == "1", q.get("bone") == "1", q.get("spleen") == "1",
                     float(q.get("head_mm", 0)), state._body_of(vol) if q.get("head") == "1" and not float(q.get("head_mm", 0)) and vol[2] is not None else None)
 
+
+def _site(suv, spacing, labels, factor):
+    """Fonction fixation -> {orl, perinee, os, moelle} : sites où une fixation normale ou réactionnelle est habituelle, repérés
+    d'après les os, les poumons et la vessie segmentés (un repère absent : site jamais déclaré)."""
+    sp, s2 = np.array(spacing), labels[::2, ::2, ::2]
+    rachis, vessie = s2 == 16, np.flatnonzero((s2 == 8).any(axis=(1, 2)))
+    poumons = np.flatnonzero(np.isin(s2, (1, 2)).any(axis=(1, 2)))
+    moelle = float(np.median(suv[::2, ::2, ::2][rachis])) * factor if rachis.any() else None
+    axe = {int(z): 2 * float(np.median(np.flatnonzero((s2[z] == 16).any(axis=0)))) for z in np.flatnonzero(rachis.any(axis=(1, 2)))}
+    boule = lambda p, mm: tuple(slice(max(0, int(c) - r), max(0, int(c) + r + 1)) for c, r in zip(p, np.ceil(mm / sp).astype(int)))
+
+    def site(l):
+        p = l["peak"]
+        if not axe:
+            return {"orl": False, "perinee": False, "os": False, "moelle": None}
+        mid = axe[min(axe, key=lambda z: abs(2 * z - p[0]))]  # ligne médiane : rachis de la coupe la plus proche
+        dx, au_pic = (p[2] - mid) * sp[2], int(labels[tuple(p)])
+        b = boule((p[0], p[1], round(2 * mid - p[2])), 12)  # côté opposé (amygdales, glandes salivaires), sans cerveau ni os
+        jumeau = suv[b][~np.isin(labels[b], (9, *BONES))]
+        orl = bool(poumons.size and p[0] > 2 * poumons[-1] and au_pic not in (9, 16, 17, 18) and (
+            abs(dx) <= 25 or jumeau.size > 0 and l["suv_max"] <= 1.5 * float(jumeau.max())))
+        perinee = bool(vessie.size and 0 < (2 * vessie[0] - p[0]) * sp[0] <= 150 and au_pic not in BONES and abs(dx) <= 40)
+        os_ = not orl and not perinee and bool(np.isin(labels[boule(p, 4)], BONES).any())
+        return {"orl": orl, "perinee": perinee, "os": os_, "moelle": moelle}
+    return site
+
+
+def _contraste(suv, sp, p):
+    """SUV du pic sur le SUV médian entre 15 et 30 mm autour (air exclu) ; None si rien à comparer."""
+    lo, hi = (np.array(p) + s * np.ceil(30 / sp).astype(int) for s in (-1, 1))
+    b = tuple(slice(max(0, a), z + 1) for a, z in zip(lo, hi))
+    v = suv[b]
+    d2 = sum(((np.arange(n) + s.start - c) * h).reshape([-1 if i == k else 1 for i in range(3)]) ** 2 for k, (n, s, c, h) in enumerate(zip(v.shape, b, p, sp)))
+    fond = v[(d2 > 15 ** 2) & (d2 < 30 ** 2) & (v > 0.05)]
+    return float(suv[tuple(p)] / np.median(fond)) if fond.size else None
+
+
+def _sarcome(patient):
+    """Vrai si la carte du patient porte le type de cancer « dsrct » : seul cas où l'expert sarcome abdominal de `relevance` s'active."""
+    try:
+        key = store.patient_key(patient or {})
+        return ((key and store.load_map(key) or {}).get("analyse") or {}).get("cancer") == "dsrct"
+    except (store.Locked, OSError, ValueError):  # données verrouillées ou carte illisible : règles communes
+        return False
+
+
 def _ctx(state, vol, q=None):
     """Contexte commun de `relevance.score` (tableau, nouvelles fixations, décisions) : (ctx, note). ctx(fixation) = entrées
-    {foie, sang, hu, excretion, ganglion} ; note(fixation) pose sur elle organe, exclu, excretion et pertinence_*.
+    {foie, sang, hu, excretion, ganglion, orl, perinee, os, moelle, contraste} ; note(fixation) pose sur elle organe, exclu, excretion et pertinence_*.
     fixation : au moins peak et suv_max ; q : zones exclues (`_why`)."""
     (suv, spacing, ctv), org, sp = vol[:3], state.organs, np.array(vol[1])
     labels = org[0] if org is not None else None
@@ -83,7 +130,8 @@ def _ctx(state, vol, q=None):
     ure = ureter_paths(labels, spacing) if labels is not None else []
     urinary = labels is not None and _urinary_found(labels, spacing)
     nd = state.nodes_of(vol, labels, compute=False) if labels is not None else None  # sans attendre leur calcul
-    h = [int(np.ceil(50 / s)) for s in spacing]
+    h, sarcome = [int(np.ceil(50 / s)) for s in spacing], (q or {}).get("carte", True) and _sarcome(vol[3])
+    site = _site(suv, spacing, labels, state.sul["factor"]) if labels is not None else lambda l: {}
 
     def excretion(p, vmax):  # même règle que le drapeau « excrétion possible » de `petscan.measure_at` (20 mm, 20 SUV, 50 mm)
         if labels is None:
@@ -94,8 +142,9 @@ def _ctx(state, vol, q=None):
         return bool(du < 20 or vmax > 20 and (du < 50 or not urinary) or any(_seg_dist(np.array(p) * sp, a, b) < 20 for a, b in ure))
 
     def ctx(l):
-        return {**refs, "hu": _hu_at(ctv, l["peak"]), "excretion": excretion(l["peak"], l["suv_max"]),
-                **({} if nd is None else {"ganglion": node_at(nd, l["peak"], spacing) is not None})}
+        return {**refs, "hu": _hu_at(ctv, l["peak"]), "excretion": excretion(l["peak"], l["suv_max"]), **site(l),
+                **({} if nd is None else {"ganglion": node_at(nd, l["peak"], spacing) is not None}),
+                **({"contraste": _contraste(suv, sp, l["peak"])} if sarcome else {})}
 
     def note(l):
         if labels is not None:
@@ -285,8 +334,9 @@ def _suivis_tableau(state, vol, les):
 
 def _pilote_fixations(state, vol, thr, q):
     """Fixations de la séance affichée pour le pilote (pilote.py) : liste blanche de champs, avec la lésion suivie et la décision
-    déjà prise au même point. Ne touche pas à `les_last` : le tableau de la page, le PDF et le second avis IA restent les siens."""
-    les = _lesions(state, vol, thr, q)
+    déjà prise au même point ; volume minimum q["vmin"] appliqué ici, car « foyer net » trahirait le type de cancer. Ne touche pas à `les_last` : le tableau de la page, le PDF et le second avis IA restent les siens."""
+    tous = _lesions(state, vol, thr, q)
+    les = [l for l in tous if relevance.vol_ok(l, float(q.get("vmin", 0)))]
     suivis, date = _suivis_tableau(state, vol, les), vol[3].get("Date de l'examen")
     key = store.patient_key(vol[3])
     m = key and store.load_map(key)
@@ -294,10 +344,11 @@ def _pilote_fixations(state, vol, thr, q):
     for l in les:
         x = _decidee(m, date, l["peak"], np.array(vol[1])) if m else None
         out.append({"point": l["peak"], "suv_max": l["suv_max"], "sul_peak": l.get("sul_peak"), "volume_ml": l["mtv_ml"], "organe": l.get("organe"),
-                    "classe": relevance.CLASSES[l["pertinence_classe"]], "proposition": l["pertinence_proposition"], "excretion_possible": l["excretion"],
+                    "score": l["pertinence"], "classe": relevance.CLASSES[l["pertinence_classe"]],
+                    "proposition": l["pertinence_proposition"], "excretion_possible": l["excretion"],
                     "zone_exclue": l["exclu"], "suivie": suivis.get(tuple(l["peak"])), "decision": x and x.get("verdict", "ecarter"),
                     "decision_par": x and ("pilote" if x.get("source") == "pilote" else "lecteur")})
-    return out
+    return {"fixations": out, "sous_le_volume_min": len(tous) - len(les)}
 
 def _liver(state, vol, labels):
     """Référence foie (`liver_reference`) ; None sans organes ou sans foie exploitable."""

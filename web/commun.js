@@ -110,6 +110,9 @@ const aide = (cle, html, titre = "Aide") => `<details class="aide" data-aide="${
 // --- nombres à la française, dates, requêtes : un seul endroit ---
 const fr = v => String(v).replace(".", ",");
 const fx = (v, d) => fr(v.toFixed(d));
+const fxVol = v => v < 0.1 ? "< 0,1" : fx(v, 1);
+// volume minimum (ml), même règle que relevance.vol_ok : un foyer net de l'expert sarcome reste affiché sous 0,1 ml ; un minimum relevé vaut pour tous
+const volOk = (l, vmin) => l.mtv_ml >= vmin || (vmin <= 0.1 && !!l.pertinence_net);
 const n1 = v => v == null ? "—" : fx(v, 1);
 const n2 = v => v == null ? "—" : fx(v, 2);
 const examDate = () => (window.patientInfo || {})["Date de l'examen"];  // séance affichée, « JJ/MM/AAAA »

@@ -403,12 +403,13 @@ const LES_COLS =[["inref", "Réf."], ["ok", "✓"], ["n", "#"], ["pertinence", "
 // dir : 1 croissant, -1 décroissant ; le tri est conservé quand le seuil ou les décalages changent, remis à la pertinence décroissante à chaque séance
 const LES_SORT0 = { key: "pertinence", dir: -1 };
 let lesSort = LES_SORT0, lesFolder = null;
-// détail de l'indice : critères et points (infobulle et liste repliable)
+// détail du score : critères et raisons (infobulle et liste repliable)
 const REL = { haute: "à examiner", moyenne: "ambiguë", faible: "fond ou physio" };  // classes de relevance.py
 const relPts = c => `${c.nom} : ${c.valeur}${c.effet ? ` → ${c.effet}` : ""}`;
-const REL_NOTE = "Classe d'après des critères publiés : ni une probabilité ni un avis médical";
+const REL_NOTE = "Score de 0 à 100 (intensité rapportée au foie, réduite si une cause non tumorale est repérée) et classe, d'après des critères publiés : ni une probabilité ni un avis médical";
+const relTxt = l => `${l.pertinence} · ${REL[l.pertinence_classe]}`;  // « 72 · à examiner »
 const relCell = l => l.pertinence == null ? "<td>—</td>" : `<td class="rel rel-${l.pertinence_classe}"><details><summary title="${esc(
-  REL_NOTE + "\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${REL[l.pertinence_classe]}</b></summary>` +
+  REL_NOTE + "\n" + l.pertinence_detail.map(relPts).join("\n"))}"><b>${relTxt(l)}</b></summary>` +
   `<ul>${l.pertinence_detail.map(c => `<li>${esc(relPts(c))}</li>`).join("")}</ul>` +
   (iaOn && !l.inref ? `<button type="button" class="iaun" aria-label="Second avis IA pour le point n° ${l.n}" title="${IA_TIP}">Second avis IA pour ce point</button>` : "") + "</details>" +
   // proposition de l'appli (règles) et second avis IA : là où l'on décide de suivre ; jamais sur une lésion déjà suivie, jamais une décision
@@ -465,7 +466,7 @@ function renderLesions() {
     const nr = hit ? null : rp.filter(r => r.peak && mmBetween(r.peak, l.peak) <= NEAR_MM).sort((a, b) => mmBetween(a.peak, l.peak) - mmBetween(b.peak, l.peak))[0];
     l.near = nr?.l || null; l.nearmm = nr ? mmBetween(nr.peak, l.peak) : null; l.inref = hit ? 1 : 0; l.refname = hit ? hit.l.name : ""; l.reflesion = hit ? hit.l : null; l.dist = distTo(l); l.ok = isValid(l, vals) ? 1 : 0; });
   const vmin = parseFloat($("volmin").value) || 0;
-  const shown = lesionList.filter(l => l.mtv_ml >= vmin);
+  const shown = lesionList.filter(l => volOk(l, vmin));
   // encart PERCIST : unité, référence foie, totaux des points affichés et retenus (✓)
   const u = percist.unit || "SUL", ref = percist.ref, kept = shown.filter(l => l.ok), f2 = v => fx(v, 2);
   keptN = kept.length;  // même sélection que « Définir comme référence » (retenus et au-dessus du volume minimum)
@@ -512,7 +513,7 @@ function renderLesions() {
     rows.map((l, i) => `<tr class="les${l.ok ? "" : " excl"}" data-i="${i}" data-fid="${lesId(l)}" tabindex="0" title="Aller à ce point de fixation" aria-label="Point n° ${l.n}${l.organe ? ", " + esc(l.organe) : ""}"><td class="refc">${l.inref ? `<span title="Lésion suivie ${esc(l.refname)}">✓ ${esc(l.refname)}</span>${originTag(originTxt(l.reflesion))}` : `<button type="button" class="refb" aria-label="Ajouter le point n° ${l.n} aux lésions suivies" title="Ajouter aux lésions suivies (nouvelle lésion, touche A)">Suivre</button>${l.near ? ` <button type="button" class="refb attach" aria-label="Le point n° ${l.n} est la lésion ${esc(l.near.name)}" title="Suggestion : ce point est peut-être la lésion suivie ${esc(l.near.name)} (à ${l.nearmm.toFixed(0)} mm)">= ${esc(l.near.name)} ?</button>` : ""}`}</td>` +
       `<td class="ok"><input type="checkbox" aria-label="Retenir le point n° ${l.n} (PERCIST)"${l.ok ? " checked" : ""} title="${l.physio ? `Au contact de ${esc(l.physio)} (fixation physiologique) : ses voxels et la marge autour sont déjà retirés. ` : ""}Coché : retenu dans les totaux ; décoché : exclu"></td>` +
       `<td>${l.n}</td>${relCell(l)}<td>${l.dist.toFixed(0)}</td><td>${fx(l.sul_peak, 2)}</td>${percist.sul !== false ? `<td>${fx(l.sul_max, 2)}</td>` : ""}<td>${fx(l.suv_max, 2)}</td>` +
-      `<td>${fx(l.suv_mean, 2)}</td><td>${fx(l.mtv_ml, 1)}</td><td>${fx(l.tlg, 1)}</td>` +
+      `<td>${fx(l.suv_mean, 2)}</td><td>${esc(fxVol(l.mtv_ml))}</td><td>${fx(l.tlg, 1)}</td>` +
       (cc ? `<td>${l.suv_b == null ? "hors champ" : fx(l.suv_b, 2)}</td>${evo(l)}` : "") + loc(l) + `</tr>`).join("") +
     // état vide : rien au-dessus du seuil, ou tout masqué par le filtre / le volume minimum
     (rows.length ? "" : `<tr><td class="hint" colspan="${cols.length + 2}">${!lesionList.length ? "Aucun point au-dessus du seuil : baissez le seuil (⚙)"
@@ -700,7 +701,7 @@ function fixTipAt(m) {
   const c = m && $("cv-" + key(m.v, m.r)), b = c && c.getBoundingClientRect(), l = b && fixNear(m.v, m.r, m.x - b.left, m.y - b.top);
   fixTip.hidden = !l;
   if (!l) return;
-  fixTip.textContent = l.trk ? `Lésion suivie ${l.trk.name} · ${l.approx ? "position alignée, approchée" : "position mesurée"} · aucun point du tableau à cet endroit` : [`Point n° ${l.n}`, REL[l.pertinence_classe], `SULpeak ${n2(l.sul_peak)}`, l.organe,
+  fixTip.textContent = l.trk ? `Lésion suivie ${l.trk.name} · ${l.approx ? "position alignée, approchée" : "position mesurée"} · aucun point du tableau à cet endroit` : [`Point n° ${l.n}`, relTxt(l), `SULpeak ${n2(l.sul_peak)}`, l.organe,
     l.inref ? `Lésion suivie ${l.refname}` : l.near ? `Suggestion : c'est peut-être ${l.near.name} (${l.nearmm.toFixed(0)} mm)` : ""].filter(Boolean).join(" · ");
   fixTip.style.left = Math.max(4, Math.min(m.x + 14, innerWidth - fixTip.offsetWidth - 4)) + "px";
   fixTip.style.top = (m.touch ? m.y + 40 : m.y - 36) + "px";  // la loupe est en dessous (souris) ou au-dessus (doigt)

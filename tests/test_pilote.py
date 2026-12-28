@@ -120,6 +120,7 @@ def test_reading_tools(ouvre):
     assert tout["total"] == len(tout["fixations"]) >= 2 and state.les_last is garde and state.ia_tab is None   # le tableau de la page reste le sien
     un = t("fixations", date=D1, seuil=2.5, volume_min_ml=0, limite=1, debut=1)
     assert un["fixations"] == tout["fixations"][1:2] and un["non_rendues_apres"] == tout["total"] - 2    # reste annoncé
+    assert [f["score"] for f in tout["fixations"]] == sorted((f["score"] for f in tout["fixations"]), reverse=True)    # ordre du tableau de la page
     assert t("fixations", date=D1)["seuil_suv"] == pytest.approx(e["seuil_percist_suv"], abs=0.02)
     assert "n'est pas affichée" in t("fixations", erreur=True, date=D2, seuil=2.5)
     assert tout["organes"] == "prêts" and tout["unite_sul_peak"] == "SUV"    # taille et sexe absents : le « SUL » est un SUV, et c'est dit
@@ -131,6 +132,20 @@ def test_reading_tools(ouvre):
     assert "Pas de MIP du CT" in t("image", erreur=True, date=D1, vue="mip", couche="ct")
     assert "couche tep" in t("image", date=D1, vue="mip")    # demandé en fusion : l'application n'a de MIP que du TEP
     assert t("aller_a", date=D1, point=[40.0, 45, 30])["point"] == L1 and type(state.pilote["point"][0]) is int    # 40.0 est un entier
+
+
+def test_a_sharp_small_focus_is_returned_without_saying_why(monkeypatch):
+    """Même règle de volume que la page (`relevance.vol_ok`), mais « foyer net » ne sort pas : il trahirait le type de cancer."""
+    l = {"peak": [1, 2, 3], "suv_max": 3.0, "sul_peak": 2.0, "mtv_ml": 0.05, "organe": None, "excretion": False, "exclu": None,
+         "pertinence": 50, "pertinence_net": True, "pertinence_classe": "haute", "pertinence_proposition": "suivre"}
+    L = [{**l, "pertinence_net": False, "peak": [4, 5, 6]}, {**l, "mtv_ml": 2.0, "peak": [7, 8, 9]}, l]
+    monkeypatch.setattr(followup, "_lesions", lambda *a: L)
+    monkeypatch.setattr(followup, "_suivis_tableau", lambda *a: {})
+    monkeypatch.setattr(followup.store, "patient_key", lambda p: None)
+    for vmin, points in ((0.1, [[7, 8, 9], [1, 2, 3]]), (0.5, [[7, 8, 9]]), (0, [[4, 5, 6], [7, 8, 9], [1, 2, 3]])):
+        r = followup._pilote_fixations(None, (None, (1, 1, 1), None, {}), 2.5, {"vmin": str(vmin)})
+        assert [x["point"] for x in r["fixations"]] == points and r["sous_le_volume_min"] == 3 - len(points)
+        assert not re.search("net|contraste", " ".join(k for x in r["fixations"] for k in x))
 
 
 def test_fixations_wait_for_the_organs(ouvre):

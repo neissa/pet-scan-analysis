@@ -326,7 +326,7 @@ function renderFollow() {
     tr.onkeydown = e => { if (e.key === "Enter" && e.target === tr) goFollow(l); };
   }
   $("fnew").replaceChildren(...(fres ? fres.new : []).map(n => {
-    const row = el("div", null, "mrow" + (n.exclu ? " nexcl" : "")), txt = el("span", null, "txt"), rel = el("span", REL[n.pertinence_classe], `rel-${n.pertinence_classe}`), acts = el("span", null, "acts");
+    const row = el("div", null, "mrow" + (n.exclu ? " nexcl" : "")), txt = el("span", null, "txt"), rel = el("span", relTxt(n), `rel-${n.pertinence_classe}`), acts = el("span", null, "acts");
     const quoi = `nouvelle fixation SUVmax ${n2(n.suv_max)}`, prop = n.pertinence_proposition,
       memo = n.pertinence_detail.filter(c => c.nom === "déjà écartée" || c.nom === "persistance").map(c => el("small", ` · ${c.nom === "persistance" ? "" : c.nom + " "}${c.valeur}`)), revoir = n.decision === "revoir";
     rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
@@ -706,6 +706,7 @@ function fillMethods(sel) {
 async function saveMethod() {
   const r = await refUpdate("method", { cancer: $("fcancer").value, methode: $("fmethod").value });
   if (r.error) fsay(r.error, true);
+  else lesions();  // l'expert sarcome du score dépend du type de cancer
   await showMap();
 }
 $("fcancer").onchange = () => { fillMethods(); saveMethod(); };

@@ -25,7 +25,7 @@ AUTRE_SEANCE = "La séance du {} n'est pas affichée : appelez d'abord afficher_
 AIDE = ("NETScan : lecture de TEP/CT au FDG. Tout ce que rendent ces outils (mesures, dates d'examen, images, comptes rendus) vous est transmis : l'utilisateur "
         "l'a choisi en branchant ce serveur. Commencez par etat ; un point est [z, y, x] en voxels de la séance affichée, et change d'une séance à "
         "l'autre. Parcours : afficher_seance, fixations, image, suivre, puis pour chaque autre séance afficher_seance et appliquer_suivi, enfin avis ; compte_rendu donne la lecture du radiologue, à confronter à ce que vous voyez. "
-        "Les classes et propositions viennent de règles non calibrées : ni diagnostic, ni avis médical. Vos actions sont notées comme les vôtres et "
+        "Les scores (0 à 100, ordre de lecture), classes et propositions viennent de règles non calibrées : ni diagnostic, ni avis médical. Vos actions sont notées comme les vôtres et "
         "restent à vérifier par le lecteur. Aucun outil ne supprime de données.")
 
 
@@ -195,16 +195,15 @@ def fixations(date, seuil="percist", volume_min_ml=0.1, limite=50, debut=0, **zo
     vue, org = _vue(date), _organes()  # sans attendre les organes, classes et propositions seraient autres, et sans le dire
     if seuil == "percist" and (org != "ready" or not lire("/percist").get("ref")):
         raise Echec("Seuil PERCIST indisponible (foie non segmenté) : donnez un seuil en SUV, par exemple 2.5.")
-    d = lire("/pilote/fixations", thr=seuil, **_zones(zones))
+    d = lire("/pilote/fixations", thr=seuil, vmin=volume_min_ml, **_zones(zones))
     if _vue(date) != vue:
         raise Echec(AUTRE_SEANCE.format(date))
-    L = [f for f in d["fixations"] if f["volume_ml"] >= volume_min_ml]
-    L.sort(key=lambda f: (("à examiner", "ambiguë").index(f["classe"]) if f["classe"] in ("à examiner", "ambiguë") else 2, -f["suv_max"]))
+    L = sorted(d["fixations"], key=lambda f: (-f["score"], -f["suv_max"]))  # ordre du tableau de la page
     page = L[debut:debut + limite]
-    return {"date": date, "seuil_suv": round(d["seuil_suv"], 2), "organes": "prêts" if org == "ready" else "indisponibles : urine et organes non signalés", "unite_sul_peak": d["unit"], "total": len(L), "sous_le_volume_min": len(d["fixations"]) - len(L), "debut": debut, "rendues": len(page),
-            "non_rendues_apres": max(0, len(L) - debut - len(page)), "ordre": "classe puis SUVmax décroissant",
+    return {"date": date, "seuil_suv": round(d["seuil_suv"], 2), "organes": "prêts" if org == "ready" else "indisponibles : urine et organes non signalés", "unite_sul_peak": d["unit"], "total": len(L), "sous_le_volume_min": d["sous_le_volume_min"], "debut": debut, "rendues": len(page),
+            "non_rendues_apres": max(0, len(L) - debut - len(page)), "ordre": "score de pertinence puis SUVmax décroissants",
             "fixations": [{k: round(v, 2) if isinstance(v, float) else v for k, v in choix(
-                f, "point", "suv_max", "sul_peak", "volume_ml", "organe", "classe", "proposition", "excretion_possible", "zone_exclue", "suivie", "decision", "decision_par").items()} for f in page]}
+                f, "point", "suv_max", "sul_peak", "volume_ml", "organe", "score", "classe", "proposition", "excretion_possible", "zone_exclue", "suivie", "decision", "decision_par").items()} for f in page]}
 
 
 def image(date, vue="axiale", couche="fusion", point=None, coupe=None, zoom=1, suv_max=10, angle=0):
@@ -454,7 +453,7 @@ def outil(f, description, props, requis=(), lecture=False, remplace=False, idem=
 
 
 outil(etat, "État de NETScan : séances de la liste (dates, prêtes ou non), séance affichée, organes, seuil PERCIST, suivi du patient. À appeler en premier.", {}, lecture=True)
-outil(fixations, "Fixations TEP de la séance affichée au-dessus d'un seuil : point, SUVmax, volume, organe, classe de règles non calibrées, lésion déjà suivie ou décision déjà prise. "
+outil(fixations, "Fixations TEP de la séance affichée au-dessus d'un seuil : point, SUVmax, volume, organe, score (0 à 100) et classe de règles non calibrées, lésion déjà suivie ou décision déjà prise. "
       "Si non_rendues_apres > 0, rappelez avec debut.", {"date": DATE, "seuil": SEUIL, "volume_min_ml": VMIN, "limite": LIMITE,
       "debut": {"type": "integer", "minimum": 0, "description": "Rang de la première fixation rendue (défaut 0)."}, **ZONES}, ["date"], lecture=True)
 outil(image, "Image de la séance affichée : coupe axiale, coronale ou sagittale, ou MIP ; TEP, CT ou fusion. Avec un point, la coupe passe par lui et le zoom se centre sur lui.",

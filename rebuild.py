@@ -113,7 +113,7 @@ def _session(state, job, s, groups):
 
 
 def _organs(folder, uid, suv, ct, sp, method):
-    res = totalseg.segment(suv, ct, sp) if method == "totalseg" else segment_organs(suv, ct, sp)
+    res = totalseg.segment(suv, ct, sp, totalseg.kept(folder)) if method == "totalseg" else segment_organs(suv, ct, sp)
     fp = calc_cache.fingerprint(folder, uid)
     before = calc_cache.active_method(folder, fp, uid)
     calc_cache.drop(folder, f"nodes_{method}", uid)
@@ -162,7 +162,7 @@ def main(roots):
             if len(job["errors"]) == n and not done():  # écriture refusée (disque plein) ou manifeste réécrit par une visionneuse ouverte
                 job["errors"].append(f"{name} : organes calculés mais non enregistrés ; relancez, visionneuse fermée sur cette séance.")
             forget_headers(f)
-            print(f"{name} : " + ("échec." if len(job["errors"]) > n else f"fait ({totalseg.last_device or 'appareil inconnu'})."), flush=True)
+            print(f"{name} : " + ("échec." if len(job["errors"]) > n else f"fait ({totalseg.last.device or 'sortie déjà gardée, ou appareil inconnu'})."), flush=True)
     for e in job["errors"]:
         print(e, file=sys.stderr, flush=True)
     return len(job["errors"])

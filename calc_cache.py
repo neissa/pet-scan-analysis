@@ -22,6 +22,7 @@ NAME = ".netscan_cache"
 MANIFEST = "manifest.json"
 
 
+ts_version = lambda: None  # version majeure de TotalSegmentator sur cet appareil, None s'il n'y est pas (branché par totalseg)
 FORCED_OFF = bool(os.environ.get("PETSCAN_NO_CALC_CACHE"))  # désactivé au lancement (--no-calc-cache) : la case de la page n'y change rien
 
 
@@ -436,7 +437,7 @@ def set_active(folder, fp, method, uid=None):
 def save_organs(folder, fp, res, uid=None, sig=None):
     """Les deux méthodes sont gardées côte à côte (`organs_regles`, `organs_totalseg`) ; la dernière calculée est celle qu'on rouvre."""
     m = method_of(res)
-    extra = {"detail": res[2]} if len(res) > 2 else {}
+    extra = {"detail": res[2], "version": np.array(ts_version() or "")} if len(res) > 2 else {}
     save(folder, _k(f"organs_{m}", uid), fp, labels=res[0], info=np.array(json.dumps(res[1])), **extra)
     set_active(folder, fp, m, uid)
     if fp and m == "totalseg":
@@ -450,6 +451,34 @@ def save_organs(folder, fp, res, uid=None, sig=None):
         for d in (_inside(folder), _outside(folder)):
             if _edit(d, change):
                 return
+
+
+# --- sortie brute de TotalSegmentator : les organes gardés plus haut sont ce que l'appli en fait, avec ses propres règles. Si ces
+# règles changent (ALGO_VERSION), ils sont refaits d'après cette sortie, sans relancer le modèle (plusieurs minutes) ---
+RAW = "totalseg_brut"
+
+
+def _raw_key(ct, spacing):
+    """Empreinte de ce que lit le modèle (voxels du CT et espacement), et de rien d'autre : ni dates de fichiers, ni ALGO_VERSION."""
+    a = np.ascontiguousarray(ct, np.int16)
+    h = hashlib.sha256(f"{a.shape}|{[round(float(v), 3) for v in spacing]}".encode())
+    h.update(a.reshape(-1).view(np.uint8))
+    return h.hexdigest()
+
+
+def raw_labels(folder, ct, spacing, version, compute):
+    """Sortie brute gardée pour ce CT et cette version majeure de TotalSegmentator, sinon `compute()`, gardé pour la prochaine fois.
+    Un fichier par CT lu et par version : une autre reconstruction TEP (autre grille) n'écrase pas la première."""
+    if not folder or not os.path.isdir(folder) or not enabled():
+        return compute()
+    key = _raw_key(ct, spacing)
+    kind = f"{RAW}@{key[:12]}-v{version}"
+    z = load(folder, kind, key)
+    if z and "labels" in z:
+        return z["labels"]
+    raw = compute()
+    save(folder, kind, key, labels=raw)
+    return raw
 
 
 def active_method(folder, fp, uid=None):
@@ -485,6 +514,13 @@ def _organ_info(v):
     return out
 
 
+def _same_version(z):
+    """Organes de la version majeure de TotalSegmentator présente ? Sans version notée : 2, seule version prise en charge jusque-là.
+    Version inconnue d'un côté, ou appareil sans TotalSegmentator : gardés."""
+    v = str(z["version"]) if "version" in z else "2"
+    return not v or (ts_version() or v) == v
+
+
 def load_organs(folder, fp, method=None, uid=None, sig=None):
     """Organes de `method` ; sans méthode, les derniers calculés. TotalSegmentator : aussi depuis un dossier copié.
     sig : `signature` déjà lue (évite un nouveau parcours du dossier)."""
@@ -493,7 +529,7 @@ def load_organs(folder, fp, method=None, uid=None, sig=None):
         z = load(folder, "organs", fp)  # cache écrit avant la séparation par méthode
     if not z and fp and method != "regles":
         z = _load_copied(folder, uid, sig)
-    if not z:
+    if not z or ("detail" in z and not _same_version(z)):
         return None
     res = (z["labels"], {int(k): _organ_info(v) for k, v in json.loads(str(z["info"])).items()})
     return (*res, z["detail"]) if "detail" in z else res
@@ -570,7 +606,7 @@ def load_follow(folder, key):
 # --- gestion (panneau « Données ») : les dossiers viennent du serveur (séances ouvertes), jamais de la page ---
 
 GROUPS = {"volume": ("full",), "pool": ("reduced", "align", "follow"), "mip": ("mips",), "regles": ("organs_regles", "nodes_regles"),
-          "totalseg": ("organs_totalseg", "nodes_totalseg")}
+          "totalseg": ("organs_totalseg", "nodes_totalseg", RAW)}
 
 
 def _files_of(d, kind):
@@ -615,8 +651,26 @@ def inventory(folder):
                 etat = "ok"
             if etat == "perime" and group in ("regles", "totalseg") and not known:
                 etat = "present"
+            if group == "totalseg" and etat != "absent":
+                etat = _ts_state(dirs, etat)
         out[group] = {"etat": etat, "octets": size}
     return out
+
+
+def _ts_state(dirs, etat):
+    """État du groupe TotalSegmentator : « périmé » si les organes sont d'une autre version majeure, « présent » s'il ne reste que
+    la sortie brute de cette version, d'après laquelle ils se refont."""
+    if etat == "ok":
+        for p in (p for d in dirs for p in d.glob("organs_totalseg*.npz")):
+            try:
+                with np.load(p, allow_pickle=False) as z:
+                    if _same_version(z):
+                        return etat
+            except Exception:  # fichier abîmé : recalculé à la lecture
+                pass
+        etat = "perime"
+    v = ts_version()
+    return "present" if v and etat == "perime" and any(p for d in dirs for p in d.glob(f"{RAW}@*-v{v}.npz")) else etat
 
 
 def delete(folder, group, kinds=None):
@@ -674,9 +728,22 @@ def clean_folder(folder):
     return n
 
 
-def clean(folders):
-    """Supprime tout le cache des `folders` (à côté du TEP et dans store.DIR) et celui de store.DIR ; renvoie le nombre de fichiers."""
-    n = len(files(folders))
+def clean(folders, keep_ts=False):
+    """Supprime tout le cache des `folders` (à côté du TEP et dans store.DIR) et celui de store.DIR ; renvoie le nombre de fichiers.
+    keep_ts (recalcul, et non suppression demandée) : garde les sorties brutes de TotalSegmentator, ou à défaut (calcul fait
+    avant qu'elles soient gardées) ses organes, qu'il faudrait sinon plusieurs minutes pour refaire."""
+    n = 0
     for d in _dirs(folders):
-        shutil.rmtree(d, ignore_errors=True)
+        keep = next((k for k in (RAW, "organs_totalseg") if any(d.glob(f"{k}*.npz"))), None) if keep_ts else None
+        gone = [p for p in d.iterdir() if p.is_file() and not (keep and (p.name == MANIFEST or p.name.startswith(keep)))]
+        n += len(gone)
+        if not keep:
+            shutil.rmtree(d, ignore_errors=True)
+            continue
+        _edit(d, lambda m: [m.pop(k) for k in list(m) if not k.startswith(keep)])
+        for p in gone:
+            try:
+                p.unlink()
+            except OSError:
+                pass
     return n

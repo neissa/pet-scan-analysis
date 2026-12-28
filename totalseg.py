@@ -17,12 +17,19 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage
 
+import calc_cache
 from organs import BONES, ORGANS, URETER, _body, grow_heart, min_path, segment_organs, trace_ureter
 
 TIMEOUT_S = 3600
 _LOCK = threading.Lock()  # un seul calcul à la fois (mémoire de la carte graphique)
 _procs = {}  # {processus en cours: son dossier temporaire}
-last_device = ""  # "gpu" ou "cpu" : ce qui a fait le dernier calcul (affiché par la page)
+
+
+class _Last(threading.local):
+    device = ""  # "gpu" ou "cpu" : ce qui a fait le dernier calcul de ce fil (affiché par la page) ; "" s'il a été relu
+
+
+last = _Last()
 
 
 def _table():
@@ -114,11 +121,26 @@ def python():
     exe = Path(os.environ.get("PETSCAN_TOTALSEG") or _env_dir() / ("Scripts/python.exe" if win else "bin/python"))
     if not exe.is_file():
         return None
-    root = exe.parent.parent
-    libs = [root / "Lib" / "site-packages"] if win else list(root.glob("lib/python*/site-packages"))
     weights = _home() / "nnunet" / "results"
-    ok = any((lib / "totalsegmentator").is_dir() for lib in libs) and weights.is_dir() and any(weights.iterdir())
+    ok = any((lib / "totalsegmentator").is_dir() for lib in _libs(exe)) and weights.is_dir() and any(weights.iterdir())
     return str(exe) if ok else None
+
+
+def _libs(exe):
+    root = Path(exe).parent.parent
+    return [root / "Lib" / "site-packages"] if os.name == "nt" else list(root.glob("lib/python*/site-packages"))
+
+
+def version():
+    """Version majeure de TotalSegmentator installée ("2"), lue sans le lancer ; "" si elle est introuvable, None s'il n'est pas installé."""
+    exe = python()
+    if exe is None:
+        return None
+    noms = [p.name for lib in _libs(exe) for p in lib.glob("[Tt]otal[Ss]egmentator-*.dist-info")]
+    return next((m[1] for n in noms if (m := re.match(r"\w+-(\d+)", n))), "")
+
+
+calc_cache.ts_version = lambda: version()
 
 
 _CONFIG = {"totalseg_id": "netscan", "send_usage_stats": False, "prediction_counter": 0}
@@ -305,8 +327,7 @@ def _run(ct, spacing):
                     kind = re.match(r"[\w.]+(?=: )", why)  # « : » suivi d'une espace : jamais la lettre de lecteur d'un chemin Windows
                     why = kind[0] if kind else ""
                 raise RuntimeError("TotalSegmentator a échoué : " + (why or f"code {code}"))
-        global last_device
-        last_device = (tmp / "device.txt").read_text() if (tmp / "device.txt").is_file() else ""
+        last.device = (tmp / "device.txt").read_text() if (tmp / "device.txt").is_file() else ""
         out = np.zeros(ct.shape, np.uint8)
         out[crop] = np.load(tmp / "seg.npy").transpose(2, 1, 0)
         return out
@@ -388,14 +409,32 @@ def trace_guide(p, c, det, spacing, right):
 
 # --- résultat au format des organes ---
 
-def segment(suv, ct, spacing):
+def kept(folder):
+    """Source pour `segment` : la sortie brute gardée avec la séance (`calc_cache.RAW`), sinon le modèle, une seule fois."""
+    def source(ct, spacing):
+        def lire(calcul):
+            return calc_cache.raw_labels(folder, ct, spacing, version(), calcul)
+
+        def seul():
+            with _LOCK:
+                return lire(lambda: _run(ct, spacing))  # relu : un autre fil a pu le calculer pendant l'attente
+        return lire(seul)  # une sortie déjà gardée n'attend pas le calcul d'une autre séance
+    return source
+
+
+def segment(suv, ct, spacing, source=None):
     """Comme `organs.segment_organs`, par TotalSegmentator : (labels, infos, detail). labels : identifiants des règles (ce
     que lisent exclusions, références, ganglions et pertinence) ; detail : identifiants de NAMES, pour nommer et afficher.
+    source(ct, spacing) : d'où vient la sortie brute du modèle, modifiée ici (voir `kept`) ; par défaut, le modèle.
     Les règles complètent ce que le modèle ne donne pas : liquide libre, os des extrémités, uretères estimés.
     shortcut: le modèle lit le CT ramené sur la grille du TEP, pas le CT natif ; à changer si les petites structures sont
     mal découpées."""
-    with _LOCK:
-        detail = _run(ct, spacing)
+    last.device = ""
+    if source:
+        detail = source(ct, spacing)
+    else:
+        with _LOCK:
+            detail = _run(ct, spacing)
     if detail.shape != ct.shape:
         raise RuntimeError("TotalSegmentator a rendu un volume d'une autre taille")
     for part, whole in ((61, 51), (23, 3), (24, 2)):  # auricule et kystes : une seule ligne avec leur organe

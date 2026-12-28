@@ -81,7 +81,7 @@ for (const id of CALC_BOXES) $(id).onchange = async () => {
 const IA_CONSENT = "Activer le second avis par IA ?\n\nQuand vous cliquerez sur « Second avis IA » puis confirmerez l'aperçu, et seulement alors, " +
   "l'appli enverra par Internet à api.anthropic.com (API Claude d'Anthropic) :\n" +
   "• pour 8 fixations au plus par envoi (points affichés non suivis de l'onglet Fixations, ou nouvelles fixations du suivi) : des chiffres arrondis (SULpeak, SULmax, SUV moyen, volume, densité CT au pic, rapports au foie " +
-  "et au sang), l'organe, les drapeaux, la classe, les critères et la proposition de l'appli ;\n" +
+  "et au sang), l'organe, les drapeaux, la classe, les critères (dont la région : os, sphère ORL, périnée, tube digestif) et la proposition de l'appli ;\n" +
   "• deux vignettes par fixation (TEP et CT, 8 cm autour du pic), sans texte incrusté.\n\n" +
   "Jamais : identité, date, dossier, nom ou note de lésion, position, machine, poids, activité. Les vignettes restent des images médicales : " +
   "elles quittent cet appareil et sont traitées et conservées par Anthropic selon les conditions du compte de votre clé. " +
@@ -123,7 +123,7 @@ $("diajournal").onclick = async () => {
 };
 // Vider puis recalculer la séance affichée : organes, ganglions et MIP repartent de zéro (toasts d'arrière-plan)
 $("dcalcrebuild").onclick = async () => {
-  if (!shape || !await ux2dConfirm("Supprimer le cache de calculs des séances ouvertes, puis recalculer la séance affichée (organes, ganglions, MIP) ?",
+  if (!shape || !await ux2dConfirm("Supprimer le cache de calculs des séances ouvertes, puis recalculer la séance affichée (organes, ganglions, MIP) ? Ce que TotalSegmentator a déjà calculé est gardé.",
                                    { titre: "Vider et recalculer", ok: "Vider et recalculer", danger: true })) return;
   await fetch("/data/calc");
   watchOrgans(); watchMips(); loadData();
@@ -178,7 +178,7 @@ $("cachetbl").onclick = async e => {
   if (!b) return;
   const { act, id, g } = b.dataset, del = act === "delete", quoi = b.title.split(" : ")[1];
   const long = !del && (!g || g === "totalseg") && !id && cacheData.totalseg;
-  if ((del || long) && !await ux2dConfirm(del ? `Supprimer ${quoi} ?` : `Recréer ${quoi} ? TotalSegmentator prend plusieurs minutes par séance.`,
+  if ((del || long) && !await ux2dConfirm(del ? `Supprimer ${quoi} ?` : `Recréer ${quoi} ? TotalSegmentator prend plusieurs minutes par séance dont la sortie brute n'est pas déjà gardée.`,
       { titre: del ? "Supprimer des caches" : "Recréer des caches", ok: del ? "Supprimer" : "Recréer", danger: del })) return;
   const r = await post(`/cache/${act}`, { groups: g ? [g] : Object.keys(CACHES), ids: id ? [id] : null });
   if (r.error) toast(r.error);

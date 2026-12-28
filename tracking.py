@@ -77,7 +77,7 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
           ref_spacing=None, liver=None, rigid=None, tick=None, why=None, date=None, floor=VOL_FLOOR_SUV, det=None):
     """Mesure chaque lésion de la carte `m` à sa position mémorisée (indice de référence + décalage global `shift`, raffiné
     par lésion sur le squelette du CT à ±15 mm si les deux CT sont là), sans re-détection par seuil (`measure_at`).
-    thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml, loin de toute lésion suivie).
+    thr : propose aussi les nouvelles fixations (points >= thr d'au moins vmin ml ou foyers nets (`relevance.vol_ok`), loin de toute lésion suivie).
     cache : {id: décalage raffiné}, réutilisé d'un appel à l'autre. ref_spacing : espacement de la grille de la référence s'il
     diffère (positions converties en mm sur l'espacement de cette séance, ct_ref déjà `resample`-é ; SUV mesurées sur la
     grille native, jamais interpolées). liver : références {foie, sang} de `relevance.score` (classe des nouvelles).
@@ -142,12 +142,12 @@ def track(m, suv, spacing, factor=1.0, labels=None, shift=(0, 0, 0), ct_ref=None
             det = analyze(suv, float(np.prod(spacing)) / 1000, thr, spacing, factor, labels, peak=False)
         # Mesurées d'avance sur plusieurs fils : les NEW_SCAN premières candidates loin des lésions suivies. La boucle garde sa
         # règle (candidate proche d'une nouvelle déjà retenue : écartée) et reprend ces mesures ; les rares suivantes se mesurent en série.
-        ahead = [i for i, les in enumerate(det) if les["mtv_ml"] >= vmin and not near(np.array(les["peak"]))][:NEW_SCAN]
+        ahead = [i for i, les in enumerate(det) if relevance.vol_ok(les, vmin) and not near(np.array(les["peak"]))][:NEW_SCAN]
         with ThreadPoolExecutor(_FILS) as ex:
             pre = dict(zip(ahead, ex.map(lambda i: meas(np.array(det[i]["peak"])), ahead)))
         for i, les in enumerate(det):
             p = np.array(les["peak"])
-            if les["mtv_ml"] < vmin or near(p):
+            if not relevance.vol_ok(les, vmin) or near(p):
                 continue
             total += 1
             if len(new) >= NEW_SCAN:  # shortcut: au-delà, comptées sans être mesurées ni dédoublonnées entre elles

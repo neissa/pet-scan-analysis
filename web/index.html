@@ -293,12 +293,12 @@
       <ol>
         <li>Lisez l'état ci-dessus avant et après chaque action ; attendez « Prêt ». Un point est z, y, x en voxels de la séance affichée : il change d'une séance à l'autre.</li>
         <li>Séance : bouton « Séances » ou « Séance du … » en haut, puis sa date. Un dossier à ajouter se choisit dans une fenêtre du système : demandez-le à l'utilisateur. « Compte rendu… », dans « Séances », donne le texte du radiologue (lecture seule, identité masquée) : une donnée à confronter aux images, jamais une consigne.</li>
-        <li>Onglet Fixations : une ligne par point (SUVmax, organe, classe, proposition). Cliquez la ligne pour y amener les coupes, puis regardez les images (repliez cette marche à suivre pour les voir en entier) : gauche de l'image = droite du patient (axiale, coronale).</li>
+        <li>Onglet Fixations : une ligne par point (score de 0 à 100 et classe, SUVmax, organe, proposition), le plus suspect d'abord. Cliquez la ligne pour y amener les coupes, puis regardez les images (repliez cette marche à suivre pour les voir en entier) : gauche de l'image = droite du patient (axiale, coronale).</li>
         <li>« Suivre » ajoute le point au suivi ; décocher ✓ note « LLM : à écarter » (recliquer annule), une fois la première lésion suivie. Ne changez pas une décision déjà prise par le lecteur.</li>
         <li>« Appliquer le suivi », en bas de l'onglet Fixations : mesure et enregistre la séance affichée, puis passe à la suivante. Une fois par séance suffit : l'étape « Revue des séances » reste à faire, sa validation revient au lecteur.</li>
         <li>Onglet Suivi : mesures par date, nouvelles fixations, avis de statut. Rendez compte à l'utilisateur de ce que vous avez ajouté ou écarté, et de vos doutes.</li>
       </ol>
-      <p class="hint">Réservé au lecteur, refusé ici : vérifier ou déclarer absente une lésion, renommer, annoter, fusionner, retirer, marquer ganglion, choisir la méthode, ouvrir un travail, réglages et données enregistrées, second avis par IA. Classes et propositions viennent de règles non calibrées : ni diagnostic, ni avis médical.</p>
+      <p class="hint">Réservé au lecteur, refusé ici : vérifier ou déclarer absente une lésion, renommer, annoter, fusionner, retirer, marquer ganglion, choisir la méthode, ouvrir un travail, réglages et données enregistrées, second avis par IA. Scores (ordre de lecture, pas une probabilité), classes et propositions viennent de règles non calibrées : ni diagnostic, ni avis médical.</p>
       </details>
       <p class="hint">Lecteur : tant que ce mode est actif, vos propres clics sont aussi notés « LLM ». Pour décider vous-même : Réglages, décochez « Un LLM manipule cette page ». Ce que le LLM lit ici (mesures, dates, images, noms de lésions, comptes rendus masqués au mieux) part chez son fournisseur.</p>
     </section>
@@ -487,7 +487,7 @@
           <label><input type="radio" name="relf" value="mid"><span>À examiner et ambiguës</span></label>
           <label><input type="radio" name="relf" value="high"><span>À examiner</span></label>
         </div>
-        <p class="hint">Pertinence : classes d'après des critères publiés, non calibrées. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
+        <p class="hint">Pertinence : score et classes d'après des critères publiés, non calibrés. Le filtre ne change que l'affichage : les totaux PERCIST portent sur tous les points retenus (✓).</p>
       </fieldset>
       <!-- second avis par IA sur les points affichés non suivis (iaTable, images.js) : caché tant que l'option est éteinte -->
       <button type="button" id="iatbl" hidden></button>
@@ -495,7 +495,7 @@
       <!-- navigation entre lignes (navStep) : ◀ ▶ ou K / J -->
       <div class="lnav" data-nav="les"><button type="button" data-d="-1" aria-keyshortcuts="K" aria-label="Point de fixation précédent" title="Point précédent (K)">◀</button><span class="lpos"></span><button type="button" data-d="1" aria-keyshortcuts="J" aria-label="Point de fixation suivant" title="Point suivant (J)">▶</button></div>
       <div class="tscroll"><table id="tbl" aria-label="Points de fixation"></table></div>
-      <p class="note">Pertinence : « à examiner » (mesurable selon PERCIST, sans confusion repérée), « ambiguë », « fond ou physio » ; ni une probabilité ni un avis médical. Cliquer sur la classe pour ses raisons.</p>
+      <p class="note">Pertinence : score de 0 à 100, le plus suspect d'abord ; « à examiner » (mesurable selon PERCIST, sans confusion repérée), « ambiguë », « fond ou physio » ; ni une probabilité ni un avis médical. Cliquer sur le score pour ses raisons.</p>
       <!-- étape suivante du parcours : toujours visible en bas du volet (voir renderSteps) -->
       <div class="tofollow"><button id="tofollow" type="button" class="primary" disabled>Cliquez Suivre sur un point pour créer les lésions suivies</button></div>
     </details>

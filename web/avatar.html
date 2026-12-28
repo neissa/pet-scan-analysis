@@ -534,7 +534,8 @@ async function loadLesions() {
       const vmin = parseFloat(qs.get("vmin") ?? "0.1") || 0;
       let vals = {};
       try { vals = JSON.parse(localStorage.getItem(decodeURIComponent(location.hash.slice(1))) || "{}"); } catch {}
-      les = r.filter(l => l.mtv_ml >= vmin && (vals[l.peak.join(",")] ?? l.valide ?? true)
+      les = r.filter(l => (l.mtv_ml >= vmin || (vmin <= 0.1 && !!l.pertinence_net)) && (  // `volOk` de commun.js
+                          vals[l.peak.join(",")] ?? l.valide ?? true)
                           && !refs.some(x => mm(x.peak).distanceTo(mm(l.peak)) <= 10));  // déjà dessinée comme lésion suivie
     }
     shapes = await fetchShapes([...refs.map(x => [...x.peak.map(Math.round), 12].join(",")),
@@ -550,7 +551,7 @@ async function loadLesions() {
     const { mesh, centre, rad } = lesMesh(s, mm(x ? x.peak : l.peak));
     mesh.renderOrder = x ? 2 : 1; mesh.userData.k = x?.approx ? 0.6 : 1; lesG.add(mesh);  // après le volume, toujours visibles
     const name = x ? x.l.name : `${i - refs.length + 1}`;
-    const text = (x ? name : `${name}.`) + (s.suv_max != null ? ` · SUVmax ${f1(s.suv_max)}` : "") + (l ? ` · ${f1(l.mtv_ml)} mL` : "") +
+    const text = (x ? name : `${name}.`) + (s.suv_max != null ? ` · SUVmax ${f1(s.suv_max)}` : "") + (l ? ` · ${l.mtv_ml < 0.1 ? "< 0,1" : f1(l.mtv_ml)} mL` : "") +
                  (s.dans?.length ? " · " + s.dans.map(([nom, p]) => `${p} % dans ${nom}`).join(", ") : l?.organe ? ` · ${l.organe}` : "") + (x?.approx ? " · position alignée" : "") + (!s.data ? " · contour non délimitable (cube)" : s.pct > 50 ? ` · contour à ${s.pct} % du max` : "");
     $("les").append(lesRow(s.couleur || "#888888", text, name, centre, rad));
     if (!x) return;

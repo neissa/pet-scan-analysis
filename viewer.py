@@ -554,8 +554,8 @@ class State:
             if res is not None:
                 pass
             elif job["method"] == "totalseg":
-                res = totalseg.segment(vol[0], vol[2], vol[1])
-                job["device"] = totalseg.last_device
+                res = totalseg.segment(vol[0], vol[2], vol[1], totalseg.kept(vol[4]))
+                job["device"] = totalseg.last.device
             else:
                 res = segment_organs(vol[0], vol[2], vol[1], body=self._body_of(vol))
             calc_cache.drop(vol[4], f"nodes_{calc_cache.method_of(res)}", job["uid"])  # les ganglions dépendent des organes
@@ -643,8 +643,9 @@ class State:
         return [f for f in dict.fromkeys([self.vol and self.vol[4]] + [s["folder"] for s in self.series.items]) if f]
 
     def rebuild_calc(self):
-        """Vide le cache disque des calculs puis relance organes, ganglions et MIP de la séance affichée."""
-        n = calc_cache.clean(self.known_folders())
+        """Vide le cache disque des calculs puis relance organes, ganglions et MIP de la séance affichée. Ce que
+        TotalSegmentator a calculé reste (`calc_cache.clean`)."""
+        n = calc_cache.clean(self.known_folders(), keep_ts=True)
         self.reload_calc()
         return n
 
@@ -1473,7 +1474,7 @@ def make_handler(state):
                 return self._json({"error": NO_PERCIST})
             if not (math.isfinite(thr) and thr > 0):
                 raise ValueError("seuil")
-            return self._json({"seuil_suv": thr, "unit": state.sul["unit"], "fixations": followup._pilote_fixations(state, vol, thr, q)})
+            return self._json({"seuil_suv": thr, "unit": state.sul["unit"], **followup._pilote_fixations(state, vol, thr, q)})
 
         @route("/pilote/cr")
         def _get_pilote_cr(self, q, vol):
@@ -1513,6 +1514,7 @@ def make_handler(state):
             thr = self._seuil(q, vol, org)
             if thr is None:
                 return self._json({"error": NO_PERCIST})
+            q["carte"] = store.session_ok(self._token(), touch=False)  # route ouverte : données verrouillées, la carte du patient n'est pas lue
             les = followup._lesions(state, vol, thr, q)
             state.les_last = (suv, thr, les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
             rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
