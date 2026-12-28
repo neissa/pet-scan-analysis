@@ -22,6 +22,10 @@ def _ask_folder():
 if __name__ == "__main__" and "--browse" in sys.argv:
     _ask_folder()
     sys.exit()
+if __name__ == "__main__" and "--pilote" in sys.argv:  # serveur MCP dans l'application packagée, sans pilote.py à côté
+    import pilote
+    sys.argv.remove("--pilote")
+    sys.exit(pilote.main())
 
 import argparse
 import base64
@@ -81,7 +85,7 @@ BROWSE = importlib.util.find_spec("tkinter") is not None and (sys.platform in ("
 HOSTS = tuple(h.strip().lower() for h in os.environ.get("PETSCAN_HOSTS", "").split(",") if h.strip())
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
 DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan",
-               "/ia/apercu", "/ia/journal", "/ia/avis", "/ia/cle")  # second avis par IA (avis_ia.py) : les deux derniers sont des POST
+               "/pilote/fixations", "/ia/apercu", "/ia/journal", "/ia/avis", "/ia/cle")  # second avis par IA (avis_ia.py) : les deux derniers sont des POST
 
 
 def _pet_pref():
@@ -222,7 +226,12 @@ CACHE_MB = int(os.environ.get("PETSCAN_CACHE_MB") or (128 if "ANDROID_DATA" in o
 NO_VOLUME = "Aucune séance ouverte : ouvrez d'abord un dossier DICOM."
 ORG_FAILED = "Segmentation des organes impossible sur cette séance : le reste de l'analyse reste disponible."
 BAD_REQUEST = "Requête invalide : rechargez la page, puis réessayez."
+VUE_PERIMEE = "La séance affichée a changé entre-temps : rien n'a été enregistré. Vérifiez la séance et le point, puis recommencez."
 UNEXPECTED = "Erreur inattendue du serveur local : réessayez ; si elle persiste, relancez NETScan."
+NO_PERCIST = "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."
+# actions annoncées par le pilote et ce que la page doit relire : la carte du patient, son suivi, ou un point où aller
+PILOTE_ACTIONS = {"afficher": None, "ajouter": None, "enregistrer": None, "aller": "aller", "suivi": "suivi",
+                  **dict.fromkeys(("suivre", "rattacher", "ecarter", "revoir", "annuler", "exclu", "valide"), "carte")}
 NOT_FOLDER = "Dossier introuvable : vérifiez le chemin ou choisissez le dossier avec le sélecteur."
 HTTP_ERRORS = {403: "Requête refusée : ouvrez NETScan depuis son adresse locale (http://127.0.0.1), puis réessayez.",
                404: "Adresse inconnue du serveur local : rechargez la page ; si l'erreur revient, quittez puis relancez NETScan "
@@ -402,8 +411,11 @@ class State:
         self.ia_tab = None  # avis reçus sur le tableau des fixations : {vol, thr, org, avis: {pic: avis}} (`followup._ia_lignes`)
         self.ftask = None  # suivi en cours : {"step", "progress"} (lu par /fstatus), None sinon
         self.series = Series(self.cancel["series"], self._series_ready)  # pool de N séances : A et B y sont choisies
+        # dernière action d'un LLM (pilote.py), lue par la page ouverte (`/pilote`) : rangs n (toute action), carte, suivi et aller
+        # (dernière de chaque sorte, voir PILOTE_ACTIONS), croissants même après une relance
+        self.pilote = {"n": 0, "carte": 0, "suivi": 0, "aller": 0, "action": None, "point": None, "vue_point": None}
         self.gen = 0  # change à chaque volume affiché : clé du cache d'images (un id() d'array peut resservir après libération)
-        self.shown = 0  # change à chaque `set` (même séance réaffichée comprise), pas au changement de série CT : fils lancés avant périmés
+        self.shown = time.time_ns() // 10**6  # (départ à l'heure : une page restée ouverte ne confond pas deux lancements) change à chaque `set` (même séance réaffichée comprise), pas au changement de série CT : fils lancés avant périmés
 
     def _series_ready(self, s):
         """Première séance du pool prête alors que rien n'est affiché : elle devient la séance affichée (volume complet du
@@ -925,7 +937,7 @@ def make_handler(state):
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             if not self._allowed(u.path in MUTATING_GET, strict=u.path == "/data/delete" or (u.path == "/settings" and q.get("ia") == "1")):
                 return self.send_error(403)
-            self._gen = state.gen  # avant vol (voir State.set)
+            self._gen, self._vue = state.gen, state.shown  # avant vol (voir State.set)
             vol = state.vol  # lu une seule fois : cohérent même si un chargement termine entre-temps
             if u.path == "/secu":  # état du verrou et du chiffrement (jamais de donnée)
                 return self._json(store.status(self._token()))
@@ -978,7 +990,7 @@ def make_handler(state):
             return self._json({"deleted": state.rebuild_calc()})
 
         def _work_post(self, path):
-            """/work/save {page} : séances (dossiers, référence, A, B) et réglages de la page, dans le fichier choisi par la boîte
+            """/work/save {page[, folder, name]} : séances (dossiers, référence, A, B) et réglages de la page, dans le fichier choisi par la boîte
             native, les dossiers étant notés relativement à lui. /work/load {} : refait la liste des séances ; la page affiche
             ensuite A et B. La page n'envoie ni ne reçoit aucun chemin."""
             if not store.session_ok(self._token()):
@@ -996,7 +1008,7 @@ def make_handler(state):
                     return self._json({"error": "Rien à enregistrer : affichez d'abord une séance lue depuis un dossier."}, 400)
                 if not saving and state.status == "loading":
                     return self._json({"error": "Un chargement est déjà en cours : attendez la fin ou annulez-le."}, 409)
-                if req.get("folder") and not (saving and BROWSE):  # sans boîte de fichier native (mobile) : la page donne le dossier
+                if req.get("folder"):  # sans boîte de fichier native (mobile), ou demandé par le pilote : dossier donné
                     d = str(req["folder"])
                     if not os.path.isdir(d):
                         raise ValueError(NOT_FOLDER)
@@ -1182,7 +1194,7 @@ def make_handler(state):
         @route("/avis")  # avis de statut de la méthode choisie, sur les lésions suivies
         def _get_avis(self, q, vol):
             try:
-                return self._json(followup._avis(state, vol, q["key"]))
+                return self._json(followup._avis(state, vol, q["key"], q.get("methode"), q.get("anonyme") == "1"))
             except (KeyError, ValueError):
                 raise
             except Exception as e:
@@ -1374,7 +1386,7 @@ def make_handler(state):
 
         @route("/info")
         def _get_info(self, q, vol):
-            common = {"browse": BROWSE, "dossier": os.environ.get("PETSCAN_FOLDER", ""),  # dossier proposé quand il n'y a pas de sélecteur natif (Docker : /data)
+            common = {"vue": self._vue, "pilote": state.pilote["n"], "browse": BROWSE, "dossier": os.environ.get("PETSCAN_FOLDER", ""),  # dossier proposé quand il n'y a pas de sélecteur natif (Docker : /data)
                        "stale": stale(), "dev": DEV, "calc_cache": calc_cache.enabled(),
                       "calc_cache_forced_off": calc_cache.FORCED_OFF}
             if vol is None:
@@ -1432,16 +1444,56 @@ def make_handler(state):
             finally:
                 state.ftask = None
 
+        @staticmethod
+        def _seuil(q, vol, org):
+            """Seuil de détection en SUV ; « percist » : celui de la référence hépatique (SUL) ramené en SUV, None sans elle."""
+            if q["thr"] != "percist":
+                return float(q["thr"])
+            ref = org is not None and state.liver_ref(vol[0], org[0], vol[1])
+            return ref["seuil_suv"] if ref else None
+
+        # --- pilotage par un LLM (pilote.py) : séance affichée et dernière action, que la page ouverte suit ; jamais d'identité ---
+        @route("/pilote")
+        def _get_pilote(self, q, vol):
+            return self._json({**state.pilote, "vue": self._vue, "date": vol[3].get("Date de l'examen") if vol else None,
+                               "chargement": state.status == "loading"})
+
+        @route("/pilote/fixations", vol=True)
+        def _get_pilote_fixations(self, q, vol):
+            thr = self._seuil(q, vol, state.organs)
+            if thr is None:
+                return self._json({"error": NO_PERCIST})
+            if not (math.isfinite(thr) and thr > 0):
+                raise ValueError("seuil")
+            return self._json({"seuil_suv": thr, "fixations": followup._pilote_fixations(state, vol, thr, q)})
+
+        def _pilote_post(self, path):
+            """POST /pilote {action[, vue, point]} : annonce à la page ouverte une action faite par le LLM (vocabulaire fermé)."""
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 1000 else {}
+                a, p = req["action"], req.get("point")
+                if a not in PILOTE_ACTIONS or (a == "aller") != (p is not None):
+                    raise ValueError("action")
+                with state._lock:  # séance et point d'un bloc
+                    if p is not None and (state.vol is None or req.get("vue") != state.shown):
+                        return self._json({"error": VUE_PERIMEE}, 409)
+                    if p is not None and not (isinstance(p, list) and len(p) == 3 and all(type(c) is int and 0 <= c < s for c, s in zip(p, state.vol[0].shape))):
+                        raise ValueError("point")
+                    rang = max(time.time_ns() // 10**6, state.pilote["n"] + 1)
+                    state.pilote = {**state.pilote, "n": rang, "action": a, **({PILOTE_ACTIONS[a]: rang} if PILOTE_ACTIONS[a] else {}),
+                                    **({"point": p, "vue_point": state.shown} if p else {})}
+                return self._json({"ok": True})
+            except (KeyError, ValueError, TypeError, AttributeError):
+                return self._json({"error": BAD_REQUEST}, 400)
+
         @route("/lesions", vol=True)
         def _get_lesions(self, q, vol):
             suv, spacing, ctv, patient, folder = vol
             org = state.organs  # organes pas encore calculés : pas de champs « organe » ni « physio », l'interface relance /lesions
-            if q["thr"] == "percist":  # seuil de la référence hépatique (SUL) ramené en SUV
-                ref = org is not None and state.liver_ref(suv, org[0], spacing)
-                if not ref:
-                    return self._json({"error": "Seuil PERCIST indisponible sans référence foie : choisissez le seuil manuel."})
-                q["thr"] = ref["seuil_suv"]
-            thr = float(q["thr"])
+            thr = self._seuil(q, vol, org)
+            if thr is None:
+                return self._json({"error": NO_PERCIST})
             les = followup._lesions(state, vol, thr, q)
             state.les_last = (suv, thr, les)  # tableau affiché, repris tel quel par le PDF (« toutes les lésions »)
             rel =tuple(b - a for a, b in zip(self._off(q, "oa"), self._off(q, "ob")))  # B relativement à A
@@ -1670,7 +1722,8 @@ def make_handler(state):
         def _post_vol(self, path):  # /export.pdf et /ref/* : demandent un volume chargé (et le verrou, sauf la page des coupes seule)
             if path.startswith("/ref/") and not store.session_ok(self._token()):
                 return self._locked()
-            vol = state.vol
+            with state._lock:
+                vue, vol = state.shown, state.vol
             if vol is None:
                 return self._json({"error": NO_VOLUME}, 503)
             suv, spacing, ctv, patient, folder = vol
@@ -1680,6 +1733,8 @@ def make_handler(state):
                     return self._json({"error": "Requête trop volumineuse : retirez des mesures, puis réessayez."}, 413)
                 req = json.loads(self.rfile.read(n))
                 if path != "/export.pdf":
+                    if req.get("vue") not in (None, vue):  # point ou lésion choisis sur une autre séance que celle affichée maintenant
+                        return self._json({"error": VUE_PERIMEE}, 409)
                     return self._json(followup._ref_post(state, path, req, vol))
             except store.Locked:
                 return self._locked()
@@ -1768,7 +1823,7 @@ def make_handler(state):
             pass
 
     POSTS = {"/organs/compute": H._post_organs, "/cache/rebuild": H._post_cache, "/cache/delete": H._post_cache, "/restart": H._post_restart, "/followup.pdf": H._post_followup, "/export.pdf": H._post_vol,
-             "/work/save": H._work_post, "/work/load": H._work_post, "/work/suivi": H._work_suivi, "/ia/avis": H._ia_post, "/ia/cle": H._ia_post,
+             "/pilote": H._pilote_post, "/work/save": H._work_post, "/work/load": H._work_post, "/work/suivi": H._work_suivi, "/ia/avis": H._ia_post, "/ia/cle": H._ia_post,
              **dict.fromkeys(("/ref/define", "/ref/update", "/ref/record"), H._post_vol),
              **dict.fromkeys(("/secu/enable", "/secu/unlock", "/secu/lock", "/secu/disable"), H._secu_post),
              **dict.fromkeys(("/srs/add", "/srs/remove", "/srs/reset", "/srs/ref", "/srs/retry", "/srs/show", "/srs/compare", "/srs/clean"), H._srs_post)}

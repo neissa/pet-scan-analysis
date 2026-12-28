@@ -53,7 +53,7 @@ function refPeaks() {
 // (aussi lu par l'avatar 3D, qui masque ces lésions par défaut)
 function refState(r) {
   const thr = parseFloat($("thr").value) || 0;
-  return lesStatus(r.l) === "exclu" ? ["exclue", ""]
+  return lesStatus(r.l) === "exclu" ? [r.l.statut_par ? "exclue par le LLM" : "exclue", ""]
     : !r.peak ? ["non mesurée sur cette séance", ""]
     : r.approx ? ["≈ position alignée", ""]
     : lesionList.some(x => mmBetween(x.peak, r.peak) <= REF_MM) || (r.v && r.v.suv_max >= thr) ? ["détectée", ""] : ["non détectée au seuil", "nd"];
@@ -72,7 +72,7 @@ function renderRefCard() {
   // en tête de la liste : non détectées d'abord (c'est ce qu'on ne verrait pas autrement), puis par nom
   const rows = rp.map(r => ({ ...r, s: state(r) })).sort((a, b) => (b.s[1] === "nd") - (a.s[1] === "nd") || a.l.name.localeCompare(b.l.name, "fr", { numeric: true }));
   $("reftbl").innerHTML = `<tr><th>Lésion</th><th>SUVmax</th><th title="${TIP_SULPEAK}">SULpeak</th><th>État</th><th><span class="vh">Actions</span></th></tr>` + rows.map(r =>
-    `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}</small>${originTag(originTxt(r.l))}</td>` +
+    `<tr class="les${lesStatus(r.l) === "exclu" ? " excl" : ""}" data-id="${esc(r.l.id)}" tabindex="0" title="Aller à cette lésion"><td>${esc(r.l.name)}<br><small>${esc(r.l.organe || "")}${(r.l.pilote || []).includes(examDate()) ? " · posée par le LLM, à vérifier" : ""}</small>${originTag(originTxt(r.l))}</td>` +
     `<td>${r.v ? n2(r.v.suv_max) : "—"}</td><td>${r.v ? n2(r.v.sul_peak) : "—"}</td><td class="${r.s[1]}">${r.s[0]}</td>` +
     `<td class="ok"><button type="button" class="ib" data-op="evo" title="Évolution à chaque date" aria-label="Évolution de ${esc(r.l.name)}">${ico("line-chart-line")}</button>` +
     `<button type="button" class="ib" data-op="name" title="Renommer" aria-label="Renommer ${esc(r.l.name)}">${ico("pencil-line")}</button>` +
@@ -330,7 +330,7 @@ function renderFollow() {
     const quoi = `nouvelle fixation SUVmax ${n2(n.suv_max)}`, prop = n.pertinence_proposition,
       memo = n.pertinence_detail.filter(c => c.nom === "déjà écartée" || c.nom === "persistance").map(c => el("small", ` · ${c.nom === "persistance" ? "" : c.nom + " "}${c.valeur}`)), revoir = n.decision === "revoir";
     rel.title = REL_NOTE + "\n" + n.pertinence_detail.map(relPts).join("\n");
-    txt.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : fx(n.vol_ml, 1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), " ", el("span", `Proposé : ${PROPOSE[prop]}`, "prop"), ...(n.ia ? iaBadge(n.ia) : []), ...memo, revoir ? el("b", " Votre décision : à revoir") : "");
+    txt.append(n.exclu ? `Exclue (${n.exclu}) : ` : `Nouvelle fixation : `, rel, `, SUVmax ${n2(n.suv_max)}, SULpeak ${n2(n.sul_peak)}, ${n.vol_ml == null ? "volume non mesuré" : fx(n.vol_ml, 1) + " ml"}` + (n.flags.length ? ` (⚠ ${n.flags.join(", ")})` : ""), " ", el("span", `Proposé : ${PROPOSE[prop]}`, "prop"), ...(n.ia ? iaBadge(n.ia) : []), ...memo, revoir ? el("b", " Votre décision : à revoir") : n.pilote ? el("b", n.pilote === "revoir" ? " LLM : à revoir" : " LLM : à écarter") : "");
     row.append(txt, acts);
     // la proposition de l'appli et la décision du lecteur restent deux choses distinctes : rien n'est décidé sans un clic par fixation
     const ok = el("button", "Accepter la proposition"), rv = el("button", "À revoir");

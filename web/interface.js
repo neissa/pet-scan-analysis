@@ -1,7 +1,9 @@
 // --- dossier de travail : choix, chargement en arrière-plan, reconstruction de la page ---
 // Suit un chargement en cours ; à la fin, reconstruit la page (en cas d'erreur ou d'annulation l'ancien volume reste affiché).
 // Renvoie le statut final ("ready", "error", "cancelled", "idle"). Pendant le chargement, « Charger » est désactivé (pas de double clic).
-async function watch(rebuild = true) {
+let watching = 0;  // chargements suivis par cette page (llmPoll n'en ajoute pas)
+const watch = (rebuild = true) => { watching++; return watch1(rebuild).finally(() => watching--); };
+async function watch1(rebuild) {
   for (;;) {
     const s = await getJson("/status"), loading = s.status === "loading";
     for (const id of ["open", "eopen"]) { $(id).disabled = loading; $(id).title = loading ? "Chargement en cours : attendez la fin ou annulez-le" : ""; }
@@ -14,6 +16,7 @@ async function watch(rebuild = true) {
 
 async function start() {
   const info = await getJson("/info");
+  pageVue = info.vue; llmN ??= info.pilote;
   // code Python changé (ou serveur d'une version précédente) : ses routes ne sont pas celles de cette page
   if (info.dev) {  // build interne : relance du serveur (le bouton attend que /info réponde de nouveau, puis recharge)
     $("restart").hidden = false;

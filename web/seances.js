@@ -320,4 +320,28 @@ async function workOpen(body) {  // {} : fichier choisi dans la boîte native ; 
 }
 $("ux2-sessbtn").addEventListener("click", srsPoll);
 $("eopen").addEventListener("click", srsPoll);
-
+// ===== Pilotage par un LLM (pilote.py) : la page suit la séance qu'il affiche, relit la carte qu'il modifie et va au point demandé =====
+const LLM_DIT = { afficher: "séance affichée", ajouter: "séance ajoutée à la liste", enregistrer: "travail enregistré", aller: "point montré", suivi: "suivi appliqué et enregistré",
+  suivre: "lésion ajoutée au suivi", rattacher: "point rattaché à une lésion", ecarter: "fixation écartée", revoir: "fixation à revoir", annuler: "décision annulée",
+  exclu: "lésion exclue", valide: "lésion revalidée" };
+let llmBusy = false;
+// page occupée ou en cours de décision (dialogue) : on attend ; d'ici là le serveur refuse une décision prise sur l'ancienne séance (pageVue)
+const llmAttend = () => document.hidden || watching || workBusy || fixBusy || valBusy || followRun || $("tofollow").dataset.busy ||
+  document.querySelector('dialog[open], .lq[data-id="applyall"]');
+async function llmPoll() {
+  if (llmBusy || pageVue === undefined || llmAttend()) return;
+  llmBusy = true;
+  try {
+    const r = await getJson("/pilote").catch(() => null);
+    if (!r || r.vue === undefined || llmAttend()) return;
+    if (r.vue !== pageVue || r.chargement) return void await watch();  // la suite au prochain passage, sur la nouvelle séance
+    if (r.n === llmN) return;
+    const vu = llmN; llmN = r.n;
+    srsPoll();
+    toast(`Action du LLM : ${LLM_DIT[r.action] || "terminée"}.`, { ok: true });
+    if (r.suivi > vu || r.carte > vu && !fmap) { await loadRefs(); loadData(); autoFollow(orgOk); } else if (r.carte > vu) await reloadMap();
+    if (r.aller > vu && r.vue_point === pageVue) gotoLesion({ peak: r.point });
+  } finally { llmBusy = false; }
+}
+setInterval(llmPoll, 2000);
+document.addEventListener("visibilitychange", llmPoll);

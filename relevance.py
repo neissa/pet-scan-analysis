@@ -127,7 +127,7 @@ def bilan(cartes, regles=VERSION, mm=10):
     """Ce que l'appli classait contre ce que le lecteur a décidé, en COMPTES BRUTS : jamais un taux (le lecteur voyait la
     proposition, et les fixations d'un même patient ne sont pas indépendantes : lire le nombre de patients). cartes : [(nom,
     carte)]. De chaque journal `decisions`, seule la dernière décision de chaque fixation compte (même date, à ≤ mm d'après
-    l'espacement enregistré à cette date, à défaut celui de la carte ; « annuler » la retire) et `score` est rejoué sur son
+    l'espacement enregistré à cette date, à défaut celui de la carte ; « annuler » la retire ; celles d'un LLM, source « pilote », ne sont pas du lecteur : ignorées) et `score` est rejoué sur son
     `entree` avec les règles d'aujourd'hui. Rend {regles, decisions, patients, seances, seances_revues, illisibles (entrées
     abîmées, non comptées), classe_decision, proposition_decision et ia_decision (décisions prises avec un second avis IA
     connu, champ `ia`) {ligne: {décision: nombre}}, retenues_faibles, hautes_ecartees, changements} ; ces trois listes :
@@ -141,6 +141,8 @@ def bilan(cartes, regles=VERSION, mm=10):
         garde = []  # dernière décision de chaque fixation
         for d in m.get("decisions") or []:
             try:
+                if d.get("source") == "pilote":
+                    continue
                 sp = ((m.get("dates") or {}).get(d["date"]) or {}).get("spacing") or m.get("spacing") or (1, 1, 1)
                 loin = [x for x in garde if x["date"] != d["date"] or sum(((a - b) * s) ** 2 for a, b, s in zip(x["vox"], d["vox"], sp)) > mm * mm]
                 if d["decision"] in DECISIONS:
