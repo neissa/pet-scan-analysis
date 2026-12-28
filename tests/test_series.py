@@ -1,4 +1,5 @@
 """Pool de N séances (series.py), choix de A et B, mémoire et garde-fous de la page. Fantômes synthétiques seulement."""
+import base64
 import http.client
 import json
 import os
@@ -493,3 +494,52 @@ def test_switching_to_pool_session_skips_parent_rescan(tmp_path, monkeypatch):
     st = State()
     assert st.open(str(tmp_path), root=True) and _wait(lambda: st.status != "loading") and seen == []
     assert st.open(str(tmp_path)) and _wait(lambda: st.status != "loading") and seen == [str(tmp_path)]
+
+
+def _raw(srv, obj):
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+    c.request("POST", "/srs/cr", json.dumps(obj), {"Sec-Fetch-Site": "same-origin"})
+    r = c.getresponse()
+    return r.status, r.getheader("Content-Type"), r.read()
+
+
+def test_radiologist_report_per_session_kept_apart_from_the_map(monkeypatch):
+    vols = {"/f0": (*_sess((0, 0, 0)), "01/01/2026"), "/f1": (*_sess((2, 0, 0)), "01/05/2026")}
+    _fake_folders(monkeypatch, vols)
+    monkeypatch.setattr(viewer, "read_patient_info", lambda folder: _pat(vols[folder][2]))
+    state = State()
+    srv = _server(state)
+    cr = lambda sid, **k: _post(srv, "/srs/cr", {"id": sid, **k})
+    try:
+        for f in vols:
+            state.series.add(f)
+        _idle(state.series)
+        a, b = (s["id"] for s in state.series.sorted())
+        assert cr(a) == {"ok": True, "texte": "", "fichier": None} and not store.DIR.exists()          # lire n'écrit rien
+        assert cr(a, texte=" Foie : RAS.\nM. FANTOME ")["texte"] == "Foie : RAS.\nM. FANTOME"
+        assert cr(b, texte="Progression.")["ok"] and cr(a)["texte"].startswith("Foie") and cr(b)["texte"] == "Progression."
+        key = store.patient_key(_pat("01/01/2026"))
+        assert store.load_map(key) is None and json.loads(_get(srv, "/refs")[1])["refs"] == []   # aucune carte créée
+        store.save_map(key, {"ref_date": "01/01/2026", "lesions": [], "dates": {}})
+        assert "FANTOME" not in json.dumps(store.export_map(key)) + _get(srv, f"/ref?key={key}")[1].decode()
+        assert "error" in cr("999") and "error" in cr(a, texte=3) and cr(a)["texte"].startswith("Foie")
+        store.enable("phrase secrète de test", chiffre=False)
+        assert cr(a)["locked"] and cr(a, texte="x")["locked"]                         # verrou : ni lecture ni écriture
+        store.unlock("phrase secrète de test"), store.disable()
+        assert cr(b, texte=" ")["texte"] == "" and store.load_cr(key) == {"01/01/2026": "Foie : RAS.\nM. FANTOME"}
+        pdf = b"%PDF-1.4 essai"
+        joint = lambda nom, data=pdf: {"nom": nom, "data": base64.b64encode(data).decode()}
+        assert cr(b, fichier=joint("C:\\x\\CR FANTOME.pdf"))["fichier"] == "CR FANTOME.pdf" and cr(a)["fichier"] is None   # seul, sans texte
+        assert cr(b, texte="Avec fichier.")["fichier"] == "CR FANTOME.pdf"                        # texte modifié : fichier gardé
+        assert _raw(srv, {"id": b, "ouvrir": True}) == (200, "application/pdf", pdf) and _raw(srv, {"id": a, "ouvrir": True})[0] == 404
+        for mauvais in (joint("x.html"), joint("x.pdf", b""), {"nom": "x.pdf", "data": "é"}, {"nom": "x.pdf"}, "x"):
+            assert "error" in cr(b, fichier=mauvais), mauvais
+        assert cr(b)["fichier"] == "CR FANTOME.pdf" and "FANTOME" not in json.dumps(store.export_map(key))
+        assert len(store.preview("patient", key)) == 3                                            # carte, textes, fichier joint
+        assert cr(b, fichier=None)["fichier"] is None and len(store.preview("patient", key)) == 2
+        cr(b, fichier=joint("cr.docx"))
+        assert store.delete("patient", key) == 3 and store.load_cr(key) == {} and cr(b)["fichier"] is None
+        with pytest.raises(ValueError):
+            store.save_cr_file(key, "../../x", None)                                             # date d'en-tête DICOM : jamais un chemin
+    finally:
+        srv.shutdown()

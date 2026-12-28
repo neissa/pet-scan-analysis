@@ -185,10 +185,10 @@ def patient_key(patient, create=False):
     return hashlib.sha256(f"{s}\0{pid}\0{patient.get('Naissance', '')}".encode()).hexdigest() if s else None
 
 
-def _pfile(key):
+def _pfile(key, dossier="patients"):
     if not isinstance(key, str) or not _KEY.match(key):  # la clé vient de la page : jamais de chemin arbitraire
         raise ValueError("patient inconnu")
-    return DIR / "patients" / f"{key}.json"
+    return DIR / dossier / f"{key}.json"
 
 
 def load_map(key):
@@ -201,6 +201,39 @@ def load_map(key):
 
 def save_map(key, m):
     _write(_pfile(key), m)
+
+
+def load_cr(key):
+    """{date: compte rendu du radiologue} du patient. Fichier à part de la carte : texte libre qui peut nommer le patient, donc
+    jamais dans /ref, l'export pseudonymisé, le fichier de travail ni le pilotage ; existe aussi sans lésion suivie."""
+    return _read(_pfile(key, "cr"), {}, strict=True)
+
+
+def save_cr(key, date, texte):
+    """Enregistre le compte rendu d'une séance ; vide : supprimé, et le fichier avec le dernier."""
+    with _LOCK:
+        cr = load_cr(key)
+        cr.pop(date, None)
+        if texte:
+            cr[date] = texte
+        _write(_pfile(key, "cr"), cr) if cr else _pfile(key, "cr").unlink(missing_ok=True)
+
+
+def _cr_file(key, date):
+    if not _DATE.fullmatch(date):  # texte libre d'un en-tête DICOM : jamais dans un chemin
+        raise ValueError("date inconnue")
+    p = _pfile(key, "cr")
+    return p.with_name(f"{key}.{date.replace('/', '-')}.json")
+
+
+def load_cr_file(key, date):
+    """Fichier joint au compte rendu de cette séance : {nom, data (base64)}, ou None."""
+    return _read(_cr_file(key, date), None, strict=True)
+
+
+def save_cr_file(key, date, f):
+    """Joint le fichier {nom, data} (un par séance, remplace le précédent) ; None : le retire."""
+    _write(_cr_file(key, date), f) if f else _cr_file(key, date).unlink(missing_ok=True)
 
 
 # Export pseudonymisé : un texte n'est gardé que sous un champ connu et s'il a la forme attendue (date, numéro de lésion,
@@ -304,8 +337,7 @@ def maps():
 
 def _files(what="all", key=None):
     if what == "patient" or what in IA:
-        p = _pfile(key) if what == "patient" else DIR / IA[what]
-        return [p] if p.is_file() else []
+        return [p for p in ((_pfile(key), *sorted((DIR / "cr").glob(f"{key}.*"))) if what == "patient" else (DIR / IA[what],)) if p.is_file()]
     return sorted(p for p in DIR.rglob("*") if p.is_file()) if DIR.is_dir() else []
 
 

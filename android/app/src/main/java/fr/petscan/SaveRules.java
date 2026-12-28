@@ -6,9 +6,12 @@ final class SaveRules {
 
     private SaveRules() {}
 
-    /** Seuls les exports de la page : PDF et JSON. */
+    /** Exports de la page (PDF, JSON) et fichiers joints aux comptes rendus (viewer.CR_TYPES) : type MIME -> extension. */
+    static final java.util.Map<String, String> TYPES = java.util.Map.of("application/pdf", ".pdf", "application/json", ".json",
+            "image/jpeg", ".jpg", "image/png", ".png", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx");
+
     static boolean allowedMime(String mime) {
-        return "application/pdf".equals(mime) || "application/json".equals(mime);
+        return mime != null && TYPES.containsKey(mime);
     }
 
     /** Taille décodée d'une chaîne base64 (sans préfixe data:), sans la décoder. */
@@ -18,7 +21,7 @@ final class SaveRules {
 
     /** Nom de fichier sûr : pas de séparateur ni de caractère de contrôle, 100 caractères au plus, extension imposée par le type MIME. */
     static String cleanName(String name, String mime) {
-        String ext = "application/pdf".equals(mime) ? ".pdf" : ".json";
+        String ext = TYPES.get(mime);
         String s = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
         while (s.startsWith(".")) s = s.substring(1);  // pas de fichier caché ni de « .. »
         if (s.toLowerCase(java.util.Locale.ROOT).endsWith(ext)) s = s.substring(0, s.length() - ext.length());

@@ -719,7 +719,9 @@ $("sfolder").onclick = async () => {
 };
 if (window.PetScanAndroid) $("sfolder").readOnly = true;
 $("sfolder").title = "Cliquer pour choisir un dossier";
-// Enregistre un export (PDF, JSON). Navigateur : lien <a download>. Appli Android (WebView, où ce lien ne marche pas) :
+// contenu d'un fichier ou d'un Blob en base64 (sans préfixe data:)
+const base64 = blob => new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(f.result.slice(f.result.indexOf(",") + 1)); f.onerror = () => ko(f.error); f.readAsDataURL(blob); });
+// Enregistre un export (PDF, JSON) ou un fichier joint. Navigateur : lien <a download>. Appli Android (WebView, où ce lien ne marche pas) :
 // pont NetScanAndroid.saveFile, qui écrit dans Téléchargements ; lève une erreur si l'appli refuse.
 async function saveBlob(blob, name) {
   if (!window.NetScanAndroid) {
@@ -727,9 +729,8 @@ async function saveBlob(blob, name) {
     a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href);
     return;
   }
-  const url = await new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ko(f.error); f.readAsDataURL(blob); });
-  const mime = name.endsWith(".pdf") ? "application/pdf" : "application/json";
-  if (!NetScanAndroid.saveFile(name, mime, url.slice(url.indexOf(",") + 1))) throw new Error("Enregistrement refusé par l'appareil : vérifiez l'espace de stockage libre, puis réessayez.");
+  const mime = blob.type.split(";")[0];
+  if (!NetScanAndroid.saveFile(name, mime, await base64(blob))) throw new Error("Enregistrement refusé par l'appareil : vérifiez l'espace de stockage libre, puis réessayez.");
   toast((mime === "application/pdf" ? "PDF" : "Fichier") + " enregistré dans Téléchargements : " + name, { ok: true });
 }
 // PDF construit par le serveur (POST de body sur path) puis enregistré sous name : bouton occupé (texte label) et ligne

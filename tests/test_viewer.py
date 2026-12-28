@@ -703,7 +703,7 @@ def test_index_android_save_bridge():
     page = PAGE
     assert "window.NetScanAndroid" in page and "NetScanAndroid.saveFile(" in page
     assert "readAsDataURL" in page
-    assert page.count("await saveBlob(") == 2  # downloadPdf (/export.pdf, /followup.pdf), /data/export
+    assert page.count("await saveBlob(") == 3  # downloadPdf (/export.pdf, /followup.pdf), /data/export, fichier joint (/srs/cr)
     assert page.count("await downloadPdf(") == 2
 
 
