@@ -18,6 +18,7 @@ from PIL import Image
 
 import dicom_synth
 import followup
+import patient
 import pilote
 import relevance
 import store
@@ -86,9 +87,9 @@ def test_stdio_protocol_and_closed_app():
 def test_tools_are_strict_annotated_and_none_deletes():
     T = {t["name"]: t for t in pilote.repondre({"id": 1, "method": "tools/list"})["result"]["tools"]}
     assert set(T) == {"etat", "fixations", "image", "evolution", "lesions_suivies", "avis", "ajouter_seance", "afficher_seance", "aller_a", "suivre", "rattacher", "decider",
-                      "statuer", "appliquer_suivi", "enregistrer_travail"}
+                      "statuer", "appliquer_suivi", "enregistrer_travail", "compte_rendu"}
     assert all(n.isascii() and t["inputSchema"]["additionalProperties"] is False and len(t["description"]) < 400 for n, t in T.items())
-    assert {n for n, t in T.items() if t["annotations"]["readOnlyHint"]} == {"etat", "fixations", "image", "evolution", "lesions_suivies", "avis"}
+    assert {n for n, t in T.items() if t["annotations"]["readOnlyHint"]} == {"etat", "fixations", "image", "evolution", "lesions_suivies", "avis", "compte_rendu"}
     assert {n for n, t in T.items() if t["annotations"]["destructiveHint"]} == {"rattacher", "decider", "statuer", "appliquer_suivi"}
     source = Path(pilote.__file__).read_text(encoding="utf-8")
     assert not re.search(r"/data/delete|/cache/|/settings|/secu|/ia/|/srs/(remove|reset|clean)|\"(remove|merge|note|name)\"\s*,", source)
@@ -626,6 +627,46 @@ const refUpdate = (op, f) => post("/ref/update", { key: fkey, op, ...f });
 def test_page_llm_hides_identity_and_guides():
     assert "llmPage() ? [] : Object.keys(p)" in _segment("async function loadPatient", "renderSteps();")
     reserve = _segment("const LLM_RESERVE = ", "document.addEventListener")
-    for sel in ("#gotodata", "#datasec", "#wload", "data-act=rm", "data-act=cr", "#iatbl", "#ianew", ".iaun"):
+    for sel in ("#gotodata", "#datasec", "#wload", "data-act=rm", "#iatbl", "#ianew", ".iaun"):
         assert sel in reserve
     assert 'id="llmetat"' in PAGE and PAGE.index("<main>") < PAGE.index('id="llm"') < PAGE.index('id="views"')
+
+
+# --- comptes rendus du radiologue ---
+def test_reports_are_masked():
+    info = {"Nom": "Zoé Anne-Lise LE GOFFIC", "Identifiant": "PH-0009", "Naissance": "05/02/1950"}
+    m = lambda t: patient.sans_identite(t, info)
+    for t in ("Mme LE GOFFIC Zoé", "zoe le goffic", "GOFFIC", "Dossier ph-0009", "née le 05/02/1950", "DDN : 5.2.50", "1950-02-05", "19500205", "le 5 février 1950",
+              "Docteur Jean-Paul Dupont", "Dr É. MARTIN", "Tél. 01 23 45 67 89", "x.y@hopital.fr", "2 50 02 75 123 456 78"):
+        r = m(t)
+        assert "[" in r and not re.search(r"goffic|zo[eé]|0009|1950|5\.2\.50|dupont|martin|23 45|@|123 456", r, re.I), (t, r)
+    garde = "Nodule de 12 x 8 mm, SUVmax 5,2 le 24/11/2026 (contre 7,1 le 04/09/2026).\nFoie : RAS. Le ganglion mesure 15 mm. PR RECIST, taille 1,70 m Poids stable, 1950 UI."
+    assert m(garde) == garde and m("") == ""
+    assert patient.sans_identite("LI va bien, le foie aussi, lien", {"Nom": "Bo LI"}) == "[nom] va bien, le foie aussi, lien"
+
+
+def test_report_tool_masks_reads_only_and_obeys_the_lock(ouvre):
+    state = State()
+    ids = _pool(state, ("sA", D1, (0, 0, 0)), ("sB", D2, (3, -4, 5)))
+    pat = {**_pat(D1), "Nom": "Jean ZORGLUB"}
+    vol = _ouvrir(state, D1, folder="sA")
+    vol[3].update(pat)
+    key = store.patient_key(pat, create=True)
+    store.save_cr(key, D1, "M. ZORGLUB, né le 01/01/1950, PH-0009.\nFoie : RAS.")
+    store.save_cr(key, D2, "Zorglub : progression. " + "x " * pilote.CR_LONG)
+    store.save_cr_file(key, D2, {"nom": "CANARI.pdf", "data": "AAAA"})
+    avant = {p: p.read_bytes() for p in store.DIR.rglob("*") if p.is_file()}
+    t = ouvre(state)
+    r = t("compte_rendu", date=D1)
+    assert r["compte_rendu"].endswith("Foie : RAS.") and "[nom]" in r["compte_rendu"] and r["fichier_joint"] is False
+    r = t("compte_rendu", date=D2)    # séance non affichée, fichier joint annoncé sans son nom
+    assert r["compte_rendu"].startswith("[nom] : progression.") and r["fichier_joint"] is True and r["caracteres_non_rendus"] > 0
+    assert "Aucune séance" in t("compte_rendu", erreur=True, date=D3)
+    assert {p: p.read_bytes() for p in store.DIR.rglob("*") if p.is_file()} == avant and len(ids) == 2
+    store.enable("phrase secrète de test", chiffre=False)
+    assert t("compte_rendu", erreur=True, date=D1) == pilote.VERROU
+
+
+def test_page_llm_reads_reports_without_the_editor():
+    bloc = _segment("async function srsCr", 'let r = await srsPost("/srs/cr"')
+    assert 'getJson("/pilote/cr?id="' in bloc and "return ux2dConfirm(" in bloc and "/pilote/cr" in viewer.DATA_ROUTES

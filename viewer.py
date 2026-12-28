@@ -66,7 +66,7 @@ from export_pdf import PDF_LESIONS_MAX, PDF_SESSIONS_MAX, _f2, build_followup_pd
 from method_recist import mark_node
 from nodes import detect_nodes, node_at
 from organs import ORGANS, _body, segment_organs
-from patient import pet_files_of, read_patient_info, read_patient_sul, read_sul
+from patient import pet_files_of, read_patient_info, read_patient_sul, read_sul, sans_identite
 from petscan import (warm_pool, _scaled, analyze, blood_pool_reference, ct_choices, ct_diameter, ct_series, default_ct_uid, liver_reference, load_ct, load_suv,
                      _seg_dist, HEAD_MM, excluder, lesion_shape, measure_at, measure_region, measure_tolerance, n_workers, sul_info, ureter_paths)
 import followup
@@ -85,7 +85,7 @@ BROWSE = importlib.util.find_spec("tkinter") is not None and (sys.platform in ("
 HOSTS = tuple(h.strip().lower() for h in os.environ.get("PETSCAN_HOSTS", "").split(",") if h.strip())
 # routes du dossier de données : jeton de session exigé quand le verrou est actif (store.session_ok), en plus des POST /ref/*
 DATA_ROUTES = ("/data", "/data/preview", "/data/delete", "/data/calc", "/cache/status", "/data/export", "/settings", "/refs", "/ref", "/follow", "/avis", "/thumbs", "/thumb", "/dragon.stl", "/petseries", "/bilan", "/srs/cr",
-               "/pilote/fixations", "/ia/apercu", "/ia/journal", "/ia/avis", "/ia/cle")  # second avis par IA (avis_ia.py) : les deux derniers sont des POST
+               "/pilote/fixations", "/pilote/cr", "/ia/apercu", "/ia/journal", "/ia/avis", "/ia/cle")  # second avis par IA (avis_ia.py) : les deux derniers sont des POST
 
 
 CR_MAX = 20 * 2 ** 20  # fichier joint à un compte rendu (octets) ; types acceptés, jamais une page web ni un programme
@@ -1475,6 +1475,17 @@ def make_handler(state):
                 raise ValueError("seuil")
             return self._json({"seuil_suv": thr, "unit": state.sul["unit"], "fixations": followup._pilote_fixations(state, vol, thr, q)})
 
+        @route("/pilote/cr")
+        def _get_pilote_cr(self, q, vol):
+            """Compte rendu de la séance `id`, lu par un LLM (pilote.py, ou la page en mode #llm) : identité masquée ; du fichier joint, sa présence seulement."""
+            s = state.series.get(q.get("id", ""))
+            if s is None or not store._DATE.fullmatch(s["date"] or ""):
+                return self._json({"error": "Séance introuvable ou sans date d'examen."})
+            pat = self._patient_de(s)
+            key = store.patient_key(pat)  # sans identité connue : pas de clé, donc aucun texte rendu sans masquage
+            texte = store.load_cr(key).get(s["date"], "") if key else ""
+            return self._json({"date": s["date"], "texte": sans_identite(texte, pat), "fichier_joint": bool(key and store.load_cr_file(key, s["date"]))})
+
         def _pilote_post(self, path):
             """POST /pilote {action[, vue, point]} : annonce à la page ouverte une action faite par le LLM (vocabulaire fermé)."""
             try:
@@ -1622,6 +1633,10 @@ def make_handler(state):
                                       float(q.get("pct", 50)), ctv_m, q.get("source", "pet"), float(q.get("tol", 50)), frame,
                                       self._off(q, "ob" if cmpd else "oa")))
 
+        def _patient_de(self, s):
+            vol = state.vol  # même patient que la séance affichée : identité déjà en mémoire, sinon relue dans les en-têtes
+            return vol[3] if vol and s["pid"] and _pid(vol[3]) == s["pid"] else read_patient_info(s["folder"]) if s["folder"] else {}
+
         def _srs_cr(self, path):
             """/srs/cr {id} : compte rendu du radiologue de cette séance ({texte, fichier : nom du fichier joint ou null}) ;
             {id, texte} l'enregistre (vide : le supprime) ; {id, fichier: {nom, data (base64)}} joint un fichier, null le retire ;
@@ -1646,8 +1661,7 @@ def make_handler(state):
                 return self._json({"error": BAD_REQUEST}, 400)
             if s is None or not store._DATE.fullmatch(s["date"] or ""):
                 return self._json({"error": "Séance introuvable ou sans date d'examen : attendez la fin de sa lecture, puis réessayez."}, 404)
-            vol = state.vol  # même patient que la séance affichée : identité déjà en mémoire, sinon relue dans les en-têtes
-            pat = vol[3] if vol and s["pid"] and _pid(vol[3]) == s["pid"] else read_patient_info(s["folder"]) if s["folder"] else {}
+            pat = self._patient_de(s)
             if not str(pat.get("Identifiant") or "").strip():
                 return self._json({"error": "Identifiant du patient absent des fichiers DICOM : compte rendu impossible à enregistrer pour cette séance."}, 400)
             key = store.patient_key(pat, create=bool(texte or joint))

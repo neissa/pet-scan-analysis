@@ -194,6 +194,12 @@ $("srs-reset").onclick = async () => {
 // Compte rendu du radiologue d'une séance (texte et un fichier joint) ; enregistrement refusé : la boîte se rouvre, saisie gardée
 const CR_MAX = 20 * 2 ** 20;  // comme viewer.CR_MAX
 async function srsCr(id, d) {
+  if (llmPage()) {  // LLM : lecture seule, identité masquée par le serveur
+    const c = await getJson("/pilote/cr?id=" + id).catch(() => ({ error: OFFLINE }));
+    if (c.error) return toast(c.error);
+    return ux2dConfirm((c.texte || "Aucun texte saisi pour cette séance.") + (c.fichier_joint ? "\n\nUn fichier est joint : il porte l'identité, il n'est pas montré ici. Demandez son texte à l'utilisateur." : ""),
+      { titre: `Compte rendu du ${d} (lecture seule, identité masquée)`, ok: "Fermer", annuler: "Retour" });
+  }
   let r = await srsPost("/srs/cr", { id }), texte = r.texte, retire = false;
   let msg = "Collez ou saisissez le texte, ou joignez le fichier. Tout reste sur cet appareil ; videz le texte pour le supprimer.";
   const box = el("div", null, "cr-joint"), joint = el("div"), lab = el("label", r.fichier ? "Remplacer le fichier joint" : "Joindre un fichier"), inp = el("input");
@@ -388,7 +394,7 @@ setInterval(llmPoll, 2000);
 document.addEventListener("visibilitychange", llmPoll);
 // ===== Mode guidé (#llm) : un LLM manipule la page elle-même ; encadré #llm (état en texte, aller à un point, marche à suivre) =====
 // Gestes que le serveur ne peut pas attribuer (hors /ref/*, où il refuse lui-même ce qui revient au lecteur)
-const LLM_RESERVE = "#gotodata, #datasec :is(button, input, select), #srs-reset, #srs-list :is([data-act=rm], [data-act=clean], [data-act=cr]), #wload, #restart, #cachedlg td button, #pdfanon, #iatbl, #ianew, .iaun";
+const LLM_RESERVE = "#gotodata, #datasec :is(button, input, select), #srs-reset, #srs-list :is([data-act=rm], [data-act=clean]), #wload, #restart, #cachedlg td button, #pdfanon, #iatbl, #ianew, .iaun";
 document.addEventListener("click", e => {
   if (!llmPage() || !e.target.closest?.(LLM_RESERVE)) return;
   e.preventDefault(); e.stopImmediatePropagation();

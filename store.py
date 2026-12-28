@@ -205,7 +205,7 @@ def save_map(key, m):
 
 def load_cr(key):
     """{date: compte rendu du radiologue} du patient. Fichier à part de la carte : texte libre qui peut nommer le patient, donc
-    jamais dans /ref, l'export pseudonymisé, le fichier de travail ni le pilotage ; existe aussi sans lésion suivie."""
+    jamais dans /ref, l'export pseudonymisé ni le fichier de travail, et lu par un LLM seulement masqué (`/pilote/cr`) ; existe aussi sans lésion suivie."""
     return _read(_pfile(key, "cr"), {}, strict=True)
 
 
