@@ -392,7 +392,7 @@ function renderFixBar() {
 const IA_PROP = { suivre: "suivre", ecarter: "écarter", revoir: "à revoir", indetermine: "indéterminé" };  // relevance.AVIS_IA
 let iaOn = false;  // réglage « ia » (donnees.js : syncIa)
 const iaBtn = el("button", "Second avis IA"), iaBox = el("div");
-iaBtn.type = "button"; iaBtn.hidden = true; iaBtn.title = "Montre d'abord ce qui serait envoyé : rien ne part sans votre confirmation";
+iaBtn.type = "button"; iaBtn.id = "ianew"; iaBtn.hidden = true; iaBtn.title = "Montre d'abord ce qui serait envoyé : rien ne part sans votre confirmation";
 fixBar.append(iaBtn); fixBar.after(iaBox);
 function iaBadge(a) {  // distincte de « Proposé : … » (règles de l'appli) ; « désaccord » : l'IA et l'appli s'opposent (suivre contre écarter)
   const s = el("span", `IA : ${IA_PROP[a.proposition]}`, "prop ia");
@@ -451,16 +451,17 @@ async function decideFix(n, d, accepte = false) {  // d : suivre, ecarter, revoi
     if (fmap && fres === run) {  // case ✓ du tableau : suit la décision, plus un ancien choix du navigateur
       fmap.ignores = r.ignores;
       const m = valMap();
-      for (const p of [n.peak, n.detection]) if (p) delete m[p.join(",")];
+      if (!llmPage()) for (const p of [n.peak, n.detection]) if (p) delete m[p.join(",")];
       valSave(m);
     }
-    if (d === "revoir") n.decision = d; else if (d === "annuler") delete n.decision; else { run.new.splice(i, 1); run.new_total--; }
+    const llm = llmPage() && d !== "suivre";  // avis d'un LLM : la fixation reste à décider par le lecteur
+    if (llm) n.pilote = d === "annuler" ? null : d; else if (d === "revoir") n.decision = d; else if (d === "annuler") delete n.decision; else { run.new.splice(i, 1); run.new_total--; }
     if (d === "suivre") {  // mesurée par le serveur au point : pas de nouveau suivi
       run.rows[r.id] = r.measure;
       await showMap(); loadData();
     } else if (fres === run) { renderFollow(); renderRefs(); }
     fsay(`Fixation SUVmax ${n2(n.suv_max)} : ${{ suivre: `suivie (${r.id})`, ecarter: "écartée", revoir: "à revoir", annuler: "décision annulée" }[d]}.`);
-    if (fres === run && d !== "annuler") nextFix(d === "revoir" ? i + 1 : i, focus);  // sinon : une autre séance s'est ouverte entre-temps
+    if (fres === run && d !== "annuler") nextFix(d === "revoir" || llm ? i + 1 : i, focus);  // sinon : une autre séance s'est ouverte entre-temps
   } finally { fixBusy = false; fixAt = performance.now(); }
 }
 // fixation suivante sans décision (à partir du rang i, puis depuis le début) ; focus sur « Voir », jamais sur « Accepter »

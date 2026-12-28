@@ -793,7 +793,9 @@ def _ref_post(state, path, req, vol):
 def _ref_maj(state, path, req, vol):
     """Carte de référence : définition (/ref/define), modification (/ref/update), ajout d'une date (/ref/record)."""
     suv, spacing, ctv, patient, folder = vol
-    pilote = req.get("pilote") is True  # demandé par un LLM (pilote.py) : jamais une décision ni une vérification du lecteur
+    pilote = req.get("pilote") is True  # demandé par un LLM (pilote.py, ou la page en mode #llm) : jamais une décision ni une vérification du lecteur
+    if pilote and path == "/ref/update" and req.get("op") not in ("add", "place", "ignore", "unignore", "status"):
+        return {"error": "Réservé au lecteur : un LLM ne peut pas faire cette modification du suivi."}
     if path == "/ref/update" and req.get("op") == "method":  # type de cancer + méthode, mémorisés avec le patient
         m = store.load_map(req["key"])
         if not m:

@@ -361,7 +361,7 @@ def test_review_has_no_bulk_accept_nor_score():
 def test_review_goes_to_the_next_undecided_fixation():
     """Le bloc de revue exécuté sans navigateur : décision, compteur, fixation suivante, double clic, autre séance ouverte entre-temps."""
     js = """
-const appels = [], vus = [], dit = [];
+const appels = [], vus = [], dit = [], llmPage = () => false;
 const noeud = () => ({ hidden: false, firstChild: {}, children: [], before() {}, after() {}, append() {}, replaceChildren() {}, contains: () => false });
 const boite = noeud(), $ = () => boite, el = noeud, aide = () => "", document = { activeElement: null };
 const n2 = String, pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`, loadData = () => {}, renderFollow = () => renderFixBar(), renderRefs = () => {}, valMap = () => ({}), valSave = () => {}, showMap = async () => renderFixBar();
@@ -394,7 +394,7 @@ const refUpdate = async (op, f) => { appels.push([op, f.vox[0], f.verdict ?? nul
 @pytest.mark.skipif(not shutil.which("node"), reason="node absent")
 def test_checkbox_goes_to_the_card_and_browser_key_holds_no_path():
     js = """
-const mem = new Map([["val:C:/Exemple/Jean Exemple", '{"1,1,1":false}'], ["theme", "dark"]]), appels = [], messages = [];
+const mem = new Map([["val:C:/Exemple/Jean Exemple", '{"1,1,1":false}'], ["theme", "dark"]]), appels = [], messages = [], llmPage = () => false;
 const localStorage = new Proxy({ removeItem: k => mem.delete(k) }, { ownKeys: t => [...mem.keys()], getOwnPropertyDescriptor: (t, k) => ({ value: mem.get(k), enumerable: true, configurable: true }) });
 const lsGet = k => mem.get(k) ?? null, lsSet = (k, v) => mem.set(k, v), $ = () => ({ value: " C:/Exemple/Jean Exemple " });
 const REF_MM = 10, mmBetween = (a, b) => Math.hypot(...a.map((p, k) => (p - b[k]) * 2)), examDate = () => "01/07/2026";

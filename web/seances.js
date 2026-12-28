@@ -352,3 +352,42 @@ async function llmPoll() {
 }
 setInterval(llmPoll, 2000);
 document.addEventListener("visibilitychange", llmPoll);
+// ===== Mode guidé (#llm) : un LLM manipule la page elle-même ; encadré #llm (état en texte, aller à un point, marche à suivre) =====
+// Gestes que le serveur ne peut pas attribuer (hors /ref/*, où il refuse lui-même ce qui revient au lecteur)
+const LLM_RESERVE = "#gotodata, #datasec :is(button, input, select), #srs-reset, #srs-list :is([data-act=rm], [data-act=clean], [data-act=cr]), #wload, #restart, #cachedlg td button, #pdfanon, #iatbl, #ianew, .iaun";
+document.addEventListener("click", e => {
+  if (!llmPage() || !e.target.closest?.(LLM_RESERVE)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  toast("Réservé au lecteur : demandez-le à l'utilisateur (Réglages, « Un LLM manipule cette page » à décocher).");
+}, true);
+const llmVox = () => SLICES.map((v, k) => cur(v) - off.A[k]);  // coupes courantes, en voxels de la séance affichée
+function llmEtat() {
+  if (!llmPage()) return;
+  const q = [...document.querySelectorAll(".lq .lqh span")].map(e => e.textContent), d = document.querySelector("dialog[open] h2")?.textContent;
+  if (!q.length && shape && orgOk !== orgToken) q.push("segmentation des organes");
+  if (!q.length && (followRun || watching || valBusy || fixBusy || $("tofollow").dataset.busy)) q.push("calcul en cours");  // avant ou entre deux barres de progression
+  const reste = fmap ? poolSorted().map(s => s.date).filter(x => !fmap.dates[x]) : [];  // pas #fnext : la validation des séances, au lecteur, y reste demandée
+  const suite = flocked ? "Demandez à l'utilisateur de déverrouiller les données." : !fmap ? "Étape suivante : « Suivre » sur des points de l'onglet Fixations."
+    : reste.length ? `Étape suivante : « Appliquer le suivi » sur les séances sans mesures (${reste.join(", ")}).` : "Toutes les séances sont mesurées : lisez l'onglet Suivi, puis laissez le lecteur vérifier et valider.";
+  const t = (q.length ? `Occupé, attendez : ${q.join(" ; ")}. ` : "Prêt. ") + (d ? `Fenêtre ouverte : ${d}. ` : "") + (!shape ? "Aucune séance affichée." :
+    `Séance affichée : ${examDate() || "sans date"} (${poolSorted().length} dans la liste). Point courant : ${llmVox().join(", ")} ; dimensions ${shape.join(", ")}. ` +
+    `Fixations : ${lesionList.length}. Lésions suivies : ${fmap ? `${fmap.lesions.length}, mesures enregistrées aux dates ${fmap.dates_sorted.join(", ")}` : flocked ? "données verrouillées" : "aucune"}. ${suite}`);
+  if ($("llmetat").textContent !== t) $("llmetat").textContent = t;
+}
+function llmSync() {
+  const on = llmPage();
+  $("llm").hidden = !on; $("llminvite").hidden = on; $("llmon").checked = on;
+  for (const id of ["petsel", "fcancer", "fmethod"]) $(id).disabled = on;  // réglages du lecteur
+  if (shape) loadPatient();  // identité retirée de la page, ou remise
+  llmEtat();
+}
+$("llmon").onchange = () => { location.hash = $("llmon").checked ? "llm" : ""; };
+$("llmgo").onsubmit = e => {
+  e.preventDefault();
+  const p = ($("llmpt").value.match(/-?\d+/g) || []).map(Number);
+  if (!shape || p.length !== 3 || p.some((c, k) => c < 0 || c >= shape[k])) return toast(shape ? `Point attendu : z, y, x, entiers de 0 à ${shape.map(n => n - 1).join(", ")}.` : "Aucune séance affichée.");
+  gotoLesion({ peak: p }); llmEtat();
+};
+addEventListener("hashchange", llmSync);
+document.addEventListener("click", () => setTimeout(llmEtat));  // jamais « Prêt » resté affiché juste après un clic
+setInterval(llmEtat, 500);

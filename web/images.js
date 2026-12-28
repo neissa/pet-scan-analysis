@@ -357,6 +357,17 @@ const valSave = m => { const s = JSON.stringify(m); if (s !== (lsGet(valKey()) |
 let valBusy = false;
 async function toggleValid(l) {
   if (valBusy) return;
+  if (llmPage()) {  // une mention dans la carte, jamais la case du lecteur
+    if (!fmap || l.inref) toast(fmap ? `Point déjà suivi (${l.refname}) : pour l'écarter de l'avis, « Exclure » dans l'onglet Suivi.` : "Écarter un point demande une première lésion suivie : « Suivre » d'abord.");
+    else {
+      valBusy = true;
+      try {
+        const r = await refUpdate(llmAvis(l) ? "unignore" : "ignore", { vox: l.peak });
+        if (r.error) toast(r.error); else if (fmap) fmap.ignores = r.ignores;
+      } finally { valBusy = false; }
+    }
+    return renderLesions();
+  }
   const m0 = valMap(), v = !isValid(l, m0), liste = lesionList, voulu = liste.map(x => x === l ? v : isValid(x, m0)), key = fkey;
   let carte = fmap && !l.inref;
   if (carte) {

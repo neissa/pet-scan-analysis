@@ -55,4 +55,5 @@ syncTool();
 buildOffsets();
 selectTab(lsGet("insptab") || "image");
 renderSteps();
+llmSync();
 start();

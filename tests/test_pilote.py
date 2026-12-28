@@ -583,3 +583,49 @@ def test_large_followup_fits_in_a_client_answer(monkeypatch):
             break
         debut += r["rendues"]
     assert pages == ids
+
+
+# --- mode guidé de la page (#llm) : le LLM clique dans la page elle-même ---
+def test_page_llm_cannot_act_as_the_reader():
+    """Ce que la page envoie en mode #llm (`pilote: true`) : tout geste réservé au lecteur est refusé, carte inchangée."""
+    state = State()
+    _ouvrir(state, D1)
+    key = _carte(state)
+    avant = store.load_map(key)
+    for op, k in (("review", {"value": "ok"}), ("review", {"value": "absent"}), ("remove", {}), ("merge", {"into": "L1"}), ("name", {"value": "x"}), ("note", {"value": "x"}),
+                  ("ganglion", {"value": True}), ("pe_non_cible", {"date": D1, "value": True}), ("method", {"cancer": "autre", "methode": "percist"})):
+        r = followup._ref_post(state, "/ref/update", {"key": key, "op": op, "id": "L1", "pilote": True, **k}, state.vol)
+        assert "Réservé au lecteur" in r["error"], op
+    assert store.load_map(key) == avant
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node absent")
+def test_page_llm_marks_its_actions_and_keeps_the_reader_checkbox():
+    out = _node("""
+const envois = [], dit = [], range = [], location = { hash: "#llm" }, pageVue = 7, RETRY = "";
+const postJson = async (path, obj) => (envois.push([path, obj]), { json: async () => ({ ok: true, ignores: [{ source: "pilote" }] }) });
+let valBusy = false, fmap = { ignores: [] }, fkey = "k", rendus = 0;
+const llmAvis = () => fmap.ignores.length ? "LLM : à écarter" : "", valMap = () => (range.push("lu"), {}), valSave = () => range.push("écrit"), toast = t => dit.push(t), renderLesions = () => rendus++;
+const refUpdate = (op, f) => post("/ref/update", { key: fkey, op, ...f });
+""" + _segment("const llmPage = ", "// stockage du navigateur") + _segment("async function toggleValid", "  const m0 = valMap(), v = ") + """}
+(async () => {
+  const l = { peak: [1, 2, 3] };
+  await toggleValid(l); await toggleValid(l);
+  await toggleValid({ ...l, inref: 1, refname: "L1" });
+  await post("/srs/show", { id: "1" });
+  location.hash = ""; await post("/ref/record", { key: "k" });
+  console.log(JSON.stringify({ envois, dit: dit.length, range, rendus }));
+})();
+""")
+    ops = [o for _, o in out["envois"]]
+    assert [(o["op"], o["pilote"], o["vue"]) for o in ops[:2]] == [("ignore", True, 7), ("unignore", True, 7)]
+    assert ops[2] == {"id": "1"} and ops[3] == {"vue": 7, "key": "k"} and len(ops) == 4
+    assert out["dit"] == 1 and out["range"] == [] and out["rendus"] == 3    # le choix ✓ du lecteur, gardé par le navigateur, n'est ni lu ni écrit
+
+
+def test_page_llm_hides_identity_and_guides():
+    assert "llmPage() ? [] : Object.keys(p)" in _segment("async function loadPatient", "renderSteps();")
+    reserve = _segment("const LLM_RESERVE = ", "document.addEventListener")
+    for sel in ("#gotodata", "#datasec", "#wload", "data-act=rm", "data-act=cr", "#iatbl", "#ianew", ".iaun"):
+        assert sel in reserve
+    assert 'id="llmetat"' in PAGE and PAGE.index("<main>") < PAGE.index('id="llm"') < PAGE.index('id="views"')

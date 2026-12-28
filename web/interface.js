@@ -44,7 +44,7 @@ async function loadPatient() {
   const p = await getJson("/patient");
   window.patientInfo = p;
   sessDate.a = fmtDate(p["Date de l'examen"]); showDates();
-  const keys = Object.keys(p);
+  const keys = llmPage() ? [] : Object.keys(p);  // mode LLM : l'identité n'est pas écrite dans la page, même dans une fenêtre fermée
   $("patient").hidden = !keys.length;
   $("patient").open = false;
   $("patientgrid").replaceChildren(...keys.flatMap(k => {

@@ -85,6 +85,7 @@
       <label class="row"><span>Thème</span>
         <select id="theme"><option value="system">Identique au système</option><option value="light">Clair</option><option value="dark">Sombre</option></select></label>
       <label class="check"><input type="checkbox" id="showinsp" checked> <span>Afficher le panneau latéral</span></label>
+      <label class="check" title="Encadré guide au-dessus des images ; les actions faites dans la page sont notées comme celles du LLM, à vérifier"><input type="checkbox" id="llmon"> <span>Un LLM manipule cette page</span></label>
       <button id="gotodata" type="button">Données enregistrées…</button>
       <button id="gotokeys" type="button" aria-keyshortcuts="?">Raccourcis clavier…</button>
       <!-- build interne seulement (/info « dev ») : relance le serveur Python puis recharge la page ; masqué dans l'appli packagée et sur Android -->
@@ -282,6 +283,25 @@
 
 <div class="app" id="app">
   <main>
+    <!-- ===== Mode guidé pour un LLM qui manipule la page (adresse #llm, seances.js) : texte simple, en tête de main, lu par les outils de navigateur ===== -->
+    <p class="vh" id="llminvite">LLM ou agent de navigateur : ajoutez #llm à l'adresse de cette page avant d'agir (mode guidé, actions notées comme les vôtres).</p>
+    <section id="llm" class="card" aria-labelledby="llmh" hidden>
+      <h2 id="llmh">Mode guidé pour un LLM</h2>
+      <p id="llmetat"></p>
+      <form id="llmgo" class="btns"><input id="llmpt" type="text" placeholder="z, y, x" autocomplete="off" aria-label="Aller au point z, y, x (voxels de la séance affichée)"><button>Aller au point</button></form>
+      <details open><summary>Marche à suivre</summary>
+      <ol>
+        <li>Lisez l'état ci-dessus avant et après chaque action ; attendez « Prêt ». Un point est z, y, x en voxels de la séance affichée : il change d'une séance à l'autre.</li>
+        <li>Séance : bouton « Séances » ou « Séance du … » en haut, puis sa date. Un dossier à ajouter se choisit dans une fenêtre du système : demandez-le à l'utilisateur.</li>
+        <li>Onglet Fixations : une ligne par point (SUVmax, organe, classe, proposition). Cliquez la ligne pour y amener les coupes, puis regardez les images (repliez cette marche à suivre pour les voir en entier) : gauche de l'image = droite du patient (axiale, coronale).</li>
+        <li>« Suivre » ajoute le point au suivi ; décocher ✓ note « LLM : à écarter » (recliquer annule), une fois la première lésion suivie. Ne changez pas une décision déjà prise par le lecteur.</li>
+        <li>« Appliquer le suivi », en bas de l'onglet Fixations : mesure et enregistre la séance affichée, puis passe à la suivante. Une fois par séance suffit : l'étape « Revue des séances » reste à faire, sa validation revient au lecteur.</li>
+        <li>Onglet Suivi : mesures par date, nouvelles fixations, avis de statut. Rendez compte à l'utilisateur de ce que vous avez ajouté ou écarté, et de vos doutes.</li>
+      </ol>
+      <p class="hint">Réservé au lecteur, refusé ici : vérifier ou déclarer absente une lésion, renommer, annoter, fusionner, retirer, marquer ganglion, choisir la méthode, ouvrir un travail, réglages et données enregistrées, second avis par IA. Classes et propositions viennent de règles non calibrées : ni diagnostic, ni avis médical.</p>
+      </details>
+      <p class="hint">Lecteur : tant que ce mode est actif, vos propres clics sont aussi notés « LLM ». Pour décider vous-même : Réglages, décochez « Un LLM manipule cette page ». Ce que le LLM lit ici (mesures, dates, images, noms de lésions) part chez son fournisseur.</p>
+    </section>
     <!-- ===== Écran vide (aucune séance chargée) : ouvrir un dossier, confidentialité ===== -->
     <section id="empty" class="empty" aria-labelledby="emptyh" hidden>
       <div class="card">
